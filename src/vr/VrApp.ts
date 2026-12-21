@@ -369,7 +369,12 @@ export class VrApp {
   private startBackgroundKeepalive(): void {
     if (this.backgroundKeepaliveId !== null) return;
     this.backgroundKeepaliveId = window.setInterval(() => {
-      if (!this.hostPaused && this.hudState.snapshot?.status === 'playing' && this.player !== null) {
+      if (
+        !this.hostPaused &&
+        this.hudState.snapshot?.status === 'playing' &&
+        this.player !== null &&
+        this.activityGuard.canEmitPose()
+      ) {
         this.sendPoseNow();
       }
     }, DESKTOP_BG_KEEPALIVE_MS);
@@ -546,6 +551,7 @@ export class VrApp {
     this.finger = { ...applied.finger };
     this.hudState = applyAuthoritativeWelcome(this.hudState, roundId, applied);
     this.hostPaused = paused;
+    this.syncAccumulator = 0;
     this.snapSeqGuard.reset();
     this.snapSeqGuard.accept(snapshot.seq);
     this.lastSnapshotAtMs = performance.now();
@@ -605,8 +611,9 @@ export class VrApp {
   }
 
   private frame(nowMs: number): void {
-    const dt = Math.max(0.001, Math.min(0.08, (nowMs - this.lastFrameMs) / 1000));
-    this.lastFrameMs = nowMs;
+    const safeNowMs = Number.isFinite(nowMs) ? nowMs : performance.now();
+    const dt = Math.max(0.001, Math.min(0.08, (safeNowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = safeNowMs;
 
     if (this.damageFlashRemaining > 0) {
       this.damageFlashRemaining = Math.max(0, this.damageFlashRemaining - dt);
@@ -647,16 +654,19 @@ export class VrApp {
       );
 
       if (synced) {
-        this.sceneView.applySyncedState(synced, dt, nowMs);
+        this.sceneView.applySyncedState(synced, dt, safeNowMs);
       }
 
-      // Envoi de la pose vers l'hôte mobile à 30 Hz uniquement pendant la partie active.
-      if (isPlaying) {
+      // Envoi de la pose vers l'hôte mobile à 30 Hz uniquement pendant la partie active
+      // (flux continu même immobile en session WebXR active ; interrompu sur xr_hidden).
+      if (isPlaying && this.activityGuard.canEmitPose()) {
         this.syncAccumulator += dt;
         if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
           this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
           this.sendPoseNow();
         }
+      } else {
+        this.syncAccumulator = 0;
       }
 
       // Watchdog : alerte si l'hôte mobile ne répond plus (ex. onglet gelé).
@@ -669,7 +679,7 @@ export class VrApp {
         synced !== null &&
         !this.hostPaused &&
         this.lastSnapshotAtMs > 0 &&
-        nowMs - this.lastSnapshotAtMs > hostStaleTimeoutMs
+        safeNowMs - this.lastSnapshotAtMs > hostStaleTimeoutMs
       ) {
         this.hostStaleBannerShown = true;
         this.showBanner(

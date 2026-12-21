@@ -1,9 +1,11 @@
 import type { VrInactiveReason } from './net/protocol.ts';
+import type { GameStatus } from './sim/types.ts';
 
 export const DESKTOP_SESSION_PARAM = 'desktop';
 export const DESKTOP_SESSION_VALUE = '1';
 export const DESKTOP_SESSION_BANNER_TEXT =
   'Session de bureau — pause d’arrière-plan désactivée';
+export const VR_INACTIVITY_TIMEOUT_MS = 2500;
 
 export type AppMode = 'mobile' | 'vr' | 'sim';
 export type XrSessionVisibility = 'visible' | 'visible-blurred' | 'hidden';
@@ -217,5 +219,72 @@ export class VrActivityGuard {
     this.xrSessionActive = false;
     this.xrVisibilityState = null;
     return 'xr_ended';
+  }
+
+  canEmitPose(): boolean {
+    if (this.xrSessionActive) {
+      return this.xrVisibilityState !== 'hidden';
+    }
+    return !this.documentHidden || this.desktopSession;
+  }
+}
+
+/**
+ * Garde d'inactivité VR côté hôte mobile basé sur la réception effective de poses (30 Hz).
+ * - Hors session de bureau (casque réel) : met en pause si aucune pose n'est reçue
+ *   pendant plus de `timeoutMs` (2 500 ms par défaut) lorsque la partie est en `playing`.
+ * - En session de bureau (`?desktop=1`) : jamais de pause d'inactivité VR, tout en
+ *   conservant le suivi de silence remis à zéro à chaque pose reçue.
+ * - Hors statut `playing` (`waiting`, `ready`, `victory`, `defeat`) : aucune pause possible.
+ */
+export class VrInactivityGuard {
+  readonly desktopSession: boolean;
+  readonly timeoutMs: number;
+  private activeSinceMs: number | null = null;
+  private lastPoseAtMs: number | null = null;
+
+  constructor(desktopSession: boolean, timeoutMs = VR_INACTIVITY_TIMEOUT_MS) {
+    this.desktopSession = desktopSession;
+    this.timeoutMs = timeoutMs;
+  }
+
+  onPlayingStarted(nowMs: number): void {
+    this.activeSinceMs = nowMs;
+    this.lastPoseAtMs = nowMs;
+  }
+
+  onPoseReceived(nowMs: number): void {
+    this.lastPoseAtMs = nowMs;
+  }
+
+  reset(): void {
+    this.activeSinceMs = null;
+    this.lastPoseAtMs = null;
+  }
+
+  getLastPoseAtMs(): number | null {
+    return this.lastPoseAtMs;
+  }
+
+  getSilenceDurationMs(nowMs: number): number {
+    const refMs =
+      this.activeSinceMs !== null && this.lastPoseAtMs !== null
+        ? Math.max(this.activeSinceMs, this.lastPoseAtMs)
+        : (this.lastPoseAtMs ?? this.activeSinceMs);
+    return refMs === null ? 0 : Math.max(0, nowMs - refMs);
+  }
+
+  shouldPause(status: GameStatus, nowMs: number): boolean {
+    if (status !== 'playing') {
+      this.activeSinceMs = null;
+      return false;
+    }
+    if (this.activeSinceMs === null) {
+      this.activeSinceMs = this.lastPoseAtMs ?? nowMs;
+    }
+    if (this.desktopSession) {
+      return false;
+    }
+    return this.getSilenceDurationMs(nowMs) > this.timeoutMs;
   }
 }

@@ -23,12 +23,11 @@ import {
 import {
   DESKTOP_SESSION_BANNER_TEXT,
   HostBackgroundGuard,
+  VrInactivityGuard,
   buildModeUrl,
 } from '../sessionPolicy.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 
-const VR_INACTIVITY_TIMEOUT_MS = 2500;
-const VR_INACTIVITY_TIMEOUT_DESKTOP_MS = 5000;
 const DESKTOP_BG_TICK_INTERVAL_MS = 33;
 
 function generateCryptoSeed(): number {
@@ -54,13 +53,13 @@ export class MobileApp {
   private snapshotSeq = 0;
   private syncAccumulator = 0;
   private lastFrameMs = 0;
-  private lastVrActivityMs = 0;
   private peerConnected = false;
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
   private activePointerId: number | null = null;
   private readonly desktopSession: boolean;
   private readonly bgGuard: HostBackgroundGuard;
+  private readonly inactivityGuard: VrInactivityGuard;
   private backgroundTickerId: number | null = null;
   private wakeLock: WakeLockSentinel | null = null;
 
@@ -92,6 +91,7 @@ export class MobileApp {
     this.root = root;
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
+    this.inactivityGuard = new VrInactivityGuard(desktopSession);
     const initialSeed = generateCryptoSeed();
     this.roomCode = generateRoomCodeFromSeed(initialSeed);
     this.simState = createSimState(initialSeed, this.roundId);
@@ -197,7 +197,7 @@ export class MobileApp {
         this.peerConnected = true;
         this.networkErrorText = null;
         this.poseSeqGuard.reset();
-        this.lastVrActivityMs = performance.now();
+        this.inactivityGuard.reset();
         markVrConnected(this.simState);
         this.sendWelcomeBundle();
         void this.requestWakeLock();
@@ -208,24 +208,24 @@ export class MobileApp {
       },
       onRealtimeMessage: (msg) => {
         if (msg.t !== 'p') return;
-        this.lastVrActivityMs = performance.now();
         if (!this.poseSeqGuard.accept(msg.seq)) return;
+        this.inactivityGuard.onPoseReceived(performance.now());
         applyRemotePlayerPose(this.simState, msg);
       },
       onReliableMessage: (msg) => {
         if (msg.t === 'hello') {
           this.peerConnected = true;
-          this.lastVrActivityMs = performance.now();
           markVrConnected(this.simState);
           this.sendWelcomeBundle();
           return;
         }
         if (msg.t === 'vr_ready') {
           if (msg.roundId !== this.simState.roundId) return;
-          this.lastVrActivityMs = performance.now();
           if (markVrReady(this.simState)) {
+            const nowMs = performance.now();
             this.runner.reset();
-            this.lastFrameMs = performance.now();
+            this.lastFrameMs = nowMs;
+            this.inactivityGuard.onPlayingStarted(nowMs);
           }
           this.sendSnapshotNow();
           this.updateHud();
@@ -285,15 +285,7 @@ export class MobileApp {
 
     if (!this.bgGuard.canSimulate()) return;
 
-    const inactivityTimeoutMs = this.desktopSession
-      ? VR_INACTIVITY_TIMEOUT_DESKTOP_MS
-      : VR_INACTIVITY_TIMEOUT_MS;
-
-    if (
-      this.simState.status === 'playing' &&
-      this.lastVrActivityMs > 0 &&
-      nowMs - this.lastVrActivityMs > inactivityTimeoutMs
-    ) {
+    if (this.inactivityGuard.shouldPause(this.simState.status, nowMs)) {
       this.handleVrPaused();
       this.sendSnapshotNow();
     }
@@ -375,6 +367,7 @@ export class MobileApp {
     pauseSimForVrDisconnect(this.simState);
     this.activePointerId = null;
     this.runner.reset();
+    this.inactivityGuard.reset();
     this.updateStatusBanner();
   }
 
@@ -535,7 +528,9 @@ export class MobileApp {
   private resumeFromBackground(): void {
     this.bgGuard.resume();
     this.lastFrameMs = performance.now();
-    this.lastVrActivityMs = this.lastFrameMs;
+    if (this.simState.status === 'playing') {
+      this.inactivityGuard.onPlayingStarted(this.lastFrameMs);
+    }
     this.runner.reset();
     this.syncAccumulator = 0;
     this.session.sendReliable({
@@ -558,7 +553,7 @@ export class MobileApp {
     }
     this.bgGuard.resume();
     this.networkErrorText = null;
-    this.lastVrActivityMs = performance.now();
+    this.inactivityGuard.reset();
     this.runner.reset();
     this.syncAccumulator = 0;
     this.poseSeqGuard.reset();
