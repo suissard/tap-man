@@ -90,6 +90,7 @@ export class MobileApp {
 
   private readonly onVisibilityChangeBound = () => this.handleVisibilityChange();
   private readonly onPageHideBound = () => this.handlePageHide();
+  private readonly onWindowBlurBound = () => this.handleWindowBlur();
 
   constructor(root: HTMLElement, desktopSession = false) {
     this.root = root;
@@ -221,6 +222,7 @@ export class MobileApp {
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('pagehide', this.onPageHideBound);
+    window.addEventListener('blur', this.onWindowBlurBound);
 
     this.session = new PeerSession('host', this.roomCode, {
       onStatusChange: (diag) => this.updateDiagnostics(diag),
@@ -301,6 +303,7 @@ export class MobileApp {
     this.gestureController.destroy();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
     void this.wakeLock?.release?.().catch(() => {});
     this.session.leave();
   }
@@ -399,9 +402,18 @@ export class MobileApp {
     this.updateHud();
   }
 
+  private resetGestureState(): void {
+    this.gestureController.reset();
+    handleFingerCommand(this.simState, {
+      type: 'up',
+      x: this.simState.finger.x,
+      z: this.simState.finger.z,
+    });
+  }
+
   private handleVrPaused(): void {
     pauseSimForVrDisconnect(this.simState);
-    this.gestureController.reset();
+    this.resetGestureState();
     this.lastPoseAtMs = null;
     this.runner.reset();
     this.inactivityGuard.reset();
@@ -485,13 +497,14 @@ export class MobileApp {
     }
   }
 
+  private handleWindowBlur(): void {
+    if (!this.gestureController.isActive()) return;
+    this.resetGestureState();
+    this.sendSnapshotNow();
+  }
+
   private applyBackgroundPauseEffects(): void {
-    this.gestureController.reset();
-    handleFingerCommand(this.simState, {
-      type: 'up',
-      x: this.simState.finger.x,
-      z: this.simState.finger.z,
-    });
+    this.resetGestureState();
     this.runner.reset();
     this.session.sendReliable(createHostStatus(true, 'background'));
     this.sendSnapshotNow();
@@ -517,6 +530,7 @@ export class MobileApp {
   }
 
   private restartGame(): void {
+    this.resetGestureState();
     const newSeed = generateCryptoSeed();
     this.roundId += 1;
     this.simState = createSimState(newSeed, this.roundId);
