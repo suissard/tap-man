@@ -1,0 +1,323 @@
+import { CELL_SIZE, MAZE_COLS, MAZE_ROWS } from './constants.ts';
+import { createRng } from './rng.ts';
+import type { CellValue, GridCell, MazeData, Vec2 } from './types.ts';
+
+const CARDINAL_DIRS: readonly GridCell[] = [
+  { col: 0, row: -1 },
+  { col: 1, row: 0 },
+  { col: 0, row: 1 },
+  { col: -1, row: 0 },
+];
+
+export function cellIndex(col: number, row: number, cols: number): number {
+  return row * cols + col;
+}
+
+export function isInsideGrid(col: number, row: number, cols: number, rows: number): boolean {
+  return col >= 0 && row >= 0 && col < cols && row < rows;
+}
+
+export function getCellValue(maze: MazeData, col: number, row: number): CellValue {
+  if (!isInsideGrid(col, row, maze.cols, maze.rows)) {
+    return 1;
+  }
+  return maze.cells[cellIndex(col, row, maze.cols)] ?? 1;
+}
+
+export function isWallAtCell(maze: MazeData, col: number, row: number): boolean {
+  return getCellValue(maze, col, row) === 1;
+}
+
+/** Conversion cellule (col, row) -> centre monde (x, z). */
+export function gridToWorld(col: number, row: number, cellSize = CELL_SIZE): Vec2 {
+  return {
+    x: (col + 0.5) * cellSize,
+    z: (row + 0.5) * cellSize,
+  };
+}
+
+/** Conversion position monde (x, z) -> cellule (col, row). */
+export function worldToGrid(x: number, z: number, cellSize = CELL_SIZE): GridCell {
+  return {
+    col: Math.floor(x / cellSize),
+    row: Math.floor(z / cellSize),
+  };
+}
+
+export function isWallAtWorld(maze: MazeData, x: number, z: number): boolean {
+  const cell = worldToGrid(x, z, maze.cellSize);
+  return isWallAtCell(maze, cell.col, cell.row);
+}
+
+/** Calcule les distances BFS depuis une cellule sol. */
+export function computeDistanceMap(
+  cells: readonly CellValue[],
+  cols: number,
+  rows: number,
+  start: GridCell,
+): Int32Array {
+  const dist = new Int32Array(cols * rows).fill(-1);
+  if (!isInsideGrid(start.col, start.row, cols, rows)) return dist;
+  if (cells[cellIndex(start.col, start.row, cols)] !== 0) return dist;
+
+  const queue: GridCell[] = [start];
+  dist[cellIndex(start.col, start.row, cols)] = 0;
+
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head] as GridCell;
+    head += 1;
+    const curDist = dist[cellIndex(cur.col, cur.row, cols)] ?? 0;
+
+    for (const dir of CARDINAL_DIRS) {
+      const nc = cur.col + dir.col;
+      const nr = cur.row + dir.row;
+      if (!isInsideGrid(nc, nr, cols, rows)) continue;
+      const idx = cellIndex(nc, nr, cols);
+      if (cells[idx] === 0 && dist[idx] === -1) {
+        dist[idx] = curDist + 1;
+        queue.push({ col: nc, row: nr });
+      }
+    }
+  }
+
+  return dist;
+}
+
+/** Vérifie que 100 % des cellules sol sont atteignables depuis le point de départ joueur. */
+export function isMazeConnected(maze: MazeData): boolean {
+  const dist = computeDistanceMap(maze.cells, maze.cols, maze.rows, maze.playerSpawn);
+  for (let i = 0; i < maze.cells.length; i += 1) {
+    if (maze.cells[i] === 0 && dist[i] === -1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Génère un labyrinthe connexe déterministe (DFS itératif + ouvertures de boucles façon Pac-Man).
+ * Garantit des bordures fermées et une connectivité totale de toutes les cellules sol.
+ */
+export function generateMaze(
+  seed: number,
+  cols = MAZE_COLS,
+  rows = MAZE_ROWS,
+  cellSize = CELL_SIZE,
+): MazeData {
+  // Force des dimensions impaires pour aligner les murs et les couloirs.
+  const safeCols = cols % 2 === 1 ? Math.max(7, cols) : Math.max(7, cols + 1);
+  const safeRows = rows % 2 === 1 ? Math.max(7, rows) : Math.max(7, rows + 1);
+  const rng = createRng(seed);
+
+  const cells: CellValue[] = new Array<CellValue>(safeCols * safeRows).fill(1);
+  const visited = new Uint8Array(safeCols * safeRows);
+
+  const carve = (c: number, r: number): void => {
+    cells[cellIndex(c, r, safeCols)] = 0;
+  };
+
+  // DFS itératif (recursive backtracker) sur les cellules impaires.
+  const startCell: GridCell = { col: 1, row: 1 };
+  const stack: GridCell[] = [startCell];
+  visited[cellIndex(startCell.col, startCell.row, safeCols)] = 1;
+  carve(startCell.col, startCell.row);
+
+  while (stack.length > 0) {
+    const current = stack[stack.length - 1] as GridCell;
+    const neighbors: Array<{ next: GridCell; wall: GridCell }> = [];
+
+    for (const dir of CARDINAL_DIRS) {
+      const nc = current.col + dir.col * 2;
+      const nr = current.row + dir.row * 2;
+      if (nc <= 0 || nr <= 0 || nc >= safeCols - 1 || nr >= safeRows - 1) continue;
+      if (visited[cellIndex(nc, nr, safeCols)] === 0) {
+        neighbors.push({
+          next: { col: nc, row: nr },
+          wall: { col: current.col + dir.col, row: current.row + dir.row },
+        });
+      }
+    }
+
+    if (neighbors.length === 0) {
+      stack.pop();
+      continue;
+    }
+
+    const pick = neighbors[rng.nextInt(neighbors.length)] as { next: GridCell; wall: GridCell };
+    visited[cellIndex(pick.next.col, pick.next.row, safeCols)] = 1;
+    carve(pick.wall.col, pick.wall.row);
+    carve(pick.next.col, pick.next.row);
+    stack.push(pick.next);
+  }
+
+  // Ouvre ~18 % des murs internes séparant deux couloirs pour créer des boucles tactiques.
+  const removableWalls: GridCell[] = [];
+  for (let r = 1; r < safeRows - 1; r += 1) {
+    for (let c = 1; c < safeCols - 1; c += 1) {
+      if (cells[cellIndex(c, r, safeCols)] !== 1) continue;
+      const horizOpen =
+        cells[cellIndex(c - 1, r, safeCols)] === 0 && cells[cellIndex(c + 1, r, safeCols)] === 0;
+      const vertOpen =
+        cells[cellIndex(c, r - 1, safeCols)] === 0 && cells[cellIndex(c, r + 1, safeCols)] === 0;
+      if (horizOpen !== vertOpen) {
+        removableWalls.push({ col: c, row: r });
+      }
+    }
+  }
+  rng.shuffle(removableWalls);
+  const braidCount = Math.floor(removableWalls.length * 0.18);
+  for (let i = 0; i < braidCount; i += 1) {
+    const w = removableWalls[i] as GridCell;
+    carve(w.col, w.row);
+  }
+
+  // Spawn joueur : cellule sol la plus proche du centre-sud.
+  const targetCol = Math.floor(safeCols / 2);
+  const targetRow = safeRows - 2;
+  let playerSpawn: GridCell = { col: 1, row: safeRows - 2 };
+  let bestSpawnScore = Number.POSITIVE_INFINITY;
+  for (let r = Math.floor(safeRows / 2); r < safeRows - 1; r += 1) {
+    for (let c = 1; c < safeCols - 1; c += 1) {
+      if (cells[cellIndex(c, r, safeCols)] !== 0) continue;
+      const score = Math.abs(c - targetCol) + Math.abs(r - targetRow);
+      if (score < bestSpawnScore) {
+        bestSpawnScore = score;
+        playerSpawn = { col: c, row: r };
+      }
+    }
+  }
+
+  // Distances BFS depuis le joueur pour placer la sortie et les fantômes loin du spawn.
+  const distFromPlayer = computeDistanceMap(cells, safeCols, safeRows, playerSpawn);
+  const walkableCells: Array<{ cell: GridCell; dist: number }> = [];
+  for (let r = 1; r < safeRows - 1; r += 1) {
+    for (let c = 1; c < safeCols - 1; c += 1) {
+      if (cells[cellIndex(c, r, safeCols)] !== 0) continue;
+      walkableCells.push({ cell: { col: c, row: r }, dist: distFromPlayer[cellIndex(c, r, safeCols)] ?? 0 });
+    }
+  }
+
+  // Trie de façon déterministe par distance décroissante puis coordonnées.
+  walkableCells.sort((a, b) => b.dist - a.dist || a.cell.row - b.cell.row || a.cell.col - b.cell.col);
+
+  const exitCell = (walkableCells[0]?.cell ?? playerSpawn) as GridCell;
+
+  // Traqueur : cellule éloignée distincte de la sortie (parmi le haut du classement).
+  let stalkerSpawn: GridCell = walkableCells[1]?.cell ?? exitCell;
+  for (const candidate of walkableCells) {
+    if (candidate.cell.col === exitCell.col && candidate.cell.row === exitCell.row) continue;
+    const manhattan = Math.abs(candidate.cell.col - exitCell.col) + Math.abs(candidate.cell.row - exitCell.row);
+    if (manhattan >= 4) {
+      stalkerSpawn = candidate.cell;
+      break;
+    }
+  }
+
+  // Timide : autre cellule éloignée du joueur et distincte du Traqueur et de la sortie.
+  let shySpawn: GridCell = walkableCells[2]?.cell ?? stalkerSpawn;
+  for (const candidate of walkableCells) {
+    const isExit = candidate.cell.col === exitCell.col && candidate.cell.row === exitCell.row;
+    const isStalker =
+      candidate.cell.col === stalkerSpawn.col && candidate.cell.row === stalkerSpawn.row;
+    if (isExit || isStalker) continue;
+    const distToStalker =
+      Math.abs(candidate.cell.col - stalkerSpawn.col) + Math.abs(candidate.cell.row - stalkerSpawn.row);
+    if (distToStalker >= 4) {
+      shySpawn = candidate.cell;
+      break;
+    }
+  }
+
+  // Placement déterministe des pastilles : une partie représentative des cellules sol (~40 max).
+  const candidatePellets: GridCell[] = [];
+  for (const entry of walkableCells) {
+    const { col, row } = entry.cell;
+    const isSpawn = col === playerSpawn.col && row === playerSpawn.row;
+    const isExit = col === exitCell.col && row === exitCell.row;
+    if (!isSpawn && !isExit) {
+      candidatePellets.push({ col, row });
+    }
+  }
+  rng.shuffle(candidatePellets);
+  const pelletCount = Math.min(36, candidatePellets.length);
+  const pelletCells = candidatePellets
+    .slice(0, pelletCount)
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+
+  return {
+    seed: seed >>> 0,
+    cols: safeCols,
+    rows: safeRows,
+    cellSize,
+    cells,
+    playerSpawn,
+    exitCell,
+    ghostSpawns: {
+      stalker: stalkerSpawn,
+      shy: shySpawn,
+    },
+    pelletCells,
+  };
+}
+
+/**
+ * Résout les collisions cercle / murs (AABB de chaque cellule mur voisine).
+ * Empêche toute traversée de mur ou dépassement des bordures.
+ */
+export function resolveCircleWallCollision(
+  x: number,
+  z: number,
+  radius: number,
+  maze: MazeData,
+): Vec2 {
+  let rx = x;
+  let rz = z;
+  const cs = maze.cellSize;
+
+  // Deux passes garantissent un coin propre même en mouvement diagonal.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const minCol = Math.floor((rx - radius) / cs);
+    const maxCol = Math.floor((rx + radius) / cs);
+    const minRow = Math.floor((rz - radius) / cs);
+    const maxRow = Math.floor((rz + radius) / cs);
+
+    for (let r = minRow; r <= maxRow; r += 1) {
+      for (let c = minCol; c <= maxCol; c += 1) {
+        if (!isWallAtCell(maze, c, r)) continue;
+        const left = c * cs;
+        const right = left + cs;
+        const top = r * cs;
+        const bottom = top + cs;
+
+        const closestX = Math.max(left, Math.min(rx, right));
+        const closestZ = Math.max(top, Math.min(rz, bottom));
+        const dx = rx - closestX;
+        const dz = rz - closestZ;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < radius * radius) {
+          if (distSq > 1e-10) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            rx += (dx / dist) * push;
+            rz += (dz / dist) * push;
+          } else {
+            // Centre à l'intérieur d'un mur : expulse par la face la plus proche.
+            const penLeft = Math.abs(rx - left);
+            const penRight = Math.abs(right - rx);
+            const penTop = Math.abs(rz - top);
+            const penBottom = Math.abs(bottom - rz);
+            const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+            if (minPen === penLeft) rx = left - radius;
+            else if (minPen === penRight) rx = right + radius;
+            else if (minPen === penTop) rz = top - radius;
+            else rz = bottom + radius;
+          }
+        }
+      }
+    }
+  }
+
+  return { x: rx, z: rz };
+}

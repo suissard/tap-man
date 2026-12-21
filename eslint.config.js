@@ -33,8 +33,12 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
-          paths: ['three'],
-          message: 'La simulation (src/sim) ne doit pas dépendre de Three.js.',
+          paths: [
+            {
+              name: 'three',
+              message: 'La simulation (src/sim) ne doit pas dépendre de Three.js.',
+            },
+          ],
         },
       ],
     },
