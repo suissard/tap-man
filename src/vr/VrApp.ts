@@ -11,12 +11,18 @@ import {
 import {
   NETWORK_SYNC_INTERVAL,
   generateMaze,
+  normalizeAngle,
   normalizeRoomCode,
   stepPlayerMovement,
   type FingerState,
   type MazeData,
   type PlayerState,
 } from '../sim/index.ts';
+import {
+  DEFAULT_COMFORT_LEVEL,
+  formatComfortLabel,
+  type ComfortLevel,
+} from './comfort.ts';
 import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
@@ -81,6 +87,12 @@ export class VrApp {
   private xrSupported = false;
   private connectedCode = '';
   private networkLabel = 'Déconnecté';
+  private comfortLevel: ComfortLevel = DEFAULT_COMFORT_LEVEL;
+  private snapYawOffset = 0;
+  private hasPrevPlayerPose = false;
+  private prevPlayerX = 0;
+  private prevPlayerZ = 0;
+  private prevSimYaw = 0;
   private lastDomHudSignature = '';
   private readonly shellEl: HTMLElement;
 
@@ -643,6 +655,10 @@ export class VrApp {
       const synced = this.hudState.snapshot;
       const isPlaying = !this.hostPaused && synced?.status === 'playing';
 
+      if (inputFrame.xrActive && inputFrame.snapTurnDelta !== 0) {
+        this.snapYawOffset = normalizeAngle(this.snapYawOffset + inputFrame.snapTurnDelta);
+      }
+
       // Déplacement local zéro latence : uniquement quand la partie est en cours.
       if (isPlaying) {
         this.player = stepPlayerMovement(
@@ -659,6 +675,22 @@ export class VrApp {
         );
       }
 
+      let horizontalSpeed = 0;
+      let angularSpeed = 0;
+      if (this.hasPrevPlayerPose) {
+        horizontalSpeed = Math.hypot(
+          this.player.x - this.prevPlayerX,
+          this.player.z - this.prevPlayerZ,
+        ) / dt;
+        angularSpeed = inputFrame.xrActive
+          ? Math.abs(inputFrame.snapTurnDelta) / dt
+          : Math.abs(normalizeAngle(inputFrame.yaw - this.prevSimYaw)) / dt;
+      }
+      this.hasPrevPlayerPose = true;
+      this.prevPlayerX = this.player.x;
+      this.prevPlayerZ = this.player.z;
+      this.prevSimYaw = inputFrame.yaw;
+
       this.sceneView.updateCameraPose(
         this.player.x,
         this.player.z,
@@ -666,11 +698,19 @@ export class VrApp {
         this.player.yaw,
         inputFrame.pitch,
         inputFrame.xrActive,
+        this.snapYawOffset,
       );
 
       if (synced) {
         this.sceneView.applySyncedState(synced, dt, safeNowMs);
       }
+
+      this.sceneView.updateComfortVignette(
+        horizontalSpeed,
+        angularSpeed,
+        this.comfortLevel,
+        dt,
+      );
 
       const xrActive = inputFrame.xrActive;
       this.sceneView.updateStatusTint(
@@ -686,7 +726,7 @@ export class VrApp {
             hostPaused: this.hostPaused,
             crouching: this.player.crouching,
             networkLabel: this.networkLabel,
-            comfortLevelLabel: 'Confort : Moyen',
+            comfortLevelLabel: formatComfortLabel(this.comfortLevel),
             fingerAlert: null,
           }),
         );

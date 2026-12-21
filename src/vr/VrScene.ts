@@ -8,6 +8,8 @@ import {
 } from '../sim/constants.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import type { MazeData } from '../sim/types.ts';
+import { ComfortVignette } from './ComfortVignette.ts';
+import type { ComfortLevel } from './comfort.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
 import type { ClientSyncedState } from '../net/protocol.ts';
@@ -43,6 +45,7 @@ export class VrScene {
   private readonly fingerShadowMat: THREE.MeshBasicMaterial;
   private readonly fingerMeshGroup: THREE.Group;
   private readonly xrHud: XrHudOverlay;
+  private readonly comfortVignette: ComfortVignette;
   private readonly statusTintMesh: THREE.Mesh;
   private readonly statusTintGeo: THREE.PlaneGeometry;
   private readonly statusTintMat: THREE.MeshBasicMaterial;
@@ -76,6 +79,7 @@ export class VrScene {
     this.scene.add(this.rig);
 
     this.xrHud = new XrHudOverlay(this.rig);
+    this.comfortVignette = new ComfortVignette(this.camera);
 
     // Quad de retour d'état (accroupissement / dégâts) attaché à la caméra,
     // strictement séparé du vignettage anti-cinétose de confort.
@@ -371,16 +375,32 @@ export class VrScene {
     yaw: number,
     pitch: number,
     xrActive: boolean,
+    snapYawOffset = 0,
   ): void {
     if (xrActive) {
-      // En WebXR, la caméra porte le tracking physique local : on décale uniquement le rig.
+      // En WebXR, la caméra porte le tracking physique local : on pivote et décale le rig.
+      this.rig.rotation.y = snapYawOffset;
       const camPos = this.camera.position;
-      this.rig.position.set(x - camPos.x, 0, z - camPos.z);
+      const cos = Math.cos(snapYawOffset);
+      const sin = Math.sin(snapYawOffset);
+      const rotatedX = camPos.x * cos + camPos.z * sin;
+      const rotatedZ = -camPos.x * sin + camPos.z * cos;
+      this.rig.position.set(x - rotatedX, 0, z - rotatedZ);
       return;
     }
+    this.rig.rotation.y = 0;
     this.rig.position.set(0, 0, 0);
     this.camera.position.set(x, y, z);
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
+
+  updateComfortVignette(
+    speed: number,
+    angularSpeed: number,
+    level: ComfortLevel,
+    dt: number,
+  ): number {
+    return this.comfortVignette.update(speed, angularSpeed, level, dt);
   }
 
   setXrHudVisible(visible: boolean): void {
@@ -440,6 +460,7 @@ export class VrScene {
   dispose(): void {
     window.removeEventListener('resize', this.onResizeBound);
     this.xrHud.dispose();
+    this.comfortVignette.dispose();
     this.statusTintMesh.removeFromParent();
     this.statusTintGeo.dispose();
     this.statusTintMat.dispose();

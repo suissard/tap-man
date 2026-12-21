@@ -9,6 +9,8 @@ export interface VrInputFrame {
   pitch: number;
   headHeight: number;
   calibratePressed: boolean;
+  /** Incrément discret de rotation (snap-turn) demandé sur cette frame en radians. */
+  snapTurnDelta: number;
   /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
   xrActive: boolean;
 }
@@ -98,6 +100,7 @@ export class SimInputAdapter implements VrInputSource {
       pitch: this.pitch,
       headHeight,
       calibratePressed,
+      snapTurnDelta: 0,
       xrActive: false,
     };
   }
@@ -167,10 +170,14 @@ export class SimInputAdapter implements VrInputSource {
   }
 }
 
+const SNAP_TURN_RAD = Math.PI / 6; // ±30°
+const SNAP_TURN_ACTIVATE = 0.7;
+const SNAP_TURN_RELEASE = 0.3;
+
 /**
  * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
  * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
- * et la gâchette pour le calibrage.
+ * (translation + snap-turn ±30° sur manette droite si présente) et la gâchette pour le calibrage.
  */
 export class WebXrInputAdapter implements VrInputSource {
   readonly mode = 'vr' as const;
@@ -178,6 +185,7 @@ export class WebXrInputAdapter implements VrInputSource {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
   private lastTriggerDown = false;
+  private snapTurnArmed = true;
   private fallbackYaw = 0;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
 
@@ -200,6 +208,7 @@ export class WebXrInputAdapter implements VrInputSource {
         pitch: 0,
         headHeight: this.standingHeight,
         calibratePressed: false,
+        snapTurnDelta: 0,
         xrActive: false,
       };
     }
@@ -212,8 +221,18 @@ export class WebXrInputAdapter implements VrInputSource {
 
     let moveRight = 0;
     let moveForward = 0;
+    let snapTurnDelta = 0;
+    let rightStickX = 0;
+    let hasLeftGamepad = false;
     let triggerDown = false;
     const deadzone = 0.15;
+
+    for (const source of session.inputSources) {
+      if (source.handedness === 'left' && source.gamepad) {
+        hasLeftGamepad = true;
+        break;
+      }
+    }
 
     for (const source of session.inputSources) {
       const gp = source.gamepad;
@@ -223,12 +242,29 @@ export class WebXrInputAdapter implements VrInputSource {
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
       const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
       const axY = gp.axes.length >= 4 ? (gp.axes[3] ?? 0) : (gp.axes[1] ?? 0);
+
+      if (hasLeftGamepad && source.handedness === 'right') {
+        rightStickX = axX;
+        continue;
+      }
+
       if (Math.abs(axX) > deadzone && Math.abs(axX) >= Math.abs(moveRight)) {
         moveRight = axX;
       }
       if (Math.abs(axY) > deadzone && Math.abs(axY) >= Math.abs(moveForward)) {
         moveForward = -axY;
       }
+    }
+
+    if (hasLeftGamepad) {
+      if (this.snapTurnArmed && Math.abs(rightStickX) >= SNAP_TURN_ACTIVATE) {
+        snapTurnDelta = rightStickX > 0 ? -SNAP_TURN_RAD : SNAP_TURN_RAD;
+        this.snapTurnArmed = false;
+      } else if (!this.snapTurnArmed && Math.abs(rightStickX) < SNAP_TURN_RELEASE) {
+        this.snapTurnArmed = true;
+      }
+    } else {
+      this.snapTurnArmed = true;
     }
 
     const calibratePressed = triggerDown && !this.lastTriggerDown;
@@ -241,6 +277,7 @@ export class WebXrInputAdapter implements VrInputSource {
       pitch: 0,
       headHeight,
       calibratePressed,
+      snapTurnDelta,
       xrActive: true,
     };
   }
