@@ -1,8 +1,15 @@
 import { PeerSession, type PeerDiagnostics } from '../net/peerSession.ts';
 import {
-  PROTOCOL_VERSION,
   SequenceGuard,
   buildHostSnapshot,
+  createDamageEvent,
+  createExitEvent,
+  createFingerEvent,
+  createGameOverEvent,
+  createHostStatus,
+  createPelletEvent,
+  createRestartEvent,
+  createWelcomeMessage,
   type HostSnapshotPacket,
 } from '../net/protocol.ts';
 import {
@@ -351,23 +358,23 @@ export class MobileApp {
 
   private sendWelcomeBundle(): void {
     const snapshot = this.buildCurrentSnapshot();
-    this.session.sendReliable({
-      v: PROTOCOL_VERSION,
-      t: 'welcome',
-      seed: this.simState.seed,
-      code: this.roomCode,
-      roundId: this.simState.roundId,
-      paused: this.pausedForBackground,
-      snapshot,
-    });
-    if (this.simState.status === 'victory' || this.simState.status === 'defeat') {
-      this.session.sendReliable({
-        v: PROTOCOL_VERSION,
-        t: 'gameover_evt',
+    this.session.sendReliable(
+      createWelcomeMessage({
+        seed: this.simState.seed,
+        code: this.roomCode,
         roundId: this.simState.roundId,
-        status: this.simState.status,
-        lives: this.simState.player.lives,
-      });
+        paused: this.pausedForBackground,
+        snapshot,
+      }),
+    );
+    if (this.simState.status === 'victory' || this.simState.status === 'defeat') {
+      this.session.sendReliable(
+        createGameOverEvent({
+          roundId: this.simState.roundId,
+          status: this.simState.status,
+          lives: this.simState.player.lives,
+        }),
+      );
     }
     this.updateHud();
   }
@@ -385,52 +392,52 @@ export class MobileApp {
     for (const evt of events) {
       switch (evt.type) {
         case 'pellet_collected':
-          this.session.sendReliable({
-            v: PROTOCOL_VERSION,
-            t: 'pellet_evt',
-            pelletIndex: evt.pelletIndex,
-            collectedCount: evt.collectedCount,
-            totalCount: evt.totalCount,
-            energy: evt.energy,
-          });
+          this.session.sendReliable(
+            createPelletEvent({
+              pelletIndex: evt.pelletIndex,
+              collectedCount: evt.collectedCount,
+              totalCount: evt.totalCount,
+              energy: evt.energy,
+            }),
+          );
           break;
         case 'exit_unlocked':
-          this.session.sendReliable({ v: PROTOCOL_VERSION, t: 'exit_evt' });
+          this.session.sendReliable(createExitEvent());
           navigator.vibrate?.([80, 40, 80]);
           break;
         case 'player_damaged':
-          this.session.sendReliable({
-            v: PROTOCOL_VERSION,
-            t: 'damage_evt',
-            lives: evt.lives,
-            knockbackVx: evt.knockbackVx,
-            knockbackVz: evt.knockbackVz,
-            duration: evt.duration,
-            invincibleSeconds: evt.invincibleSeconds,
-          });
+          this.session.sendReliable(
+            createDamageEvent({
+              lives: evt.lives,
+              knockbackVx: evt.knockbackVx,
+              knockbackVz: evt.knockbackVz,
+              duration: evt.duration,
+              invincibleSeconds: evt.invincibleSeconds,
+            }),
+          );
           navigator.vibrate?.(250);
           break;
         case 'finger_changed':
-          this.session.sendReliable({
-            v: PROTOCOL_VERSION,
-            t: 'finger_evt',
-            cmd: evt.phase === 'idle' || evt.phase === 'overheated' ? 'up' : 'move',
-            phase: evt.phase,
-            x: evt.x,
-            z: evt.z,
-          });
+          this.session.sendReliable(
+            createFingerEvent({
+              cmd: evt.phase === 'idle' || evt.phase === 'overheated' ? 'up' : 'move',
+              phase: evt.phase,
+              x: evt.x,
+              z: evt.z,
+            }),
+          );
           if (evt.phase === 'overheated') {
             navigator.vibrate?.([150, 60, 150]);
           }
           break;
         case 'game_over':
-          this.session.sendReliable({
-            v: PROTOCOL_VERSION,
-            t: 'gameover_evt',
-            roundId: this.simState.roundId,
-            status: evt.status,
-            lives: this.simState.player.lives,
-          });
+          this.session.sendReliable(
+            createGameOverEvent({
+              roundId: this.simState.roundId,
+              status: evt.status,
+              lives: this.simState.player.lives,
+            }),
+          );
           this.sendSnapshotNow();
           break;
       }
@@ -446,14 +453,14 @@ export class MobileApp {
     this.canvasEl.setPointerCapture(e.pointerId);
     const evt = handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
     if (evt && evt.type === 'finger_changed') {
-      this.session.sendReliable({
-        v: PROTOCOL_VERSION,
-        t: 'finger_evt',
-        cmd: 'down',
-        phase: evt.phase,
-        x: evt.x,
-        z: evt.z,
-      });
+      this.session.sendReliable(
+        createFingerEvent({
+          cmd: 'down',
+          phase: evt.phase,
+          x: evt.x,
+          z: evt.z,
+        }),
+      );
     }
     this.sendSnapshotNow();
   }
@@ -479,14 +486,14 @@ export class MobileApp {
     };
     const evt = handleFingerCommand(this.simState, { type: 'up', x: pt.x, z: pt.z });
     if (evt && evt.type === 'finger_changed') {
-      this.session.sendReliable({
-        v: PROTOCOL_VERSION,
-        t: 'finger_evt',
-        cmd: 'up',
-        phase: evt.phase,
-        x: evt.x,
-        z: evt.z,
-      });
+      this.session.sendReliable(
+        createFingerEvent({
+          cmd: 'up',
+          phase: evt.phase,
+          x: evt.x,
+          z: evt.z,
+        }),
+      );
     }
     this.sendSnapshotNow();
   }
@@ -526,12 +533,7 @@ export class MobileApp {
       z: this.simState.finger.z,
     });
     this.runner.reset();
-    this.session.sendReliable({
-      v: PROTOCOL_VERSION,
-      t: 'host_status',
-      paused: true,
-      reason: 'background',
-    });
+    this.session.sendReliable(createHostStatus(true, 'background'));
     this.sendSnapshotNow();
     this.showBanner(
       'Attention : page mobile en arrière-plan — boucle hôte en pause.',
@@ -548,12 +550,7 @@ export class MobileApp {
     }
     this.runner.reset();
     this.syncAccumulator = 0;
-    this.session.sendReliable({
-      v: PROTOCOL_VERSION,
-      t: 'host_status',
-      paused: false,
-      reason: 'manual',
-    });
+    this.session.sendReliable(createHostStatus(false, 'manual'));
     this.sendSnapshotNow();
     this.updateStatusBanner();
     void this.requestWakeLock();
@@ -575,13 +572,13 @@ export class MobileApp {
     this.poseSeqGuard.reset();
     this.gameOverOverlayEl.classList.add('hidden');
     const snapshot = this.buildCurrentSnapshot();
-    this.session.sendReliable({
-      v: PROTOCOL_VERSION,
-      t: 'restart_evt',
-      seed: newSeed,
-      roundId: this.simState.roundId,
-      snapshot,
-    });
+    this.session.sendReliable(
+      createRestartEvent({
+        seed: newSeed,
+        roundId: this.simState.roundId,
+        snapshot,
+      }),
+    );
     this.updateHud();
   }
 

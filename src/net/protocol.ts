@@ -73,44 +73,136 @@ export type RealtimeMessage = VrPosePacket | HostSnapshotPacket;
 export type VrReadyTrigger = 'enter_vr' | 'calibrate' | 'manual';
 export type VrInactiveReason = 'hidden' | 'pagehide' | 'xr_ended' | 'xr_hidden';
 
+export interface WelcomeMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'welcome';
+  seed: number;
+  code: string;
+  roundId: number;
+  paused: boolean;
+  snapshot: HostSnapshotPacket;
+}
+
+export interface FingerEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'finger_evt';
+  cmd: FingerCommandType;
+  phase: FingerPhase;
+  x: number;
+  z: number;
+}
+
+export interface PelletEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'pellet_evt';
+  pelletIndex: number;
+  collectedCount: number;
+  totalCount: number;
+  energy: number;
+}
+
+export interface DamageEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'damage_evt';
+  lives: number;
+  knockbackVx: number;
+  knockbackVz: number;
+  duration: number;
+  invincibleSeconds: number;
+}
+
+export interface ExitEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'exit_evt';
+}
+
+export interface GameOverEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'gameover_evt';
+  roundId: number;
+  status: 'victory' | 'defeat';
+  lives: number;
+}
+
+export interface HostStatusMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'host_status';
+  paused: boolean;
+  reason?: 'background' | 'manual';
+}
+
+export interface RestartEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'restart_evt';
+  seed: number;
+  roundId: number;
+  snapshot: HostSnapshotPacket;
+}
+
 export type ReliableMessage =
   | { v: typeof PROTOCOL_VERSION; t: 'hello'; role: 'vr' | 'sim'; code: string }
-  | {
-      v: typeof PROTOCOL_VERSION;
-      t: 'welcome';
-      seed: number;
-      code: string;
-      roundId: number;
-      paused: boolean;
-      snapshot: HostSnapshotPacket;
-    }
+  | WelcomeMessage
   | { v: typeof PROTOCOL_VERSION; t: 'vr_ready'; roundId: number; trigger: VrReadyTrigger }
   | { v: typeof PROTOCOL_VERSION; t: 'vr_inactive'; roundId: number; reason: VrInactiveReason }
-  | { v: typeof PROTOCOL_VERSION; t: 'finger_evt'; cmd: FingerCommandType; phase: FingerPhase; x: number; z: number }
-  | { v: typeof PROTOCOL_VERSION; t: 'pellet_evt'; pelletIndex: number; collectedCount: number; totalCount: number; energy: number }
-  | {
-      v: typeof PROTOCOL_VERSION;
-      t: 'damage_evt';
-      lives: number;
-      knockbackVx: number;
-      knockbackVz: number;
-      duration: number;
-      invincibleSeconds: number;
-    }
-  | { v: typeof PROTOCOL_VERSION; t: 'exit_evt' }
-  | { v: typeof PROTOCOL_VERSION; t: 'gameover_evt'; roundId: number; status: 'victory' | 'defeat'; lives: number }
-  | { v: typeof PROTOCOL_VERSION; t: 'host_status'; paused: boolean; reason?: 'background' | 'manual' }
-  | {
-      v: typeof PROTOCOL_VERSION;
-      t: 'restart_evt';
-      seed: number;
-      roundId: number;
-      snapshot: HostSnapshotPacket;
-    }
+  | FingerEventMessage
+  | PelletEventMessage
+  | DamageEventMessage
+  | ExitEventMessage
+  | GameOverEventMessage
+  | HostStatusMessage
+  | RestartEventMessage
   | { v: typeof PROTOCOL_VERSION; t: 'ping'; id: number; sentAtMs: number }
   | { v: typeof PROTOCOL_VERSION; t: 'pong'; id: number; sentAtMs: number };
 
 export type ProtocolMessage = RealtimeMessage | ReliableMessage;
+
+/** Fabriques typées uniques pour les messages fiables émis par l'hôte mobile. */
+export function createWelcomeMessage(params: Omit<WelcomeMessage, 'v' | 't'>): WelcomeMessage {
+  return { v: PROTOCOL_VERSION, t: 'welcome', ...params };
+}
+
+export function createRestartEvent(
+  params: Omit<RestartEventMessage, 'v' | 't'>,
+): RestartEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'restart_evt', ...params };
+}
+
+export function createPelletEvent(
+  params: Omit<PelletEventMessage, 'v' | 't'>,
+): PelletEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'pellet_evt', ...params };
+}
+
+export function createDamageEvent(
+  params: Omit<DamageEventMessage, 'v' | 't'>,
+): DamageEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'damage_evt', ...params };
+}
+
+export function createFingerEvent(
+  params: Omit<FingerEventMessage, 'v' | 't'>,
+): FingerEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'finger_evt', ...params };
+}
+
+export function createHostStatus(
+  paused: boolean,
+  reason?: HostStatusMessage['reason'],
+): HostStatusMessage {
+  return reason !== undefined
+    ? { v: PROTOCOL_VERSION, t: 'host_status', paused, reason }
+    : { v: PROTOCOL_VERSION, t: 'host_status', paused };
+}
+
+export function createGameOverEvent(
+  params: Omit<GameOverEventMessage, 'v' | 't'>,
+): GameOverEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'gameover_evt', ...params };
+}
+
+export function createExitEvent(): ExitEventMessage {
+  return { v: PROTOCOL_VERSION, t: 'exit_evt' };
+}
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

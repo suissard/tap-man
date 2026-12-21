@@ -4,6 +4,14 @@ import {
   SequenceGuard,
   applyHostSnapshot,
   buildHostSnapshot,
+  createDamageEvent,
+  createExitEvent,
+  createFingerEvent,
+  createGameOverEvent,
+  createHostStatus,
+  createPelletEvent,
+  createRestartEvent,
+  createWelcomeMessage,
   decodePelletsMask,
   decodeProtocolMessage,
   encodePelletsMask,
@@ -176,5 +184,57 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
         ),
       ),
     ).toBeNull();
+  });
+
+  it('produit des messages valides et réversibles depuis toutes les fabriques hôte', () => {
+    const state = createSimState(707, 3);
+    const snapshot = buildHostSnapshot(state, 9, false, 4567);
+
+    const messages: ReliableMessage[] = [
+      createWelcomeMessage({
+        seed: state.seed,
+        code: 'WXYZ',
+        roundId: state.roundId,
+        paused: false,
+        snapshot,
+      }),
+      createRestartEvent({
+        seed: 808,
+        roundId: 4,
+        snapshot: { ...snapshot, roundId: 4, seq: 10 },
+      }),
+      createPelletEvent({
+        pelletIndex: 2,
+        collectedCount: 3,
+        totalCount: 36,
+        energy: 88,
+      }),
+      createDamageEvent({
+        lives: 2,
+        knockbackVx: 3.5,
+        knockbackVz: -1.5,
+        duration: 0.25,
+        invincibleSeconds: 2,
+      }),
+      createFingerEvent({
+        cmd: 'down',
+        phase: 'telegraph',
+        x: 5,
+        z: 7,
+      }),
+      createHostStatus(true, 'background'),
+      createHostStatus(false),
+      createGameOverEvent({
+        roundId: 3,
+        status: 'victory',
+        lives: 2,
+      }),
+      createExitEvent(),
+    ];
+
+    for (const msg of messages) {
+      expect(msg.v).toBe(PROTOCOL_VERSION);
+      expect(decodeProtocolMessage(encodeProtocolMessage(msg))).toEqual(msg);
+    }
   });
 });
