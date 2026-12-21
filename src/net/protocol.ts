@@ -30,14 +30,25 @@ export interface SnapshotGhost {
   frozen: boolean;
 }
 
+export interface SnapshotPlayer {
+  x: number;
+  z: number;
+  y: number;
+  yaw: number;
+  standingHeight: number;
+  crouching: boolean;
+}
+
 /** Paquet non fiable 30 Hz : Hôte mobile -> Client VR. */
 export interface HostSnapshotPacket {
   v: typeof PROTOCOL_VERSION;
   t: 's';
   seq: number;
+  roundId: number;
   tick: number;
   status: GameStatus;
   paused: boolean;
+  player: SnapshotPlayer;
   finger: {
     phase: FingerPhase;
     x: number;
@@ -59,9 +70,22 @@ export interface HostSnapshotPacket {
 export type RealtimeMessage = VrPosePacket | HostSnapshotPacket;
 
 /** Messages critiques échangés sur le canal fiable. */
+export type VrReadyTrigger = 'enter_vr' | 'calibrate' | 'manual';
+export type VrInactiveReason = 'hidden' | 'pagehide' | 'xr_ended';
+
 export type ReliableMessage =
   | { v: typeof PROTOCOL_VERSION; t: 'hello'; role: 'vr' | 'sim'; code: string }
-  | { v: typeof PROTOCOL_VERSION; t: 'welcome'; seed: number; code: string; paused: boolean }
+  | {
+      v: typeof PROTOCOL_VERSION;
+      t: 'welcome';
+      seed: number;
+      code: string;
+      roundId: number;
+      paused: boolean;
+      snapshot: HostSnapshotPacket;
+    }
+  | { v: typeof PROTOCOL_VERSION; t: 'vr_ready'; roundId: number; trigger: VrReadyTrigger }
+  | { v: typeof PROTOCOL_VERSION; t: 'vr_inactive'; roundId: number; reason: VrInactiveReason }
   | { v: typeof PROTOCOL_VERSION; t: 'finger_evt'; cmd: FingerCommandType; phase: FingerPhase; x: number; z: number }
   | { v: typeof PROTOCOL_VERSION; t: 'pellet_evt'; pelletIndex: number; collectedCount: number; totalCount: number; energy: number }
   | {
@@ -74,9 +98,15 @@ export type ReliableMessage =
       invincibleSeconds: number;
     }
   | { v: typeof PROTOCOL_VERSION; t: 'exit_evt' }
-  | { v: typeof PROTOCOL_VERSION; t: 'gameover_evt'; status: 'victory' | 'defeat' }
+  | { v: typeof PROTOCOL_VERSION; t: 'gameover_evt'; roundId: number; status: 'victory' | 'defeat'; lives: number }
   | { v: typeof PROTOCOL_VERSION; t: 'host_status'; paused: boolean; reason?: 'background' | 'manual' }
-  | { v: typeof PROTOCOL_VERSION; t: 'restart_evt'; seed: number }
+  | {
+      v: typeof PROTOCOL_VERSION;
+      t: 'restart_evt';
+      seed: number;
+      roundId: number;
+      snapshot: HostSnapshotPacket;
+    }
   | { v: typeof PROTOCOL_VERSION; t: 'ping'; id: number; sentAtMs: number }
   | { v: typeof PROTOCOL_VERSION; t: 'pong'; id: number; sentAtMs: number };
 
@@ -135,9 +165,18 @@ export function buildHostSnapshot(
     v: PROTOCOL_VERSION,
     t: 's',
     seq,
+    roundId: state.roundId,
     tick: state.tick,
     status: state.status,
     paused,
+    player: {
+      x: round3(state.player.x),
+      z: round3(state.player.z),
+      y: round3(state.player.y),
+      yaw: round3(state.player.yaw),
+      standingHeight: round3(state.player.standingHeight),
+      crouching: state.player.crouching,
+    },
     finger: {
       phase: state.finger.phase,
       x: round3(state.finger.x),
@@ -164,9 +203,11 @@ export function buildHostSnapshot(
 }
 
 export interface ClientSyncedState {
+  roundId: number;
   tick: number;
   status: GameStatus;
   paused: boolean;
+  player: SnapshotPlayer;
   finger: HostSnapshotPacket['finger'];
   ghosts: SnapshotGhost[];
   pelletsCollected: boolean[];
@@ -183,9 +224,11 @@ export function applyHostSnapshot(
 ): ClientSyncedState {
   const safeTotal = Math.max(0, totalPellets);
   return {
+    roundId: snapshot.roundId,
     tick: snapshot.tick,
     status: snapshot.status,
     paused: snapshot.paused,
+    player: { ...snapshot.player },
     finger: { ...snapshot.finger },
     ghosts: snapshot.ghosts.map((g) => ({ ...g })),
     pelletsCollected: decodePelletsMask(snapshot.pelletsMask, safeTotal),
@@ -214,7 +257,72 @@ function isValidFingerPhase(v: unknown): v is FingerPhase {
 }
 
 function isValidGameStatus(v: unknown): v is GameStatus {
-  return v === 'lobby' || v === 'playing' || v === 'victory' || v === 'defeat';
+  return (
+    v === 'waiting' ||
+    v === 'ready' ||
+    v === 'playing' ||
+    v === 'victory' ||
+    v === 'defeat'
+  );
+}
+
+function isValidVrReadyTrigger(v: unknown): v is VrReadyTrigger {
+  return v === 'enter_vr' || v === 'calibrate' || v === 'manual';
+}
+
+function isValidVrInactiveReason(v: unknown): v is VrInactiveReason {
+  return v === 'hidden' || v === 'pagehide' || v === 'xr_ended';
+}
+
+function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
+  if (!isObjectRecord(parsed)) return false;
+  if (parsed.v !== PROTOCOL_VERSION || parsed.t !== 's') return false;
+  if (
+    !isFiniteNumber(parsed.seq) ||
+    !isFiniteNumber(parsed.roundId) ||
+    !Number.isInteger(parsed.roundId) ||
+    parsed.roundId < 1 ||
+    !isFiniteNumber(parsed.tick) ||
+    !isValidGameStatus(parsed.status) ||
+    typeof parsed.paused !== 'boolean' ||
+    !isObjectRecord(parsed.player) ||
+    !isFiniteNumber(parsed.player.x) ||
+    !isFiniteNumber(parsed.player.z) ||
+    !isFiniteNumber(parsed.player.y) ||
+    !isFiniteNumber(parsed.player.yaw) ||
+    !isFiniteNumber(parsed.player.standingHeight) ||
+    typeof parsed.player.crouching !== 'boolean' ||
+    !isObjectRecord(parsed.finger) ||
+    !isValidFingerPhase(parsed.finger.phase) ||
+    !isFiniteNumber(parsed.finger.x) ||
+    !isFiniteNumber(parsed.finger.z) ||
+    !isFiniteNumber(parsed.finger.telegraphElapsed) ||
+    !isFiniteNumber(parsed.finger.overheatRemaining) ||
+    !isFiniteNumber(parsed.finger.energy) ||
+    !Array.isArray(parsed.ghosts) ||
+    typeof parsed.pelletsMask !== 'string' ||
+    !isFiniteNumber(parsed.pelletsTotal) ||
+    typeof parsed.exitUnlocked !== 'boolean' ||
+    !isFiniteNumber(parsed.lives) ||
+    !isFiniteNumber(parsed.invincibleRemaining) ||
+    !isFiniteNumber(parsed.hostTimeMs)
+  ) {
+    return false;
+  }
+  for (const g of parsed.ghosts) {
+    if (
+      !isObjectRecord(g) ||
+      typeof g.id !== 'string' ||
+      (g.kind !== 'stalker' && g.kind !== 'shy') ||
+      !isFiniteNumber(g.x) ||
+      !isFiniteNumber(g.z) ||
+      typeof g.pinned !== 'boolean' ||
+      typeof g.frozen !== 'boolean'
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Désérialise et valide strictement un paquet réseau. Retourne `null` si invalide. */
@@ -241,42 +349,8 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed as unknown as VrPosePacket;
       }
       case 's': {
-        if (
-          !isFiniteNumber(parsed.seq) ||
-          !isFiniteNumber(parsed.tick) ||
-          !isValidGameStatus(parsed.status) ||
-          typeof parsed.paused !== 'boolean' ||
-          !isObjectRecord(parsed.finger) ||
-          !isValidFingerPhase(parsed.finger.phase) ||
-          !isFiniteNumber(parsed.finger.x) ||
-          !isFiniteNumber(parsed.finger.z) ||
-          !isFiniteNumber(parsed.finger.telegraphElapsed) ||
-          !isFiniteNumber(parsed.finger.overheatRemaining) ||
-          !isFiniteNumber(parsed.finger.energy) ||
-          !Array.isArray(parsed.ghosts) ||
-          typeof parsed.pelletsMask !== 'string' ||
-          !isFiniteNumber(parsed.pelletsTotal) ||
-          typeof parsed.exitUnlocked !== 'boolean' ||
-          !isFiniteNumber(parsed.lives) ||
-          !isFiniteNumber(parsed.invincibleRemaining) ||
-          !isFiniteNumber(parsed.hostTimeMs)
-        ) {
-          return null;
-        }
-        for (const g of parsed.ghosts) {
-          if (
-            !isObjectRecord(g) ||
-            typeof g.id !== 'string' ||
-            (g.kind !== 'stalker' && g.kind !== 'shy') ||
-            !isFiniteNumber(g.x) ||
-            !isFiniteNumber(g.z) ||
-            typeof g.pinned !== 'boolean' ||
-            typeof g.frozen !== 'boolean'
-          ) {
-            return null;
-          }
-        }
-        return parsed as unknown as HostSnapshotPacket;
+        if (!isValidHostSnapshot(parsed)) return null;
+        return parsed;
       }
       case 'hello': {
         if ((parsed.role !== 'vr' && parsed.role !== 'sim') || typeof parsed.code !== 'string') {
@@ -288,7 +362,33 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         if (
           !isFiniteNumber(parsed.seed) ||
           typeof parsed.code !== 'string' ||
-          typeof parsed.paused !== 'boolean'
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          parsed.roundId < 1 ||
+          typeof parsed.paused !== 'boolean' ||
+          !isValidHostSnapshot(parsed.snapshot)
+        ) {
+          return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'vr_ready': {
+        if (
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          parsed.roundId < 1 ||
+          !isValidVrReadyTrigger(parsed.trigger)
+        ) {
+          return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'vr_inactive': {
+        if (
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          parsed.roundId < 1 ||
+          !isValidVrInactiveReason(parsed.reason)
         ) {
           return null;
         }
@@ -331,7 +431,15 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
       case 'exit_evt':
         return parsed as unknown as ReliableMessage;
       case 'gameover_evt': {
-        if (parsed.status !== 'victory' && parsed.status !== 'defeat') return null;
+        if (
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          parsed.roundId < 1 ||
+          (parsed.status !== 'victory' && parsed.status !== 'defeat') ||
+          !isFiniteNumber(parsed.lives)
+        ) {
+          return null;
+        }
         return parsed as unknown as ReliableMessage;
       }
       case 'host_status': {
@@ -346,7 +454,15 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed as unknown as ReliableMessage;
       }
       case 'restart_evt': {
-        if (!isFiniteNumber(parsed.seed)) return null;
+        if (
+          !isFiniteNumber(parsed.seed) ||
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          parsed.roundId < 1 ||
+          !isValidHostSnapshot(parsed.snapshot)
+        ) {
+          return null;
+        }
         return parsed as unknown as ReliableMessage;
       }
       case 'ping':

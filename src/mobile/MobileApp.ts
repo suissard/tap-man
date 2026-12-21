@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   SequenceGuard,
   buildHostSnapshot,
+  type HostSnapshotPacket,
 } from '../net/protocol.ts';
 import {
   FixedStepRunner,
@@ -12,11 +13,16 @@ import {
   createSimState,
   generateRoomCodeFromSeed,
   handleFingerCommand,
+  markVrConnected,
+  markVrReady,
+  pauseSimForVrDisconnect,
   stepSimulation,
   type SimEvent,
   type SimState,
 } from '../sim/index.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
+
+const VR_INACTIVITY_TIMEOUT_MS = 2500;
 
 function generateCryptoSeed(): number {
   const buf = new Uint32Array(1);
@@ -34,12 +40,16 @@ function generateCryptoSeed(): number {
 export class MobileApp {
   private readonly root: HTMLElement;
   private readonly roomCode: string;
+  private roundId = 1;
   private simState: SimState;
   private readonly runner = new FixedStepRunner();
   private readonly poseSeqGuard = new SequenceGuard();
   private snapshotSeq = 0;
   private syncAccumulator = 0;
   private lastFrameMs = 0;
+  private lastVrActivityMs = 0;
+  private peerConnected = false;
+  private networkErrorText: string | null = null;
   private rafId: number | null = null;
   private activePointerId: number | null = null;
   private pausedForBackground = false;
@@ -73,7 +83,7 @@ export class MobileApp {
     this.root = root;
     const initialSeed = generateCryptoSeed();
     this.roomCode = generateRoomCodeFromSeed(initialSeed);
-    this.simState = createSimState(initialSeed);
+    this.simState = createSimState(initialSeed, this.roundId);
 
     const simUrl = `${window.location.origin}${window.location.pathname}?mode=sim&code=${this.roomCode}`;
 
@@ -165,36 +175,53 @@ export class MobileApp {
     this.session = new PeerSession('host', this.roomCode, {
       onStatusChange: (diag) => this.updateDiagnostics(diag),
       onPeerConnected: () => {
+        this.peerConnected = true;
+        this.networkErrorText = null;
         this.poseSeqGuard.reset();
-        this.session.sendReliable({
-          v: PROTOCOL_VERSION,
-          t: 'welcome',
-          seed: this.simState.seed,
-          code: this.roomCode,
-          paused: this.pausedForBackground,
-        });
-        this.sendSnapshotNow();
+        this.lastVrActivityMs = performance.now();
+        markVrConnected(this.simState);
+        this.sendWelcomeBundle();
         void this.requestWakeLock();
+      },
+      onPeerDisconnected: () => {
+        this.peerConnected = false;
+        this.handleVrPaused();
       },
       onRealtimeMessage: (msg) => {
         if (msg.t !== 'p') return;
+        this.lastVrActivityMs = performance.now();
         if (!this.poseSeqGuard.accept(msg.seq)) return;
         applyRemotePlayerPose(this.simState, msg);
       },
       onReliableMessage: (msg) => {
         if (msg.t === 'hello') {
-          this.session.sendReliable({
-            v: PROTOCOL_VERSION,
-            t: 'welcome',
-            seed: this.simState.seed,
-            code: this.roomCode,
-            paused: this.pausedForBackground,
-          });
+          this.peerConnected = true;
+          this.lastVrActivityMs = performance.now();
+          markVrConnected(this.simState);
+          this.sendWelcomeBundle();
+          return;
+        }
+        if (msg.t === 'vr_ready') {
+          if (msg.roundId !== this.simState.roundId) return;
+          this.lastVrActivityMs = performance.now();
+          if (markVrReady(this.simState)) {
+            this.runner.reset();
+            this.lastFrameMs = performance.now();
+          }
           this.sendSnapshotNow();
+          this.updateHud();
+          return;
+        }
+        if (msg.t === 'vr_inactive') {
+          if (msg.roundId !== this.simState.roundId) return;
+          this.handleVrPaused();
+          this.sendSnapshotNow();
+          this.updateHud();
         }
       },
       onError: (message) => {
-        this.showBanner(message, true, false);
+        this.networkErrorText = message;
+        this.updateStatusBanner();
       },
     });
 
@@ -230,6 +257,15 @@ export class MobileApp {
     this.lastFrameMs = nowMs;
 
     if (!this.pausedForBackground) {
+      if (
+        this.simState.status === 'playing' &&
+        this.lastVrActivityMs > 0 &&
+        nowMs - this.lastVrActivityMs > VR_INACTIVITY_TIMEOUT_MS
+      ) {
+        this.handleVrPaused();
+        this.sendSnapshotNow();
+      }
+
       this.runner.advance(rawDt, (dt) => {
         const events = stepSimulation(this.simState, dt);
         this.dispatchSimEvents(events);
@@ -248,15 +284,50 @@ export class MobileApp {
     this.rafId = requestAnimationFrame((t) => this.loop(t));
   }
 
-  private sendSnapshotNow(): void {
+  private buildCurrentSnapshot(): HostSnapshotPacket {
     this.snapshotSeq += 1;
-    const snap = buildHostSnapshot(
+    return buildHostSnapshot(
       this.simState,
       this.snapshotSeq,
       this.pausedForBackground,
       Math.round(performance.now()),
     );
+  }
+
+  private sendSnapshotNow(): HostSnapshotPacket {
+    const snap = this.buildCurrentSnapshot();
     this.session.sendRealtime(snap);
+    return snap;
+  }
+
+  private sendWelcomeBundle(): void {
+    const snapshot = this.buildCurrentSnapshot();
+    this.session.sendReliable({
+      v: PROTOCOL_VERSION,
+      t: 'welcome',
+      seed: this.simState.seed,
+      code: this.roomCode,
+      roundId: this.simState.roundId,
+      paused: this.pausedForBackground,
+      snapshot,
+    });
+    if (this.simState.status === 'victory' || this.simState.status === 'defeat') {
+      this.session.sendReliable({
+        v: PROTOCOL_VERSION,
+        t: 'gameover_evt',
+        roundId: this.simState.roundId,
+        status: this.simState.status,
+        lives: this.simState.player.lives,
+      });
+    }
+    this.updateHud();
+  }
+
+  private handleVrPaused(): void {
+    pauseSimForVrDisconnect(this.simState);
+    this.activePointerId = null;
+    this.runner.reset();
+    this.updateStatusBanner();
   }
 
   private dispatchSimEvents(events: SimEvent[]): void {
@@ -305,7 +376,9 @@ export class MobileApp {
           this.session.sendReliable({
             v: PROTOCOL_VERSION,
             t: 'gameover_evt',
+            roundId: this.simState.roundId,
             status: evt.status,
+            lives: this.simState.player.lives,
           });
           this.sendSnapshotNow();
           break;
@@ -401,9 +474,9 @@ export class MobileApp {
   private resumeFromBackground(): void {
     this.pausedForBackground = false;
     this.lastFrameMs = performance.now();
+    this.lastVrActivityMs = this.lastFrameMs;
     this.runner.reset();
     this.syncAccumulator = 0;
-    this.hideBanner();
     this.session.sendReliable({
       v: PROTOCOL_VERSION,
       t: 'host_status',
@@ -411,20 +484,33 @@ export class MobileApp {
       reason: 'manual',
     });
     this.sendSnapshotNow();
+    this.updateStatusBanner();
     void this.requestWakeLock();
   }
 
   private restartGame(): void {
     const newSeed = generateCryptoSeed();
-    this.simState = createSimState(newSeed);
+    this.roundId += 1;
+    this.simState = createSimState(newSeed, this.roundId);
+    if (this.peerConnected) {
+      markVrConnected(this.simState);
+    }
     this.pausedForBackground = false;
+    this.networkErrorText = null;
+    this.lastVrActivityMs = performance.now();
     this.runner.reset();
     this.syncAccumulator = 0;
     this.poseSeqGuard.reset();
-    this.hideBanner();
     this.gameOverOverlayEl.classList.add('hidden');
-    this.session.sendReliable({ v: PROTOCOL_VERSION, t: 'restart_evt', seed: newSeed });
-    this.sendSnapshotNow();
+    const snapshot = this.buildCurrentSnapshot();
+    this.session.sendReliable({
+      v: PROTOCOL_VERSION,
+      t: 'restart_evt',
+      seed: newSeed,
+      roundId: this.simState.roundId,
+      snapshot,
+    });
+    this.updateHud();
   }
 
   private updateHud(): void {
@@ -444,6 +530,9 @@ export class MobileApp {
         ? `Surchauffe ${finger.overheatRemaining.toFixed(1)}s`
         : `${pct}%`;
 
+    this.updateStatusBadge();
+    this.updateStatusBanner();
+
     if (status === 'victory' || status === 'defeat') {
       this.gameOverOverlayEl.classList.remove('hidden');
       this.gameOverTitleEl.textContent = status === 'victory' ? 'Victoire !' : 'Défaite';
@@ -456,20 +545,64 @@ export class MobileApp {
     }
   }
 
-  private updateDiagnostics(diag: PeerDiagnostics): void {
+  private updateStatusBadge(): void {
+    const diag = this.session.getDiagnostics();
     this.statusBadgeEl.className = 'badge';
-    if (diag.status === 'connected') {
-      this.statusBadgeEl.classList.add('badge-ok');
-      this.statusBadgeEl.textContent = 'VR connecté';
-      if (!this.pausedForBackground) this.hideBanner();
-    } else if (diag.status === 'error') {
+    if (diag.status === 'error') {
       this.statusBadgeEl.classList.add('badge-err');
       this.statusBadgeEl.textContent = 'Erreur P2P';
-    } else {
+      return;
+    }
+    if (this.simState.status === 'waiting') {
       this.statusBadgeEl.classList.add('badge-warn');
       this.statusBadgeEl.textContent =
-        diag.status === 'connecting_relay' ? 'Connexion relais…' : 'En attente VR';
+        diag.status === 'connecting_relay' ? 'Connexion relais…' : 'En attente du joueur VR';
+      return;
     }
+    if (this.simState.status === 'ready') {
+      this.statusBadgeEl.classList.add('badge-warn');
+      this.statusBadgeEl.textContent =
+        this.simState.tick > 0 ? 'VR connecté · En pause' : 'VR connecté · En attente';
+      return;
+    }
+    this.statusBadgeEl.classList.add('badge-ok');
+    this.statusBadgeEl.textContent = 'VR connecté · En cours';
+  }
+
+  private updateStatusBanner(): void {
+    if (this.pausedForBackground) {
+      this.showBanner(
+        'Le mobile était en arrière-plan : la simulation hôte a été mise en pause pour éviter un gel.',
+        false,
+        true,
+      );
+      return;
+    }
+    if (this.networkErrorText) {
+      this.showBanner(this.networkErrorText, true, false);
+      return;
+    }
+    if (this.simState.status === 'waiting') {
+      const text =
+        this.simState.tick > 0
+          ? 'Partie en pause : en attente du joueur VR (progression conservée).'
+          : 'En attente du joueur VR — la partie démarrera dès son entrée en VR.';
+      this.showBanner(text, false, false);
+      return;
+    }
+    if (this.simState.status === 'ready') {
+      const text =
+        this.simState.tick > 0
+          ? 'Joueur VR reconnecté — en attente de confirmation pour reprendre…'
+          : 'Joueur VR connecté — en attente de confirmation (« Entrer en VR » / calibrage)…';
+      this.showBanner(text, false, false);
+      return;
+    }
+    this.hideBanner();
+  }
+
+  private updateDiagnostics(diag: PeerDiagnostics): void {
+    this.updateStatusBadge();
 
     const rttLabel = diag.rttMs !== null ? `${diag.rttMs} ms` : '—';
     const chanLabel =
