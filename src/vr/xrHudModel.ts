@@ -221,7 +221,7 @@ export function computeFingerAlert(
 
   const angleRad = Math.atan2(rightProj, forwardProj);
   const angleDeg = angleRad * RAD_TO_DEG;
-  if (Math.abs(angleDeg) <= FINGER_OFFSCREEN_THRESHOLD_DEG) {
+  if (Math.abs(angleDeg) <= FINGER_OFFSCREEN_THRESHOLD_DEG + 1e-9) {
     return null;
   }
 
