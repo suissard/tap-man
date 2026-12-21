@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PROTOCOL_VERSION,
+  SequenceGuard,
+  applyHostSnapshot,
+  buildHostSnapshot,
+  decodePelletsMask,
+  decodeProtocolMessage,
+  encodePelletsMask,
+  encodeProtocolMessage,
+  type HostSnapshotPacket,
+  type ReliableMessage,
+  type VrPosePacket,
+} from '../src/net/protocol.ts';
+import { createSimState } from '../src/sim/engine.ts';
+
+describe('Protocole de synchronisation et tolérance aux pertes', () => {
+  it('sérialise et désérialise sans perte le bitmask des pastilles', () => {
+    const flags = Array.from({ length: 36 }, (_, i) => i % 3 === 0 || i === 35);
+    const mask = encodePelletsMask(flags);
+    expect(decodePelletsMask(mask, flags.length)).toEqual(flags);
+  });
+
+  it('sérialise et désérialise sans perte les paquets de pose, snapshot et événements fiables', () => {
+    const pose: VrPosePacket = {
+      v: PROTOCOL_VERSION,
+      t: 'p',
+      seq: 12,
+      x: 5.25,
+      z: 9.75,
+      y: 1.62,
+      yaw: -1.25,
+      standingHeight: 1.7,
+      crouching: true,
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(pose))).toEqual(pose);
+
+    const state = createSimState(2026);
+    const p0 = state.pellets[0];
+    const p5 = state.pellets[5];
+    if (!p0 || !p5) throw new Error('Pastilles initiales introuvables');
+    p0.collected = true;
+    p5.collected = true;
+    state.finger.phase = 'active';
+    state.finger.energy = 64.5;
+    const snap = buildHostSnapshot(state, 42, false, 12345);
+    const decodedSnap = decodeProtocolMessage(encodeProtocolMessage(snap)) as HostSnapshotPacket;
+    expect(decodedSnap).toEqual(snap);
+
+    const applied = applyHostSnapshot(decodedSnap, state.pellets.length);
+    expect(applied.pelletsCollected[0]).toBe(true);
+    expect(applied.pelletsCollected[5]).toBe(true);
+    expect(applied.pelletsCollected[1]).toBe(false);
+    expect(applied.finger.phase).toBe('active');
+    expect(applied.lives).toBe(3);
+
+    const reliable: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'damage_evt',
+      lives: 2,
+      knockbackVx: 4.5,
+      knockbackVz: -2.0,
+      duration: 0.25,
+      invincibleSeconds: 2.0,
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(reliable))).toEqual(reliable);
+  });
+
+  it('rejette les paquets invalides ou d’une mauvaise version de protocole', () => {
+    const badJson = new TextEncoder().encode('{invalid');
+    expect(decodeProtocolMessage(badJson)).toBeNull();
+
+    const wrongVersion = new TextEncoder().encode(JSON.stringify({ v: 99, t: 'exit_evt' }));
+    expect(decodeProtocolMessage(wrongVersion)).toBeNull();
+
+    const missingField = new TextEncoder().encode(JSON.stringify({ v: PROTOCOL_VERSION, t: 'p', seq: 1 }));
+    expect(decodeProtocolMessage(missingField)).toBeNull();
+  });
+
+  it('reste cohérent face aux paquets perdus ou hors-ordre via SequenceGuard', () => {
+    const guard = new SequenceGuard();
+    expect(guard.accept(1)).toBe(true);
+    expect(guard.accept(2)).toBe(true);
+    // Paquets 3 et 4 perdus : le snapshot 5 reste accepté et resynchronise tout l'état.
+    expect(guard.accept(5)).toBe(true);
+    expect(guard.estimatedLost).toBe(2);
+    // Paquet tardif / doublon rejeté.
+    expect(guard.accept(3)).toBe(false);
+    expect(guard.accept(5)).toBe(false);
+    expect(guard.droppedOutOfOrder).toBe(2);
+    expect(guard.getLastSeq()).toBe(5);
+  });
+});
