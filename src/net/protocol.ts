@@ -71,7 +71,7 @@ export type RealtimeMessage = VrPosePacket | HostSnapshotPacket;
 
 /** Messages critiques échangés sur le canal fiable. */
 export type VrReadyTrigger = 'enter_vr' | 'calibrate' | 'manual';
-export type VrInactiveReason = 'hidden' | 'pagehide' | 'xr_ended';
+export type VrInactiveReason = 'hidden' | 'pagehide' | 'xr_ended' | 'xr_hidden';
 
 export type ReliableMessage =
   | { v: typeof PROTOCOL_VERSION; t: 'hello'; role: 'vr' | 'sim'; code: string }
@@ -271,7 +271,7 @@ function isValidVrReadyTrigger(v: unknown): v is VrReadyTrigger {
 }
 
 function isValidVrInactiveReason(v: unknown): v is VrInactiveReason {
-  return v === 'hidden' || v === 'pagehide' || v === 'xr_ended';
+  return v === 'hidden' || v === 'pagehide' || v === 'xr_ended' || v === 'xr_hidden';
 }
 
 function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {

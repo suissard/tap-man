@@ -31,10 +31,16 @@ import {
   markLocalVrReadySent,
   type VrHudState,
 } from './hudState.ts';
+import {
+  DESKTOP_SESSION_BANNER_TEXT,
+  VrActivityGuard,
+} from '../sessionPolicy.ts';
 import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
 import { VrScene } from './VrScene.ts';
 
 const HOST_STALE_TIMEOUT_MS = 1600;
+const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
+const DESKTOP_BG_KEEPALIVE_MS = 400;
 
 /**
  * Client VR unifié : fonctionne à l'identique en mode WebXR (défaut sur casque)
@@ -43,11 +49,16 @@ const HOST_STALE_TIMEOUT_MS = 1600;
 export class VrApp {
   private readonly root: HTMLElement;
   private readonly mode: 'vr' | 'sim';
+  private readonly desktopSession: boolean;
+  private readonly activityGuard: VrActivityGuard;
   private readonly sceneView: VrScene;
   private readonly input: VrInputSource;
   private readonly snapSeqGuard = new SequenceGuard();
 
   private session: PeerSession | null = null;
+  private activeXrSession: XRSession | null = null;
+  private backgroundKeepaliveId: number | null = null;
+  private hostStaleBannerShown = false;
   private maze: MazeData | null = null;
   private player: PlayerState | null = null;
   private finger: FingerState = {
@@ -91,18 +102,40 @@ export class VrApp {
   private readonly gameoverTitleEl: HTMLElement;
   private readonly gameoverDescEl: HTMLElement;
 
-  private readonly onVisibilityChangeBound = () => {
-    if (document.hidden) {
-      this.notifyVrInactive('hidden');
-    }
+  private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
+  private readonly onWindowBlurBound = () => {
+    const reason = this.activityGuard.onWindowBlur();
+    if (reason) this.notifyVrInactive(reason);
+  };
+  private readonly onWindowFocusBound = () => {
+    this.activityGuard.onWindowFocus();
   };
   private readonly onPageHideBound = () => {
-    this.notifyVrInactive('pagehide');
+    const reason = this.activityGuard.onPageHide();
+    if (reason) this.notifyVrInactive(reason);
+  };
+  private readonly onXrVisibilityChangeBound = () => {
+    if (!this.activeXrSession) return;
+    const reason = this.activityGuard.onXrVisibilityChange(this.activeXrSession.visibilityState);
+    if (reason) this.notifyVrInactive(reason);
+  };
+  private readonly onXrSessionEndBound = () => {
+    if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
+    this.detachXrSessionListeners();
+    const reason = this.activityGuard.onXrSessionEnd();
+    if (reason) this.notifyVrInactive(reason);
   };
 
-  constructor(root: HTMLElement, mode: 'vr' | 'sim', prefilledCode = '') {
+  constructor(root: HTMLElement, mode: 'vr' | 'sim', prefilledCode = '', desktopSession = false) {
     this.root = root;
     this.mode = mode;
+    this.desktopSession = desktopSession;
+    this.activityGuard = new VrActivityGuard(desktopSession);
+
+    const desktopStripHtml = this.desktopSession
+      ? `<div class="desktop-session-strip vr-desktop-strip" id="vr-desktop-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
+      : '';
+    const shellClass = this.desktopSession ? 'vr-shell desktop-session' : 'vr-shell';
 
     const hintText =
       mode === 'sim'
@@ -110,7 +143,8 @@ export class VrApp {
         : 'Joystick : déplacer · Baissez la tête (≤ 70 %) : passer sous le doigt · Gâchette : calibrer';
 
     this.root.innerHTML = `
-      <div class="vr-shell">
+      <div class="${shellClass}">
+        ${desktopStripHtml}
         <div class="vr-canvas-host" id="vr-canvas-host"></div>
         <div class="vr-vignette" id="vr-vignette"></div>
         <div class="vr-crosshair"></div>
@@ -242,6 +276,8 @@ export class VrApp {
     });
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
+    window.addEventListener('blur', this.onWindowBlurBound);
+    window.addEventListener('focus', this.onWindowFocusBound);
     window.addEventListener('pagehide', this.onPageHideBound);
 
     void this.detectWebXrSupport();
@@ -256,7 +292,11 @@ export class VrApp {
   }
 
   destroy(): void {
+    this.stopBackgroundKeepalive();
+    this.detachXrSessionListeners();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
+    window.removeEventListener('focus', this.onWindowFocusBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
     this.session?.leave();
     this.input.dispose();
@@ -292,16 +332,53 @@ export class VrApp {
         optionalFeatures: ['local-floor', 'bounded-floor'],
       });
       await this.sceneView.renderer.xr.setSession(xrSession);
+      this.detachXrSessionListeners();
+      this.activeXrSession = xrSession;
+      this.activityGuard.onXrSessionStart(xrSession.visibilityState);
+      this.stopBackgroundKeepalive();
+      xrSession.addEventListener('visibilitychange', this.onXrVisibilityChangeBound);
+      xrSession.addEventListener('end', this.onXrSessionEndBound);
       this.enterVrBtnEl.classList.add('hidden');
       this.calibrateStandingHeight(false, false);
       this.confirmVrReady('enter_vr');
-      xrSession.addEventListener('end', () => {
-        if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
-        this.notifyVrInactive('xr_ended');
-      });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       this.showBanner(`Impossible de démarrer WebXR : ${reason}`, true);
+    }
+  }
+
+  private detachXrSessionListeners(): void {
+    if (!this.activeXrSession) return;
+    this.activeXrSession.removeEventListener('visibilitychange', this.onXrVisibilityChangeBound);
+    this.activeXrSession.removeEventListener('end', this.onXrSessionEndBound);
+    this.activeXrSession = null;
+  }
+
+  private handleDocumentVisibilityChange(): void {
+    const transition = this.activityGuard.onDocumentVisibilityChange(document.hidden);
+    if (transition.needsBackgroundKeepalive) {
+      this.startBackgroundKeepalive();
+    } else {
+      this.stopBackgroundKeepalive();
+    }
+    if (transition.inactiveReason) {
+      this.notifyVrInactive(transition.inactiveReason);
+    }
+  }
+
+  private startBackgroundKeepalive(): void {
+    if (this.backgroundKeepaliveId !== null) return;
+    this.backgroundKeepaliveId = window.setInterval(() => {
+      if (!this.hostPaused && this.hudState.snapshot?.status === 'playing' && this.player !== null) {
+        this.sendPoseNow();
+      }
+    }, DESKTOP_BG_KEEPALIVE_MS);
+  }
+
+  private stopBackgroundKeepalive(): void {
+    if (this.backgroundKeepaliveId !== null) {
+      window.clearInterval(this.backgroundKeepaliveId);
+      this.backgroundKeepaliveId = null;
     }
   }
 
@@ -350,6 +427,10 @@ export class VrApp {
         if (this.hudState.snapshot) {
           this.finger = { ...this.hudState.snapshot.finger };
           this.hostPaused = this.hudState.snapshot.paused;
+          if (this.hostStaleBannerShown && !this.hostPaused) {
+            this.hostStaleBannerShown = false;
+            this.hideBanner();
+          }
           if (this.player) {
             this.player.lives = this.hudState.snapshot.lives;
             if (this.hudState.snapshot.status !== 'playing') {
@@ -574,30 +655,23 @@ export class VrApp {
         this.syncAccumulator += dt;
         if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
           this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
-          this.poseSeq += 1;
-          this.session?.sendRealtime({
-            v: PROTOCOL_VERSION,
-            t: 'p',
-            seq: this.poseSeq,
-            x: Math.round(this.player.x * 1000) / 1000,
-            z: Math.round(this.player.z * 1000) / 1000,
-            y: Math.round(this.player.y * 1000) / 1000,
-            yaw: Math.round(this.player.yaw * 1000) / 1000,
-            standingHeight: Math.round(this.player.standingHeight * 1000) / 1000,
-            crouching: this.player.crouching,
-          });
+          this.sendPoseNow();
         }
       }
 
       // Watchdog : alerte si l'hôte mobile ne répond plus (ex. onglet gelé).
+      const hostStaleTimeoutMs = this.desktopSession
+        ? HOST_STALE_TIMEOUT_DESKTOP_MS
+        : HOST_STALE_TIMEOUT_MS;
       if (
         this.session &&
         this.hudState.connected &&
         synced !== null &&
         !this.hostPaused &&
         this.lastSnapshotAtMs > 0 &&
-        nowMs - this.lastSnapshotAtMs > HOST_STALE_TIMEOUT_MS
+        nowMs - this.lastSnapshotAtMs > hostStaleTimeoutMs
       ) {
+        this.hostStaleBannerShown = true;
         this.showBanner(
           'Signal de l’hôte mobile interrompu (onglet en veille ou réseau instable ?).',
           true,
@@ -608,6 +682,22 @@ export class VrApp {
     }
 
     this.sceneView.render();
+  }
+
+  private sendPoseNow(): void {
+    if (!this.player || !this.session) return;
+    this.poseSeq += 1;
+    this.session.sendRealtime({
+      v: PROTOCOL_VERSION,
+      t: 'p',
+      seq: this.poseSeq,
+      x: Math.round(this.player.x * 1000) / 1000,
+      z: Math.round(this.player.z * 1000) / 1000,
+      y: Math.round(this.player.y * 1000) / 1000,
+      yaw: Math.round(this.player.yaw * 1000) / 1000,
+      standingHeight: Math.round(this.player.standingHeight * 1000) / 1000,
+      crouching: this.player.crouching,
+    });
   }
 
   private updateHud(): void {

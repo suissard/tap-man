@@ -20,9 +20,16 @@ import {
   type SimEvent,
   type SimState,
 } from '../sim/index.ts';
+import {
+  DESKTOP_SESSION_BANNER_TEXT,
+  HostBackgroundGuard,
+  buildModeUrl,
+} from '../sessionPolicy.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 
 const VR_INACTIVITY_TIMEOUT_MS = 2500;
+const VR_INACTIVITY_TIMEOUT_DESKTOP_MS = 5000;
+const DESKTOP_BG_TICK_INTERVAL_MS = 33;
 
 function generateCryptoSeed(): number {
   const buf = new Uint32Array(1);
@@ -52,7 +59,9 @@ export class MobileApp {
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
   private activePointerId: number | null = null;
-  private pausedForBackground = false;
+  private readonly desktopSession: boolean;
+  private readonly bgGuard: HostBackgroundGuard;
+  private backgroundTickerId: number | null = null;
   private wakeLock: WakeLockSentinel | null = null;
 
   private readonly session: PeerSession;
@@ -74,21 +83,31 @@ export class MobileApp {
   private readonly gameOverDescEl: HTMLElement;
 
   private readonly onVisibilityChangeBound = () => this.handleVisibilityChange();
-  private readonly onPageHideBound = () => this.pauseForBackground();
+  private readonly onPageHideBound = () => this.handlePageHide();
   private readonly onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
   private readonly onPointerMoveBound = (e: PointerEvent) => this.handlePointerMove(e);
   private readonly onPointerUpBound = (e: PointerEvent) => this.handlePointerUp(e);
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, desktopSession = false) {
     this.root = root;
+    this.desktopSession = desktopSession;
+    this.bgGuard = new HostBackgroundGuard(desktopSession);
     const initialSeed = generateCryptoSeed();
     this.roomCode = generateRoomCodeFromSeed(initialSeed);
     this.simState = createSimState(initialSeed, this.roundId);
 
-    const simUrl = `${window.location.origin}${window.location.pathname}?mode=sim&code=${this.roomCode}`;
+    const simUrl = buildModeUrl('sim', {
+      code: this.roomCode,
+      desktopSession: this.desktopSession,
+      basePath: `${window.location.origin}${window.location.pathname}`,
+    });
+    const desktopStripHtml = this.desktopSession
+      ? `<div class="desktop-session-strip" id="desktop-session-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
+      : '';
 
     this.root.innerHTML = `
       <div class="mobile-shell">
+        ${desktopStripHtml}
         <div class="hud-bar">
           <div class="hud-group">
             <span class="room-code-pill" title="Code de salle">${this.roomCode}</span>
@@ -228,10 +247,14 @@ export class MobileApp {
     this.session.connect();
     this.updateHud();
     this.lastFrameMs = performance.now();
+    if (this.desktopSession && document.hidden) {
+      this.handleVisibilityChange();
+    }
     this.loop(this.lastFrameMs);
   }
 
   destroy(): void {
+    this.stopBackgroundTicker();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -252,36 +275,61 @@ export class MobileApp {
     return el;
   }
 
-  private loop(nowMs: number): void {
+  private get pausedForBackground(): boolean {
+    return this.bgGuard.isPausedForBackground();
+  }
+
+  private advanceSimulationAndSync(nowMs: number): void {
     const rawDt = Math.max(0, (nowMs - this.lastFrameMs) / 1000);
     this.lastFrameMs = nowMs;
 
-    if (!this.pausedForBackground) {
-      if (
-        this.simState.status === 'playing' &&
-        this.lastVrActivityMs > 0 &&
-        nowMs - this.lastVrActivityMs > VR_INACTIVITY_TIMEOUT_MS
-      ) {
-        this.handleVrPaused();
-        this.sendSnapshotNow();
-      }
+    if (!this.bgGuard.canSimulate()) return;
 
-      this.runner.advance(rawDt, (dt) => {
-        const events = stepSimulation(this.simState, dt);
-        this.dispatchSimEvents(events);
-      });
+    const inactivityTimeoutMs = this.desktopSession
+      ? VR_INACTIVITY_TIMEOUT_DESKTOP_MS
+      : VR_INACTIVITY_TIMEOUT_MS;
 
-      this.syncAccumulator += Math.min(rawDt, 0.1);
-      if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
-        this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
-        this.sendSnapshotNow();
-      }
+    if (
+      this.simState.status === 'playing' &&
+      this.lastVrActivityMs > 0 &&
+      nowMs - this.lastVrActivityMs > inactivityTimeoutMs
+    ) {
+      this.handleVrPaused();
+      this.sendSnapshotNow();
     }
 
+    this.runner.advance(rawDt, (dt) => {
+      const events = stepSimulation(this.simState, dt);
+      this.dispatchSimEvents(events);
+    });
+
+    this.syncAccumulator += Math.min(rawDt, 0.1);
+    if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
+      this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
+      this.sendSnapshotNow();
+    }
+  }
+
+  private loop(nowMs: number): void {
+    this.advanceSimulationAndSync(nowMs);
     this.renderer.render(this.simState, nowMs);
     this.updateHud();
 
     this.rafId = requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private startBackgroundTicker(): void {
+    if (this.backgroundTickerId !== null) return;
+    this.backgroundTickerId = window.setInterval(() => {
+      this.advanceSimulationAndSync(performance.now());
+    }, DESKTOP_BG_TICK_INTERVAL_MS);
+  }
+
+  private stopBackgroundTicker(): void {
+    if (this.backgroundTickerId !== null) {
+      window.clearInterval(this.backgroundTickerId);
+      this.backgroundTickerId = null;
+    }
   }
 
   private buildCurrentSnapshot(): HostSnapshotPacket {
@@ -436,9 +484,17 @@ export class MobileApp {
   }
 
   private handleVisibilityChange(): void {
-    if (document.hidden) {
-      this.pauseForBackground();
-    } else if (this.pausedForBackground) {
+    const transition = this.bgGuard.onVisibilityChange(document.hidden);
+    if (transition.needsBackgroundTicker) {
+      this.startBackgroundTicker();
+    } else {
+      this.stopBackgroundTicker();
+    }
+    if (transition.shouldPauseNow) {
+      this.applyBackgroundPauseEffects();
+      return;
+    }
+    if (transition.showReturnedBanner) {
       this.showBanner(
         'Le mobile était en arrière-plan : la simulation hôte a été mise en pause pour éviter un gel.',
         false,
@@ -447,9 +503,14 @@ export class MobileApp {
     }
   }
 
-  private pauseForBackground(): void {
-    if (this.pausedForBackground) return;
-    this.pausedForBackground = true;
+  private handlePageHide(): void {
+    const transition = this.bgGuard.onPageHide();
+    if (transition.shouldPauseNow) {
+      this.applyBackgroundPauseEffects();
+    }
+  }
+
+  private applyBackgroundPauseEffects(): void {
     this.activePointerId = null;
     handleFingerCommand(this.simState, {
       type: 'up',
@@ -472,7 +533,7 @@ export class MobileApp {
   }
 
   private resumeFromBackground(): void {
-    this.pausedForBackground = false;
+    this.bgGuard.resume();
     this.lastFrameMs = performance.now();
     this.lastVrActivityMs = this.lastFrameMs;
     this.runner.reset();
@@ -495,7 +556,7 @@ export class MobileApp {
     if (this.peerConnected) {
       markVrConnected(this.simState);
     }
-    this.pausedForBackground = false;
+    this.bgGuard.resume();
     this.networkErrorText = null;
     this.lastVrActivityMs = performance.now();
     this.runner.reset();
