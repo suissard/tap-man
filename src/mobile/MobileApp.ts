@@ -440,9 +440,10 @@ export class MobileApp {
   private handlePointerDown(e: PointerEvent): void {
     if (this.pausedForBackground || this.simState.status !== 'playing') return;
     if (this.activePointerId !== null) return;
+    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
+    if (!pt) return;
     this.activePointerId = e.pointerId;
     this.canvasEl.setPointerCapture(e.pointerId);
-    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
     const evt = handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
     if (evt && evt.type === 'finger_changed') {
       this.session.sendReliable({
@@ -460,6 +461,7 @@ export class MobileApp {
   private handlePointerMove(e: PointerEvent): void {
     if (this.activePointerId !== e.pointerId) return;
     const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
+    if (!pt) return;
     handleFingerCommand(this.simState, { type: 'move', x: pt.x, z: pt.z });
   }
 
@@ -471,7 +473,10 @@ export class MobileApp {
     } catch {
       // Déjà relâché.
     }
-    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
+    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze) ?? {
+      x: this.simState.finger.x,
+      z: this.simState.finger.z,
+    };
     const evt = handleFingerCommand(this.simState, { type: 'up', x: pt.x, z: pt.z });
     if (evt && evt.type === 'finger_changed') {
       this.session.sendReliable({

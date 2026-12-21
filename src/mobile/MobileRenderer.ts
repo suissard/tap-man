@@ -9,11 +9,14 @@ import {
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import { computeVisionConePolygon, getForwardVector } from '../sim/vision.ts';
 import type { MazeData, SimState, Vec2 } from '../sim/types.ts';
+import {
+  computeViewTransform,
+  screenToWalkableWorld,
+  worldToScreen as projectWorldToScreen,
+  type ViewTransform,
+} from './viewTransform.ts';
 
-interface TransformMetrics {
-  scale: number;
-  offsetX: number;
-  offsetY: number;
+interface TransformMetrics extends ViewTransform {
   cssWidth: number;
   cssHeight: number;
 }
@@ -51,35 +54,25 @@ export class MobileRenderer {
 
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const worldW = maze.cols * maze.cellSize;
-    const worldH = maze.rows * maze.cellSize;
-    const pad = 16;
-    const scale = Math.min((cssWidth - pad * 2) / worldW, (cssHeight - pad * 2) / worldH);
-    const offsetX = (cssWidth - worldW * scale) * 0.5;
-    const offsetY = (cssHeight - worldH * scale) * 0.5;
-
-    this.metrics = { scale, offsetX, offsetY, cssWidth, cssHeight };
+    const transform = computeViewTransform(cssWidth, cssHeight, maze);
+    this.metrics = { ...transform, cssWidth, cssHeight };
   }
 
   private worldToScreen(x: number, z: number): { sx: number; sy: number } {
-    return {
-      sx: this.metrics.offsetX + x * this.metrics.scale,
-      sy: this.metrics.offsetY + z * this.metrics.scale,
-    };
+    return projectWorldToScreen(x, z, this.metrics);
   }
 
-  canvasPointToWorld(clientX: number, clientY: number, maze: MazeData): Vec2 {
+  canvasPointToWorld(clientX: number, clientY: number, maze: MazeData): Vec2 | null {
     const rect = this.canvas.getBoundingClientRect();
-    const lx = clientX - rect.left;
-    const ly = clientY - rect.top;
-    const worldW = maze.cols * maze.cellSize;
-    const worldH = maze.rows * maze.cellSize;
-    const x = (lx - this.metrics.offsetX) / this.metrics.scale;
-    const z = (ly - this.metrics.offsetY) / this.metrics.scale;
-    return {
-      x: Math.max(0, Math.min(worldW, x)),
-      z: Math.max(0, Math.min(worldH, z)),
-    };
+    const rawW = Math.floor(rect.width);
+    const rawH = Math.floor(rect.height);
+    if (rawW <= 0 || rawH <= 0) {
+      return null;
+    }
+    const cssWidth = Math.max(100, rawW);
+    const cssHeight = Math.max(100, rawH);
+    const transform = computeViewTransform(cssWidth, cssHeight, maze);
+    return screenToWalkableWorld(clientX - rect.left, clientY - rect.top, transform, maze);
   }
 
   render(state: SimState, nowMs: number): void {

@@ -14,7 +14,7 @@ import {
 } from './constants.ts';
 import { applyFingerCommand, createInitialFingerState, rechargeEnergyFromPellet, stepFingerAndEnergy } from './finger.ts';
 import { stepGhosts } from './ghosts.ts';
-import { generateMaze, gridToWorld } from './maze.ts';
+import { generateMaze, gridToWorld, isWallAtCell, worldToGrid } from './maze.ts';
 import { stepPlayerKnockback, stepPlayerMovement } from './player.ts';
 import { acceptRemotePose } from './poseValidation.ts';
 import type {
@@ -93,9 +93,14 @@ export function pauseSimForVrDisconnect(state: SimState): boolean {
   return true;
 }
 
-/** Applique une commande du doigt géant dans l'état hôte. */
+/** Applique une commande du doigt géant dans l'état hôte (rejette les murs sur down/move). */
 export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEvent | null {
   if (state.status !== 'playing') return null;
+  if (cmd.type === 'down' || cmd.type === 'move') {
+    if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.z)) return null;
+    const cell = worldToGrid(cmd.x, cmd.z, state.maze.cellSize);
+    if (isWallAtCell(state.maze, cell.col, cell.row)) return null;
+  }
   const changed = applyFingerCommand(state.finger, cmd);
   if (!changed) return null;
   return {
