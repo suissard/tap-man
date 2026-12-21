@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DESKTOP_SESSION_BANNER_TEXT,
+  HostBackgroundGuard,
+  VrActivityGuard,
+  buildModeUrl,
+  parseDesktopSessionFlag,
+} from '../src/sessionPolicy.ts';
+import {
+  FixedStepRunner,
+  createSimState,
+  markVrConnected,
+  markVrReady,
+  stepSimulation,
+} from '../src/sim/engine.ts';
+
+describe('Politique de session de bureau et cycle de vie WebXR', () => {
+  it('en mode bureau, onglet masqué ne met pas l’hôte en pause et la simulation continue ; hors mode, pause garantie (non-régression)', () => {
+    // 1. Mode bureau activé explicitement.
+    const desktopGuard = new HostBackgroundGuard(true);
+    const desktopState = createSimState(2026);
+    markVrConnected(desktopState);
+    markVrReady(desktopState);
+    const initialGhosts = desktopState.ghosts.map((g) => ({ x: g.x, z: g.z }));
+
+    const desktopTransition = desktopGuard.onVisibilityChange(true);
+    expect(desktopTransition).toEqual({
+      shouldPauseNow: false,
+      needsBackgroundTicker: true,
+      showReturnedBanner: false,
+    });
+    expect(desktopGuard.canSimulate()).toBe(true);
+    expect(desktopGuard.isPausedForBackground()).toBe(false);
+    expect(desktopGuard.onPageHide()).toEqual({ shouldPauseNow: false });
+
+    const desktopRunner = new FixedStepRunner();
+    for (let i = 0; i < 60; i += 1) {
+      if (desktopGuard.canSimulate()) {
+        desktopRunner.advance(1 / 60, (dt) => {
+          stepSimulation(desktopState, dt);
+        });
+      }
+    }
+    expect(desktopState.tick).toBe(60);
+    expect(
+      desktopState.ghosts.some((g, i) => {
+        const prev = initialGhosts[i];
+        return prev !== undefined && (g.x !== prev.x || g.z !== prev.z);
+      }),
+    ).toBe(true);
+
+    // Retour au premier plan en mode bureau : coupe le ticker de secours, pas de bannière de pause.
+    expect(desktopGuard.onVisibilityChange(false)).toEqual({
+      shouldPauseNow: false,
+      needsBackgroundTicker: false,
+      showReturnedBanner: false,
+    });
+
+    // 2. Hors mode bureau (comportement mobile réel) : onglet masqué => pause immédiate.
+    const mobileGuard = new HostBackgroundGuard(false);
+    const mobileState = createSimState(2026);
+    markVrConnected(mobileState);
+    markVrReady(mobileState);
+
+    const mobileTransition = mobileGuard.onVisibilityChange(true);
+    expect(mobileTransition).toEqual({
+      shouldPauseNow: true,
+      needsBackgroundTicker: false,
+      showReturnedBanner: false,
+    });
+    expect(mobileGuard.canSimulate()).toBe(false);
+    expect(mobileGuard.isPausedForBackground()).toBe(true);
+
+    // Un second événement hidden ne redéclenche pas la pause.
+    expect(mobileGuard.onVisibilityChange(true)).toEqual({
+      shouldPauseNow: false,
+      needsBackgroundTicker: false,
+      showReturnedBanner: false,
+    });
+
+    // Tant que la pause est active, la simulation n'avance pas.
+    const mobileRunner = new FixedStepRunner();
+    for (let i = 0; i < 60; i += 1) {
+      if (mobileGuard.canSimulate()) {
+        mobileRunner.advance(1 / 60, (dt) => {
+          stepSimulation(mobileState, dt);
+        });
+      }
+    }
+    expect(mobileState.tick).toBe(0);
+
+    // Retour au premier plan : reste en pause avec bannière jusqu'à reprise manuelle.
+    expect(mobileGuard.onVisibilityChange(false)).toEqual({
+      shouldPauseNow: false,
+      needsBackgroundTicker: false,
+      showReturnedBanner: true,
+    });
+    expect(mobileGuard.canSimulate()).toBe(false);
+
+    mobileGuard.resume();
+    expect(mobileGuard.canSimulate()).toBe(true);
+    expect(mobileGuard.onPageHide()).toEqual({ shouldPauseNow: true });
+    expect(mobileGuard.isPausedForBackground()).toBe(true);
+  });
+
+  it('n’active jamais le drapeau session de bureau par défaut ni depuis un état de visibilité', () => {
+    expect(DESKTOP_SESSION_BANNER_TEXT).toContain('Session de bureau');
+
+    expect(parseDesktopSessionFlag(undefined)).toBe(false);
+    expect(parseDesktopSessionFlag(null)).toBe(false);
+    expect(parseDesktopSessionFlag('')).toBe(false);
+    expect(parseDesktopSessionFlag('?mode=mobile')).toBe(false);
+    expect(parseDesktopSessionFlag('?mode=sim')).toBe(false);
+    expect(parseDesktopSessionFlag('?mode=vr')).toBe(false);
+    expect(parseDesktopSessionFlag('?desktop=0')).toBe(false);
+    expect(parseDesktopSessionFlag('?desktop=false')).toBe(false);
+    expect(parseDesktopSessionFlag('?desktop=true')).toBe(false);
+    expect(parseDesktopSessionFlag('?desktop=')).toBe(false);
+
+    expect(parseDesktopSessionFlag('?desktop=1')).toBe(true);
+    expect(parseDesktopSessionFlag('?mode=mobile&desktop=1')).toBe(true);
+    expect(parseDesktopSessionFlag(new URLSearchParams('mode=sim&code=ABCD&desktop=1'))).toBe(true);
+
+    expect(buildModeUrl('mobile')).toBe('?mode=mobile');
+    expect(buildModeUrl('sim', { code: 'ABCD' })).toBe('?mode=sim&code=ABCD');
+    expect(buildModeUrl('sim', { code: 'ABCD', desktopSession: false })).toBe('?mode=sim&code=ABCD');
+    expect(buildModeUrl('sim', { code: 'ABCD', desktopSession: true })).toBe(
+      '?mode=sim&code=ABCD&desktop=1',
+    );
+    expect(buildModeUrl('vr', { desktopSession: true, basePath: 'https://example.test/' })).toBe(
+      'https://example.test/?mode=vr&desktop=1',
+    );
+
+    // Aucun changement de visibilité ne peut activer desktopSession.
+    const hostGuard = new HostBackgroundGuard(false);
+    const vrGuard = new VrActivityGuard(false);
+    for (let i = 0; i < 5; i += 1) {
+      hostGuard.onVisibilityChange(true);
+      hostGuard.onVisibilityChange(false);
+      vrGuard.onDocumentVisibilityChange(true);
+      vrGuard.onDocumentVisibilityChange(false);
+      vrGuard.onWindowBlur();
+      vrGuard.onWindowFocus();
+    }
+    expect(hostGuard.desktopSession).toBe(false);
+    expect(vrGuard.desktopSession).toBe(false);
+  });
+
+  it('client VR en session WebXR simulée : la perte de focus et document.hidden ne mettent pas en pause, mais la mise en veille/fin XR oui', () => {
+    const vrGuard = new VrActivityGuard(false);
+
+    // Hors XR et hors mode bureau : document.hidden et pagehide déclenchent la pause.
+    expect(vrGuard.onDocumentVisibilityChange(true)).toEqual({
+      inactiveReason: 'hidden',
+      needsBackgroundKeepalive: false,
+    });
+    expect(vrGuard.onPageHide()).toBe('pagehide');
+
+    // Entrée en session WebXR active.
+    vrGuard.onXrSessionStart('visible');
+    expect(vrGuard.isXrSessionActive()).toBe(true);
+    expect(vrGuard.getXrVisibilityState()).toBe('visible');
+
+    // Perte de focus de l'onglet : jamais de pause.
+    expect(vrGuard.onWindowBlur()).toBeNull();
+    expect(vrGuard.isWindowFocused()).toBe(false);
+    vrGuard.onWindowFocus();
+    expect(vrGuard.isWindowFocused()).toBe(true);
+
+    // document.hidden / pagehide en immersive : jamais de pause.
+    expect(vrGuard.onDocumentVisibilityChange(true)).toEqual({
+      inactiveReason: null,
+      needsBackgroundKeepalive: false,
+    });
+    expect(vrGuard.onPageHide()).toBeNull();
+
+    // Superposition système XR (visible-blurred) : reste actif.
+    expect(vrGuard.onXrVisibilityChange('visible-blurred')).toBeNull();
+    expect(vrGuard.getXrVisibilityState()).toBe('visible-blurred');
+
+    // Mise en veille / retrait du casque (xrSession.visibilityState === 'hidden') => pause.
+    expect(vrGuard.onXrVisibilityChange('hidden')).toBe('xr_hidden');
+    expect(vrGuard.getXrVisibilityState()).toBe('hidden');
+
+    // Perte de session XR => pause.
+    expect(vrGuard.onXrSessionEnd()).toBe('xr_ended');
+    expect(vrGuard.isXrSessionActive()).toBe(false);
+    expect(vrGuard.onXrSessionEnd()).toBeNull();
+
+    // Une fois la session XR terminée, la protection document.hidden redevient active.
+    expect(vrGuard.onDocumentVisibilityChange(true)).toEqual({
+      inactiveReason: 'hidden',
+      needsBackgroundKeepalive: false,
+    });
+
+    // En mode bureau (hors XR), document.hidden ne met pas en pause et active le keepalive.
+    const desktopVrGuard = new VrActivityGuard(true);
+    expect(desktopVrGuard.onDocumentVisibilityChange(true)).toEqual({
+      inactiveReason: null,
+      needsBackgroundKeepalive: true,
+    });
+    expect(desktopVrGuard.onPageHide()).toBeNull();
+    expect(desktopVrGuard.onDocumentVisibilityChange(false)).toEqual({
+      inactiveReason: null,
+      needsBackgroundKeepalive: false,
+    });
+  });
+});

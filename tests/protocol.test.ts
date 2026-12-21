@@ -122,6 +122,22 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
     };
     expect(decodeProtocolMessage(encodeProtocolMessage(inactive))).toEqual(inactive);
 
+    const inactiveXrHidden: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'vr_inactive',
+      roundId: state.roundId,
+      reason: 'xr_hidden',
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(inactiveXrHidden))).toEqual(inactiveXrHidden);
+
+    expect(
+      decodeProtocolMessage(
+        new TextEncoder().encode(
+          JSON.stringify({ v: PROTOCOL_VERSION, t: 'vr_inactive', roundId: state.roundId, reason: 'unknown' }),
+        ),
+      ),
+    ).toBeNull();
+
     const gameOver: ReliableMessage = {
       v: PROTOCOL_VERSION,
       t: 'gameover_evt',
