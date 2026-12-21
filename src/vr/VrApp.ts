@@ -43,7 +43,7 @@ import {
 } from '../sessionPolicy.ts';
 import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
 import { VrScene } from './VrScene.ts';
-import { deriveXrHudRenderData } from './xrHudModel.ts';
+import { computeFingerAlert, deriveXrHudRenderData } from './xrHudModel.ts';
 
 const HOST_STALE_TIMEOUT_MS = 1600;
 const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
@@ -721,13 +721,18 @@ export class VrApp {
       );
       if (xrActive) {
         const view = deriveVrHudView(this.hudState);
+        const fingerAlert = computeFingerAlert(
+          { x: this.player.x, z: this.player.z },
+          this.player.yaw,
+          this.finger,
+        );
         this.sceneView.updateXrHud(
           deriveXrHudRenderData(view, {
             hostPaused: this.hostPaused,
             crouching: this.player.crouching,
             networkLabel: this.networkLabel,
             comfortLevelLabel: formatComfortLabel(this.comfortLevel),
-            fingerAlert: null,
+            fingerAlert,
           }),
         );
         this.sceneView.updateXrHudPose(dt);

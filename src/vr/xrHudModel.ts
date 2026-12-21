@@ -1,3 +1,6 @@
+import { FINGER_TELEGRAPH_SECONDS } from '../sim/constants.ts';
+import type { FingerState, Vec2 } from '../sim/types.ts';
+import { getForwardVector, getRightVector } from '../sim/vision.ts';
 import type { VrHudView } from './hudState.ts';
 
 /** Distance nominale du panneau HUD devant le joueur (en mètres). */
@@ -22,6 +25,11 @@ export const HUD_CAP_HEIGHT_RATIO = 0.72;
 export const HUD_PRIMARY_FONT_PX = 64;
 /** Police secondaire (statut, réseau, confort) : 2,82 cm de hauteur de glyphe à 1,6 m (1,01°). */
 export const HUD_SECONDARY_FONT_PX = 56;
+
+/** Seuil angulaire au-delà duquel le doigt actif est considéré hors champ (en degrés). */
+export const FINGER_OFFSCREEN_THRESHOLD_DEG = 35;
+/** Pas de quantification angulaire pour éviter de redessiner le canvas à 90 Hz. */
+export const FINGER_ANGLE_QUANTIZATION_DEG = 15;
 
 /** Facteur exponentiel de suivi angulaire du HUD (1/s) pour éviter l'effet « collé à la figure ». */
 export const HUD_FOLLOW_RATE = 7.5;
@@ -184,6 +192,76 @@ export function computeFollowAlpha(
   return Math.min(safeMax, 1 - Math.exp(-safeRate * dt));
 }
 
+/**
+ * Calcule l'indicateur directionnel « doigt hors champ » à partir de la pose du joueur
+ * et de l'état `finger` synchronisé.
+ * - Retourne `null` si le doigt est inactif (`idle` / `overheated`) ou dans le champ (±35°).
+ * - Quantifie l'angle par pas de 15° pour limiter les redessins de texture en VR.
+ */
+export function computeFingerAlert(
+  playerPos: Vec2,
+  playerYaw: number,
+  finger: FingerState,
+): FingerAlertIndicator | null {
+  if (finger.phase !== 'telegraph' && finger.phase !== 'active') {
+    return null;
+  }
+
+  const dx = finger.x - playerPos.x;
+  const dz = finger.z - playerPos.z;
+  const distanceMeters = Math.hypot(dx, dz);
+  if (distanceMeters < 1e-4) {
+    return null;
+  }
+
+  const forward = getForwardVector(playerYaw);
+  const right = getRightVector(playerYaw);
+  const forwardProj = dx * forward.x + dz * forward.z;
+  const rightProj = dx * right.x + dz * right.z;
+
+  const angleRad = Math.atan2(rightProj, forwardProj);
+  const angleDeg = angleRad * RAD_TO_DEG;
+  if (Math.abs(angleDeg) <= FINGER_OFFSCREEN_THRESHOLD_DEG) {
+    return null;
+  }
+
+  const quantizedAngleDeg =
+    Math.round(angleDeg / FINGER_ANGLE_QUANTIZATION_DEG) * FINGER_ANGLE_QUANTIZATION_DEG;
+  const side: FingerAlertSide =
+    Math.abs(angleDeg) >= 135 ? 'behind' : angleDeg >= 0 ? 'right' : 'left';
+
+  const dirX = Math.sin(angleRad);
+  const dirY = Math.cos(angleRad);
+  const maxComp = Math.max(Math.abs(dirX), Math.abs(dirY));
+  const edgeX = maxComp > 1e-6 ? dirX / maxComp : 0;
+  const edgeY = maxComp > 1e-6 ? dirY / maxComp : -1;
+
+  const urgency =
+    finger.phase === 'active'
+      ? 1
+      : Math.max(0, Math.min(1, finger.telegraphElapsed / FINGER_TELEGRAPH_SECONDS));
+  const urgencyBucket: FingerAlertUrgencyBucket =
+    finger.phase === 'active'
+      ? 'active'
+      : urgency >= 0.5
+        ? 'telegraph_imminent'
+        : 'telegraph_early';
+
+  return {
+    visible: true,
+    phase: finger.phase,
+    urgency,
+    urgencyBucket,
+    angleRad,
+    angleDeg,
+    quantizedAngleDeg,
+    side,
+    edgeX,
+    edgeY,
+    distanceMeters,
+  };
+}
+
 /** Formate le compteur chiffré des vies (ex. « 2 / 3 » ou « — / 3 »). */
 export function formatLivesReadout(lives: number | null, maxLives: number): string {
   const safeMax = Math.max(1, Math.round(maxLives));
@@ -310,6 +388,75 @@ function getStatusColors(tone: XrHudStatusTone): { bg: string; border: string; t
   }
 }
 
+function drawDirectionalArrow(
+  ctx: XrHudCanvasContext,
+  cx: number,
+  cy: number,
+  radius: number,
+  angleDeg: number,
+  fill: string,
+  stroke: string,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleDeg * DEG_TO_RAD);
+  ctx.beginPath();
+  ctx.moveTo(0, -radius);
+  ctx.lineTo(radius * 0.78, radius * 0.72);
+  ctx.lineTo(0, radius * 0.34);
+  ctx.lineTo(-radius * 0.78, radius * 0.72);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFingerAlertBadge(
+  ctx: XrHudCanvasContext,
+  alert: FingerAlertIndicator,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const isActive = alert.phase === 'active';
+  const isImminent = alert.urgencyBucket === 'telegraph_imminent';
+  const bg = isActive
+    ? 'rgba(220, 38, 38, 0.34)'
+    : isImminent
+      ? 'rgba(245, 158, 11, 0.38)'
+      : 'rgba(217, 119, 6, 0.24)';
+  const border = isActive ? '#ef4444' : '#f59e0b';
+  const textColor = isActive ? '#fca5a5' : '#fde68a';
+  const arrowColor = isActive ? '#f87171' : '#fbbf24';
+  const label = isActive ? 'DOIGT ACTIF' : 'DOIGT IMMINENT';
+
+  traceRoundedRect(ctx, x, y, w, h, 18);
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.lineWidth = isActive ? 5 : 3;
+  ctx.strokeStyle = border;
+  ctx.stroke();
+
+  const cy = y + h * 0.5;
+  const arrowCx = alert.side === 'right' ? x + w - 40 : x + 40;
+  drawDirectionalArrow(ctx, arrowCx, cy, 20, alert.quantizedAngleDeg, arrowColor, '#0f172a');
+
+  ctx.font = `700 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = textColor;
+  if (alert.side === 'right') {
+    ctx.textAlign = 'left';
+    ctx.fillText(label, x + 20, cy + 2, w - 82);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.fillText(label, x + w - 20, cy + 2, w - 82);
+  }
+}
+
 /**
  * Dessine l'intégralité du panneau HUD 3D dans un contexte Canvas 2D.
  * Ordre de priorité visuelle :
@@ -375,29 +522,55 @@ export function drawXrHudCanvas(ctx: XrHudCanvasContext, data: XrHudRenderData):
   // --- Ligne 2 : Statut (gauche) & Posture / Alerte doigt (droite) — priorité 3 & 4 ---
   const row2Y = 166;
   const statusColors = getStatusColors(data.statusTone);
-  traceRoundedRect(ctx, 32, row2Y - 36, 360, 72, 18);
-  ctx.fillStyle = statusColors.bg;
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = statusColors.border;
-  ctx.stroke();
-
-  ctx.font = `700 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = statusColors.text;
-  ctx.fillText(data.statusLabel, 212, row2Y + 2, 336);
-
-  if (data.crouching) {
-    traceRoundedRect(ctx, 412, row2Y - 36, 356, 72, 18);
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.26)';
+  if (data.fingerAlert) {
+    // Alerte directionnelle prioritaire : ancrée selon le côté (gauche / droite / bas).
+    const statusX = data.fingerAlert.side === 'left' ? 444 : 32;
+    const statusW = 324;
+    traceRoundedRect(ctx, statusX, row2Y - 36, statusW, 72, 18);
+    ctx.fillStyle = statusColors.bg;
     ctx.fill();
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = statusColors.border;
     ctx.stroke();
 
+    ctx.font = `700 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#bae6fd';
-    ctx.fillText('ACCROUPI', 590, row2Y + 2, 332);
+    ctx.fillStyle = statusColors.text;
+    ctx.fillText(data.statusLabel, statusX + statusW * 0.5, row2Y + 2, statusW - 24);
+
+    if (data.fingerAlert.side === 'left') {
+      drawFingerAlertBadge(ctx, data.fingerAlert, 32, row2Y - 36, 396, 72);
+    } else if (data.fingerAlert.side === 'right') {
+      drawFingerAlertBadge(ctx, data.fingerAlert, 372, row2Y - 36, 396, 72);
+    } else {
+      // Doigt derrière : indicateur centré sur la zone inférieure du panneau.
+      drawFingerAlertBadge(ctx, data.fingerAlert, 372, row2Y - 36, 396, 72);
+    }
+  } else {
+    traceRoundedRect(ctx, 32, row2Y - 36, 360, 72, 18);
+    ctx.fillStyle = statusColors.bg;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = statusColors.border;
+    ctx.stroke();
+
+    ctx.font = `700 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = statusColors.text;
+    ctx.fillText(data.statusLabel, 212, row2Y + 2, 336);
+
+    if (data.crouching) {
+      traceRoundedRect(ctx, 412, row2Y - 36, 356, 72, 18);
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.26)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText('ACCROUPI', 590, row2Y + 2, 332);
+    }
   }
 
   // --- Ligne 3 : Réseau / ping & Réglage de confort — priorité 5 (discret) ---
@@ -408,6 +581,19 @@ export function drawXrHudCanvas(ctx: XrHudCanvasContext, data: XrHudRenderData):
 
   ctx.textAlign = 'left';
   ctx.fillText(data.networkLabel, 36, row3Y, 370);
+
+  if (data.fingerAlert?.side === 'behind') {
+    const isActive = data.fingerAlert.phase === 'active';
+    drawDirectionalArrow(
+      ctx,
+      w * 0.5,
+      row3Y + 8,
+      14,
+      data.fingerAlert.quantizedAngleDeg,
+      isActive ? '#f87171' : '#fbbf24',
+      '#0f172a',
+    );
+  }
 
   ctx.textAlign = 'right';
   ctx.fillText(data.comfortLevelLabel, w - 36, row3Y, 350);
