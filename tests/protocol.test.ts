@@ -90,4 +90,75 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
     expect(guard.droppedOutOfOrder).toBe(2);
     expect(guard.getLastSeq()).toBe(5);
   });
+
+  it('valide les nouveaux messages de cycle de vie (welcome avec snapshot, vr_ready, vr_inactive, gameover_evt, restart_evt)', () => {
+    const state = createSimState(404);
+    const snapshot = buildHostSnapshot(state, 1, false, 999);
+
+    const welcome: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'welcome',
+      seed: state.seed,
+      code: 'ABCD',
+      roundId: state.roundId,
+      paused: false,
+      snapshot,
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(welcome))).toEqual(welcome);
+
+    const ready: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'vr_ready',
+      roundId: state.roundId,
+      trigger: 'enter_vr',
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(ready))).toEqual(ready);
+
+    const inactive: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'vr_inactive',
+      roundId: state.roundId,
+      reason: 'hidden',
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(inactive))).toEqual(inactive);
+
+    const gameOver: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'gameover_evt',
+      roundId: state.roundId,
+      status: 'defeat',
+      lives: 0,
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(gameOver))).toEqual(gameOver);
+
+    const restart: ReliableMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'restart_evt',
+      seed: 505,
+      roundId: 2,
+      snapshot: { ...snapshot, roundId: 2, seq: 2 },
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(restart))).toEqual(restart);
+
+    // Variantes invalides rejetées.
+    expect(
+      decodeProtocolMessage(
+        encodeProtocolMessage({ v: PROTOCOL_VERSION, t: 'vr_ready', roundId: 0, trigger: 'enter_vr' } as unknown as ReliableMessage),
+      ),
+    ).toBeNull();
+    expect(
+      decodeProtocolMessage(
+        new TextEncoder().encode(
+          JSON.stringify({ v: PROTOCOL_VERSION, t: 'welcome', seed: 1, code: 'ABCD', roundId: 1, paused: false }),
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      decodeProtocolMessage(
+        new TextEncoder().encode(
+          JSON.stringify({ v: PROTOCOL_VERSION, t: 'gameover_evt', status: 'defeat' }),
+        ),
+      ),
+    ).toBeNull();
+  });
 });

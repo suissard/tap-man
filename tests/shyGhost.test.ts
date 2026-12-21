@@ -32,6 +32,7 @@ function makeShyState(maze: MazeData): SimState {
   const shyPos = gridToWorld(maze.ghostSpawns.shy.col, maze.ghostSpawns.shy.row, maze.cellSize);
   return {
     seed: 1,
+    roundId: 1,
     tick: 0,
     elapsedTime: 0,
     status: 'playing',

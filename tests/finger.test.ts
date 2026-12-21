@@ -55,6 +55,7 @@ describe('Doigt géant et accroupissement', () => {
 
     const state: SimState = {
       seed: 1,
+      roundId: 1,
       tick: 0,
       elapsedTime: 0,
       status: 'playing',

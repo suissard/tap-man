@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_STANDING_HEIGHT, INVINCIBILITY_SECONDS, MAX_LIVES } from '../src/sim/constants.ts';
-import { createSimState, stepSimulation } from '../src/sim/engine.ts';
+import { createSimState, markVrConnected, markVrReady, stepSimulation } from '../src/sim/engine.ts';
 import { createInitialFingerState } from '../src/sim/finger.ts';
 import { gridToWorld, isWallAtWorld } from '../src/sim/maze.ts';
 import type { MazeData, SimState } from '../src/sim/types.ts';
@@ -30,6 +30,7 @@ function makeOpenArenaState(): SimState {
   const shyPos = gridToWorld(1, 1, maze.cellSize);
   return {
     seed: 1,
+    roundId: 1,
     tick: 0,
     elapsedTime: 0,
     status: 'playing',
@@ -115,11 +116,14 @@ describe('Système de vies, invincibilité et recul', () => {
 
   it('ne pousse jamais le joueur dans un mur lors d’un recul sur un labyrinthe réel', () => {
     const state = createSimState(314159);
+    markVrConnected(state);
+    markVrReady(state);
     const stalker = state.ghosts.find((g) => g.kind === 'stalker');
     if (!stalker) throw new Error('Traqueur introuvable');
     stalker.x = state.player.x + 0.1;
     stalker.z = state.player.z;
     stepSimulation(state, 1 / 60);
+    expect(state.player.lives).toBe(MAX_LIVES - 1);
     for (let i = 0; i < 20; i += 1) {
       stepSimulation(state, 1 / 60);
       expect(isWallAtWorld(state.maze, state.player.x, state.player.z)).toBe(false);
