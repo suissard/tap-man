@@ -32,6 +32,7 @@ import {
   buildModeUrl,
 } from '../sessionPolicy.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
+import { PointerGestureController } from './PointerGestureController.ts';
 
 const DESKTOP_BG_TICK_INTERVAL_MS = 33;
 
@@ -61,7 +62,6 @@ export class MobileApp {
   private peerConnected = false;
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
-  private activePointerId: number | null = null;
   private lastPoseAtMs: number | null = null;
   private readonly desktopSession: boolean;
   private readonly bgGuard: HostBackgroundGuard;
@@ -71,6 +71,7 @@ export class MobileApp {
 
   private readonly session: PeerSession;
   private readonly renderer: MobileRenderer;
+  private readonly gestureController: PointerGestureController;
 
   private readonly statusBadgeEl: HTMLElement;
   private readonly statusBannerEl: HTMLElement;
@@ -89,9 +90,6 @@ export class MobileApp {
 
   private readonly onVisibilityChangeBound = () => this.handleVisibilityChange();
   private readonly onPageHideBound = () => this.handlePageHide();
-  private readonly onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
-  private readonly onPointerMoveBound = (e: PointerEvent) => this.handlePointerMove(e);
-  private readonly onPointerUpBound = (e: PointerEvent) => this.handlePointerUp(e);
 
   constructor(root: HTMLElement, desktopSession = false) {
     this.root = root;
@@ -181,6 +179,37 @@ export class MobileApp {
     this.gameOverDescEl = this.mustEl('gameover-desc');
 
     this.renderer = new MobileRenderer(this.canvasEl);
+    this.gestureController = new PointerGestureController({
+      target: this.canvasEl,
+      clientToWorld: (clientX, clientY) =>
+        this.renderer.canvasPointToWorld(clientX, clientY, this.simState.maze),
+      canStart: () => !this.pausedForBackground && this.simState.status === 'playing',
+      callbacks: {
+        onFingerDown: (pt) => {
+          handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
+          this.sendSnapshotNow();
+        },
+        onFingerMove: (pt) => {
+          handleFingerCommand(this.simState, { type: 'move', x: pt.x, z: pt.z });
+        },
+        onFingerUp: () => {
+          handleFingerCommand(this.simState, {
+            type: 'up',
+            x: this.simState.finger.x,
+            z: this.simState.finger.z,
+          });
+          this.sendSnapshotNow();
+        },
+        onFingerCancel: () => {
+          handleFingerCommand(this.simState, {
+            type: 'up',
+            x: this.simState.finger.x,
+            z: this.simState.finger.z,
+          });
+          this.sendSnapshotNow();
+        },
+      },
+    });
 
     this.mustEl('btn-copy-code').addEventListener('click', () => {
       void navigator.clipboard?.writeText(this.roomCode);
@@ -190,10 +219,6 @@ export class MobileApp {
     this.mustEl('btn-restart-modal').addEventListener('click', () => this.restartGame());
     this.resumeBtnEl.addEventListener('click', () => this.resumeFromBackground());
 
-    this.canvasEl.addEventListener('pointerdown', this.onPointerDownBound);
-    this.canvasEl.addEventListener('pointermove', this.onPointerMoveBound);
-    this.canvasEl.addEventListener('pointerup', this.onPointerUpBound);
-    this.canvasEl.addEventListener('pointercancel', this.onPointerUpBound);
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('pagehide', this.onPageHideBound);
 
@@ -273,10 +298,7 @@ export class MobileApp {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    this.canvasEl.removeEventListener('pointerdown', this.onPointerDownBound);
-    this.canvasEl.removeEventListener('pointermove', this.onPointerMoveBound);
-    this.canvasEl.removeEventListener('pointerup', this.onPointerUpBound);
-    this.canvasEl.removeEventListener('pointercancel', this.onPointerUpBound);
+    this.gestureController.destroy();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
     void this.wakeLock?.release?.().catch(() => {});
@@ -379,7 +401,7 @@ export class MobileApp {
 
   private handleVrPaused(): void {
     pauseSimForVrDisconnect(this.simState);
-    this.activePointerId = null;
+    this.gestureController.reset();
     this.lastPoseAtMs = null;
     this.runner.reset();
     this.inactivityGuard.reset();
@@ -436,40 +458,6 @@ export class MobileApp {
     }
   }
 
-  private handlePointerDown(e: PointerEvent): void {
-    if (this.pausedForBackground || this.simState.status !== 'playing') return;
-    if (this.activePointerId !== null) return;
-    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
-    if (!pt) return;
-    this.activePointerId = e.pointerId;
-    this.canvasEl.setPointerCapture(e.pointerId);
-    handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
-    this.sendSnapshotNow();
-  }
-
-  private handlePointerMove(e: PointerEvent): void {
-    if (this.activePointerId !== e.pointerId) return;
-    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze);
-    if (!pt) return;
-    handleFingerCommand(this.simState, { type: 'move', x: pt.x, z: pt.z });
-  }
-
-  private handlePointerUp(e: PointerEvent): void {
-    if (this.activePointerId !== e.pointerId) return;
-    this.activePointerId = null;
-    try {
-      this.canvasEl.releasePointerCapture(e.pointerId);
-    } catch {
-      // Déjà relâché.
-    }
-    const pt = this.renderer.canvasPointToWorld(e.clientX, e.clientY, this.simState.maze) ?? {
-      x: this.simState.finger.x,
-      z: this.simState.finger.z,
-    };
-    handleFingerCommand(this.simState, { type: 'up', x: pt.x, z: pt.z });
-    this.sendSnapshotNow();
-  }
-
   private handleVisibilityChange(): void {
     const transition = this.bgGuard.onVisibilityChange(document.hidden);
     if (transition.needsBackgroundTicker) {
@@ -498,7 +486,7 @@ export class MobileApp {
   }
 
   private applyBackgroundPauseEffects(): void {
-    this.activePointerId = null;
+    this.gestureController.reset();
     handleFingerCommand(this.simState, {
       type: 'up',
       x: this.simState.finger.x,
