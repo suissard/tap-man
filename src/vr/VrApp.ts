@@ -37,6 +37,7 @@ import {
 } from '../sessionPolicy.ts';
 import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
 import { VrScene } from './VrScene.ts';
+import { deriveXrHudRenderData } from './xrHudModel.ts';
 
 const HOST_STALE_TIMEOUT_MS = 1600;
 const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
@@ -79,6 +80,9 @@ export class VrApp {
   private hostPaused = false;
   private xrSupported = false;
   private connectedCode = '';
+  private networkLabel = 'Déconnecté';
+  private lastDomHudSignature = '';
+  private readonly shellEl: HTMLElement;
 
   private readonly joinOverlayEl: HTMLElement;
   private readonly codeInputEl: HTMLInputElement;
@@ -120,6 +124,8 @@ export class VrApp {
     if (reason) this.notifyVrInactive(reason);
   };
   private readonly onXrSessionEndBound = () => {
+    this.shellEl.classList.remove('xr-active');
+    this.sceneView.setXrHudVisible(false);
     if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     const reason = this.activityGuard.onXrSessionEnd();
@@ -225,6 +231,7 @@ export class VrApp {
     `;
 
     const canvasHost = this.mustEl('vr-canvas-host');
+    this.shellEl = this.mustSelector('.vr-shell');
     this.sceneView = new VrScene(canvasHost);
     this.input =
       mode === 'sim'
@@ -309,6 +316,12 @@ export class VrApp {
     return el;
   }
 
+  private mustSelector(selector: string): HTMLElement {
+    const el = this.root.querySelector<HTMLElement>(selector);
+    if (!el) throw new Error(`Élément DOM introuvable : ${selector}`);
+    return el;
+  }
+
   private async detectWebXrSupport(): Promise<void> {
     if (this.mode !== 'vr') return;
     try {
@@ -336,6 +349,8 @@ export class VrApp {
       this.activeXrSession = xrSession;
       this.activityGuard.onXrSessionStart(xrSession.visibilityState);
       this.stopBackgroundKeepalive();
+      this.shellEl.classList.add('xr-active');
+      this.sceneView.setXrHudVisible(true);
       xrSession.addEventListener('visibilitychange', this.onXrVisibilityChangeBound);
       xrSession.addEventListener('end', this.onXrSessionEndBound);
       this.enterVrBtnEl.classList.add('hidden');
@@ -657,6 +672,27 @@ export class VrApp {
         this.sceneView.applySyncedState(synced, dt, safeNowMs);
       }
 
+      const xrActive = inputFrame.xrActive;
+      this.sceneView.updateStatusTint(
+        this.player.crouching,
+        this.damageFlashRemaining,
+        xrActive,
+        safeNowMs,
+      );
+      if (xrActive) {
+        const view = deriveVrHudView(this.hudState);
+        this.sceneView.updateXrHud(
+          deriveXrHudRenderData(view, {
+            hostPaused: this.hostPaused,
+            crouching: this.player.crouching,
+            networkLabel: this.networkLabel,
+            comfortLevelLabel: 'Confort : Moyen',
+            fingerAlert: null,
+          }),
+        );
+        this.sceneView.updateXrHudPose(dt);
+      }
+
       // Envoi de la pose vers l'hôte mobile à 30 Hz uniquement pendant la partie active
       // (flux continu même immobile en session WebXR active ; interrompu sur xr_hidden).
       if (isPlaying && this.activityGuard.canEmitPose()) {
@@ -712,6 +748,28 @@ export class VrApp {
 
   private updateHud(): void {
     const view = deriveVrHudView(this.hudState);
+    const crouching = this.player?.crouching ?? false;
+    const damaged = this.damageFlashRemaining > 0;
+    const domSignature = [
+      view.livesText,
+      view.pelletsText,
+      view.statusLabel,
+      view.status ?? 'none',
+      view.showReadyOverlay ? '1' : '0',
+      view.isResuming ? '1' : '0',
+      view.gameOverOverlay ?? 'none',
+      view.statusMessage,
+      this.hostPaused ? '1' : '0',
+      this.xrSupported ? '1' : '0',
+      this.player ? '1' : '0',
+      crouching ? '1' : '0',
+      damaged ? '1' : '0',
+    ].join('|');
+
+    if (domSignature === this.lastDomHudSignature) {
+      return;
+    }
+    this.lastDomHudSignature = domSignature;
 
     this.hudLivesEl.textContent = view.livesText;
     this.hudPelletsEl.textContent = view.pelletsText;
@@ -766,17 +824,20 @@ export class VrApp {
     if (diag.status === 'connected') {
       this.hudNetEl.classList.add('badge-ok');
       const rtt = diag.rttMs !== null ? ` · ${diag.rttMs} ms` : '';
-      this.hudNetEl.textContent = `Connecté${rtt}`;
+      this.networkLabel = `Connecté${rtt}`;
+      this.hudNetEl.textContent = this.networkLabel;
     } else if (diag.status === 'error') {
       this.hudNetEl.classList.add('badge-err');
-      this.hudNetEl.textContent = 'Erreur P2P';
+      this.networkLabel = 'Erreur P2P';
+      this.hudNetEl.textContent = this.networkLabel;
       this.joinBtnEl.disabled = false;
       this.joinStatusEl.className = 'status-text error';
       this.joinStatusEl.textContent = diag.detail;
     } else {
       this.hudNetEl.classList.add('badge-warn');
-      this.hudNetEl.textContent =
+      this.networkLabel =
         diag.status === 'connecting_relay' ? 'Connexion relais…' : 'Recherche salle…';
+      this.hudNetEl.textContent = this.networkLabel;
       this.joinStatusEl.className = 'status-text';
       this.joinStatusEl.textContent = diag.detail;
     }

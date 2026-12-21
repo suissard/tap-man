@@ -453,6 +453,15 @@ input {
   box-shadow: inset 0 0 130px 42px rgba(244, 63, 94, 0.55);
 }
 
+/* En session immersive-vr, le HUD et les retours visuels vivent dans la scène 3D. */
+.vr-shell.xr-active .vr-hud,
+.vr-shell.xr-active .vr-controls-hint,
+.vr-shell.xr-active .vr-crosshair,
+.vr-shell.xr-active .vr-vignette,
+.vr-shell.xr-active .banner {
+  display: none;
+}
+
 /* --- Superpositions / Modales --- */
 .overlay {
   position: absolute;

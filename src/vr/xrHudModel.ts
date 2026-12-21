@@ -1,0 +1,414 @@
+import type { VrHudView } from './hudState.ts';
+
+/** Distance nominale du panneau HUD devant le joueur (en mètres). */
+export const HUD_DEFAULT_DISTANCE_M = 1.6;
+/** Demi-angle maximal du cône de confort autour du regard (en degrés). */
+export const HUD_CONE_MAX_DEG = 12;
+/** Inclinaison verticale sous l'horizon (en degrés, négatif = vers le bas). */
+export const HUD_PITCH_DEG = -7.8;
+/** Demi-angle horizontal couvert par le panneau (0,56 m de large à 1,6 m). */
+export const HUD_HORIZONTAL_HALF_ANGLE_DEG = 9.93;
+/** Demi-angle vertical couvert par le panneau (0,22 m de haut à 1,6 m ; bord bas à -11,73°). */
+export const HUD_VERTICAL_HALF_ANGLE_DEG = 3.93;
+/** Angle visuel minimal recommandé pour une lecture confortable en casque VR. */
+export const HUD_MIN_VISUAL_ANGLE_DEG = 1.0;
+
+/** Résolution de la texture Canvas du panneau HUD (ratio ≈ 0,56 / 0,22). */
+export const HUD_CANVAS_WIDTH = 800;
+export const HUD_CANVAS_HEIGHT = 314;
+/** Ratio hauteur de capitale / taille de police CSS en Canvas 2D. */
+export const HUD_CAP_HEIGHT_RATIO = 0.72;
+/** Police prioritaire (vies, pastilles) : 3,23 cm de hauteur de glyphe à 1,6 m (1,16°). */
+export const HUD_PRIMARY_FONT_PX = 64;
+/** Police secondaire (statut, réseau, confort) : 2,82 cm de hauteur de glyphe à 1,6 m (1,01°). */
+export const HUD_SECONDARY_FONT_PX = 56;
+
+/** Facteur exponentiel de suivi angulaire du HUD (1/s) pour éviter l'effet « collé à la figure ». */
+export const HUD_FOLLOW_RATE = 7.5;
+/** Plafond du facteur de lissage par frame. */
+export const HUD_MAX_FOLLOW_ALPHA = 0.25;
+
+export interface HudPanelMetrics {
+  distanceMeters: number;
+  widthMeters: number;
+  heightMeters: number;
+  pitchDeg: number;
+  pitchRad: number;
+  offsetY: number;
+  offsetZ: number;
+  tiltXRad: number;
+  horizontalHalfAngleDeg: number;
+  verticalHalfAngleDeg: number;
+  topEdgeDeg: number;
+  bottomEdgeDeg: number;
+  withinCone: boolean;
+  minGlyphHeightMeters: number;
+  primaryGlyphHeightMeters: number;
+  primaryVisualAngleDeg: number;
+  secondaryGlyphHeightMeters: number;
+  secondaryVisualAngleDeg: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
+export type FingerAlertSide = 'left' | 'right' | 'behind';
+export type FingerAlertUrgencyBucket = 'telegraph_early' | 'telegraph_imminent' | 'active';
+
+export interface FingerAlertIndicator {
+  visible: true;
+  phase: 'telegraph' | 'active';
+  urgency: number;
+  urgencyBucket: FingerAlertUrgencyBucket;
+  angleRad: number;
+  angleDeg: number;
+  quantizedAngleDeg: number;
+  side: FingerAlertSide;
+  edgeX: number;
+  edgeY: number;
+  distanceMeters: number;
+}
+
+export type XrHudStatusTone = 'ok' | 'warn' | 'err';
+
+export interface XrHudRenderData {
+  lives: number | null;
+  maxLives: number;
+  pelletsCollected: number;
+  pelletsTotal: number;
+  exitUnlocked: boolean;
+  statusLabel: string;
+  statusTone: XrHudStatusTone;
+  crouching: boolean;
+  fingerAlert: FingerAlertIndicator | null;
+  networkLabel: string;
+  comfortLevelLabel: string;
+}
+
+/** Sous-ensemble structurel minimal compatible `CanvasRenderingContext2D` (testable sans DOM). */
+export interface XrHudCanvasContext {
+  fillStyle: string | object;
+  strokeStyle: string | object;
+  lineWidth: number;
+  font: string;
+  textAlign: 'left' | 'right' | 'center' | 'start' | 'end';
+  textBaseline: 'top' | 'middle' | 'bottom' | 'alphabetic' | 'hanging' | 'ideographic';
+  clearRect(x: number, y: number, w: number, h: number): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  beginPath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void;
+  bezierCurveTo(cp1x: number, cp1y: number, cp2x: number, cp2y: number, x: number, y: number): void;
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number): void;
+  closePath(): void;
+  fill(): void;
+  stroke(): void;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  save(): void;
+  restore(): void;
+  translate(x: number, y: number): void;
+  rotate(angle: number): void;
+}
+
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+
+/**
+ * Calcule la géométrie et les angles visuels du panneau HUD pour une distance donnée.
+ * Garantit la vérification de l'angle visuel minimal (≥ 1°) et de l'enveloppe angulaire (±12°).
+ */
+export function computeHudPanelMetrics(
+  distanceMeters = HUD_DEFAULT_DISTANCE_M,
+): HudPanelMetrics {
+  const safeDistance = Number.isFinite(distanceMeters) ? Math.max(0.4, distanceMeters) : HUD_DEFAULT_DISTANCE_M;
+  const widthMeters = 2 * safeDistance * Math.tan(HUD_HORIZONTAL_HALF_ANGLE_DEG * DEG_TO_RAD);
+  const heightMeters = 2 * safeDistance * Math.tan(HUD_VERTICAL_HALF_ANGLE_DEG * DEG_TO_RAD);
+
+  const pitchRad = HUD_PITCH_DEG * DEG_TO_RAD;
+  const offsetY = safeDistance * Math.sin(pitchRad);
+  const offsetZ = -safeDistance * Math.cos(pitchRad);
+  const tiltXRad = -pitchRad;
+
+  const topEdgeDeg = HUD_PITCH_DEG + HUD_VERTICAL_HALF_ANGLE_DEG;
+  const bottomEdgeDeg = HUD_PITCH_DEG - HUD_VERTICAL_HALF_ANGLE_DEG;
+  const withinCone =
+    Math.abs(HUD_HORIZONTAL_HALF_ANGLE_DEG) <= HUD_CONE_MAX_DEG &&
+    Math.abs(topEdgeDeg) <= HUD_CONE_MAX_DEG &&
+    Math.abs(bottomEdgeDeg) <= HUD_CONE_MAX_DEG;
+
+  const minGlyphHeightMeters = 2 * safeDistance * Math.tan((HUD_MIN_VISUAL_ANGLE_DEG * 0.5) * DEG_TO_RAD);
+  const metersPerPx = heightMeters / HUD_CANVAS_HEIGHT;
+
+  const primaryGlyphHeightMeters = HUD_PRIMARY_FONT_PX * HUD_CAP_HEIGHT_RATIO * metersPerPx;
+  const primaryVisualAngleDeg = 2 * Math.atan(primaryGlyphHeightMeters / (2 * safeDistance)) * RAD_TO_DEG;
+
+  const secondaryGlyphHeightMeters = HUD_SECONDARY_FONT_PX * HUD_CAP_HEIGHT_RATIO * metersPerPx;
+  const secondaryVisualAngleDeg = 2 * Math.atan(secondaryGlyphHeightMeters / (2 * safeDistance)) * RAD_TO_DEG;
+
+  return {
+    distanceMeters: safeDistance,
+    widthMeters,
+    heightMeters,
+    pitchDeg: HUD_PITCH_DEG,
+    pitchRad,
+    offsetY,
+    offsetZ,
+    tiltXRad,
+    horizontalHalfAngleDeg: HUD_HORIZONTAL_HALF_ANGLE_DEG,
+    verticalHalfAngleDeg: HUD_VERTICAL_HALF_ANGLE_DEG,
+    topEdgeDeg,
+    bottomEdgeDeg,
+    withinCone,
+    minGlyphHeightMeters,
+    primaryGlyphHeightMeters,
+    primaryVisualAngleDeg,
+    secondaryGlyphHeightMeters,
+    secondaryVisualAngleDeg,
+    canvasWidth: HUD_CANVAS_WIDTH,
+    canvasHeight: HUD_CANVAS_HEIGHT,
+  };
+}
+
+/**
+ * Calcule le facteur de lissage `slerp` du suivi tête pour un pas de temps `dt`.
+ * Limité par `maxStepAlpha` pour ne jamais coller brutalement le HUD au regard.
+ */
+export function computeFollowAlpha(
+  dt: number,
+  followRate = HUD_FOLLOW_RATE,
+  maxStepAlpha = HUD_MAX_FOLLOW_ALPHA,
+): number {
+  if (!Number.isFinite(dt) || dt <= 0) return 0;
+  const safeRate = Number.isFinite(followRate) ? Math.max(0, followRate) : HUD_FOLLOW_RATE;
+  const safeMax = Number.isFinite(maxStepAlpha) ? Math.max(0, Math.min(1, maxStepAlpha)) : HUD_MAX_FOLLOW_ALPHA;
+  return Math.min(safeMax, 1 - Math.exp(-safeRate * dt));
+}
+
+/** Formate le compteur chiffré des vies (ex. « 2 / 3 » ou « — / 3 »). */
+export function formatLivesReadout(lives: number | null, maxLives: number): string {
+  const safeMax = Math.max(1, Math.round(maxLives));
+  if (lives === null || !Number.isFinite(lives)) {
+    return `— / ${safeMax}`;
+  }
+  const clamped = Math.max(0, Math.min(safeMax, Math.round(lives)));
+  return `${clamped} / ${safeMax}`;
+}
+
+export interface DeriveXrHudOptions {
+  hostPaused: boolean;
+  crouching: boolean;
+  networkLabel: string;
+  comfortLevelLabel: string;
+  fingerAlert: FingerAlertIndicator | null;
+  maxLives?: number;
+}
+
+/** Projette l'état logique `VrHudView` vers les données de rendu du HUD 3D. */
+export function deriveXrHudRenderData(
+  view: VrHudView,
+  opts: DeriveXrHudOptions,
+): XrHudRenderData {
+  let statusTone: XrHudStatusTone = 'warn';
+  if (view.status === 'playing' && !opts.hostPaused) {
+    statusTone = 'ok';
+  } else if (view.gameOverOverlay === 'defeat') {
+    statusTone = 'err';
+  } else if (view.gameOverOverlay === 'victory') {
+    statusTone = 'ok';
+  }
+
+  return {
+    lives: view.lives,
+    maxLives: opts.maxLives ?? 3,
+    pelletsCollected: view.pelletsCollected,
+    pelletsTotal: view.pelletsTotal,
+    exitUnlocked: view.pelletsText.startsWith('Sortie ouverte'),
+    statusLabel: view.statusLabel,
+    statusTone,
+    crouching: opts.crouching,
+    fingerAlert: opts.fingerAlert,
+    networkLabel: opts.networkLabel,
+    comfortLevelLabel: opts.comfortLevelLabel,
+  };
+}
+
+/**
+ * Signature déterministe du contenu HUD.
+ * Tant qu'elle ne change pas, le canvas n'est **jamais** redessiné.
+ */
+export function computeXrHudSignature(data: XrHudRenderData): string {
+  const alertPart = data.fingerAlert
+    ? `${data.fingerAlert.phase}:${data.fingerAlert.urgencyBucket}:${data.fingerAlert.side}:${data.fingerAlert.quantizedAngleDeg}`
+    : 'none';
+  return [
+    data.lives === null ? 'null' : String(data.lives),
+    String(data.maxLives),
+    String(data.pelletsCollected),
+    String(data.pelletsTotal),
+    data.exitUnlocked ? '1' : '0',
+    data.statusLabel,
+    data.statusTone,
+    data.crouching ? '1' : '0',
+    alertPart,
+    data.networkLabel,
+    data.comfortLevelLabel,
+  ].join('|');
+}
+
+function traceRoundedRect(
+  ctx: XrHudCanvasContext,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function drawLifeGlyph(
+  ctx: XrHudCanvasContext,
+  cx: number,
+  cy: number,
+  size: number,
+  filled: boolean,
+): void {
+  const topY = cy - size * 0.48;
+  const bottomY = cy + size * 0.48;
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  ctx.lineTo(cx + size * 0.46, cy);
+  ctx.lineTo(cx, bottomY);
+  ctx.lineTo(cx - size * 0.46, cy);
+  ctx.closePath();
+  ctx.fillStyle = filled ? '#f43f5e' : '#334155';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = filled ? '#fda4af' : '#64748b';
+  ctx.stroke();
+}
+
+function getStatusColors(tone: XrHudStatusTone): { bg: string; border: string; text: string } {
+  switch (tone) {
+    case 'ok':
+      return { bg: 'rgba(22, 163, 74, 0.28)', border: '#22c55e', text: '#86efac' };
+    case 'err':
+      return { bg: 'rgba(225, 29, 72, 0.28)', border: '#f43f5e', text: '#fda4af' };
+    case 'warn':
+      return { bg: 'rgba(217, 119, 6, 0.28)', border: '#f59e0b', text: '#fde68a' };
+  }
+}
+
+/**
+ * Dessine l'intégralité du panneau HUD 3D dans un contexte Canvas 2D.
+ * Ordre de priorité visuelle :
+ * 1. Vies (glyphes vectoriels + « X / 3 »)
+ * 2. Pastilles collectées / total (ou sortie ouverte)
+ * 3. Statut (En attente, En cours, En pause, Défaite, Victoire) + posture
+ * 4. Alerte doigt hors champ (Étape 3)
+ * 5. Réseau / ping et réglage de confort (plus discrets)
+ */
+export function drawXrHudCanvas(ctx: XrHudCanvasContext, data: XrHudRenderData): void {
+  const w = HUD_CANVAS_WIDTH;
+  const h = HUD_CANVAS_HEIGHT;
+  ctx.clearRect(0, 0, w, h);
+
+  // Fond principal sombre arrondi semi-transparent.
+  traceRoundedRect(ctx, 8, 8, w - 16, h - 16, 28);
+  ctx.fillStyle = 'rgba(9, 15, 32, 0.86)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+  ctx.stroke();
+
+  // --- Ligne 1 : Vies (gauche) & Pastilles (droite) — priorité 1 & 2 ---
+  const row1Y = 66;
+  const safeLives = data.lives === null ? 0 : Math.max(0, Math.min(data.maxLives, data.lives));
+  const glyphSize = 44;
+  const glyphSpacing = 48;
+  const glyphStartX = 56;
+  for (let i = 0; i < data.maxLives; i += 1) {
+    drawLifeGlyph(ctx, glyphStartX + i * glyphSpacing, row1Y, glyphSize, data.lives !== null && i < safeLives);
+  }
+
+  ctx.font = `700 ${HUD_PRIMARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f8fafc';
+  const livesLabelX = glyphStartX + data.maxLives * glyphSpacing + 12;
+  ctx.fillText(formatLivesReadout(data.lives, data.maxLives), livesLabelX, row1Y + 2);
+
+  // Icône pastille dorée + compteur à droite.
+  const pelletsText = data.exitUnlocked
+    ? `SORTIE (${data.pelletsCollected}/${data.pelletsTotal})`
+    : data.pelletsTotal > 0
+      ? `${data.pelletsCollected} / ${data.pelletsTotal}`
+      : '— / —';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = data.exitUnlocked ? '#4ade80' : '#fde047';
+  ctx.fillText(pelletsText, w - 36, row1Y + 2, 340);
+
+  const pelletIconX = data.exitUnlocked ? w - 392 : w - 250;
+  ctx.beginPath();
+  ctx.arc(pelletIconX, row1Y, 18, 0, Math.PI * 2);
+  ctx.fillStyle = data.exitUnlocked ? '#22c55e' : '#facc15';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = data.exitUnlocked ? '#86efac' : '#fef08a';
+  ctx.stroke();
+
+  // Séparateur discret.
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.fillRect(32, 114, w - 64, 2);
+
+  // --- Ligne 2 : Statut (gauche) & Posture / Alerte doigt (droite) — priorité 3 & 4 ---
+  const row2Y = 166;
+  const statusColors = getStatusColors(data.statusTone);
+  traceRoundedRect(ctx, 32, row2Y - 36, 360, 72, 18);
+  ctx.fillStyle = statusColors.bg;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = statusColors.border;
+  ctx.stroke();
+
+  ctx.font = `700 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = statusColors.text;
+  ctx.fillText(data.statusLabel, 212, row2Y + 2, 336);
+
+  if (data.crouching) {
+    traceRoundedRect(ctx, 412, row2Y - 36, 356, 72, 18);
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.26)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText('ACCROUPI', 590, row2Y + 2, 332);
+  }
+
+  // --- Ligne 3 : Réseau / ping & Réglage de confort — priorité 5 (discret) ---
+  const row3Y = 258;
+  ctx.font = `500 ${HUD_SECONDARY_FONT_PX}px system-ui, -apple-system, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#94a3b8';
+
+  ctx.textAlign = 'left';
+  ctx.fillText(data.networkLabel, 36, row3Y, 370);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(data.comfortLevelLabel, w - 36, row3Y, 350);
+}

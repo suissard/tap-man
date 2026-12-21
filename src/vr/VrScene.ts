@@ -8,6 +8,8 @@ import {
 } from '../sim/constants.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import type { MazeData } from '../sim/types.ts';
+import { XrHudOverlay } from './XrHudOverlay.ts';
+import type { XrHudRenderData } from './xrHudModel.ts';
 import type { ClientSyncedState } from '../net/protocol.ts';
 
 interface GhostVisual {
@@ -40,6 +42,11 @@ export class VrScene {
   private readonly fingerShadowMesh: THREE.Mesh;
   private readonly fingerShadowMat: THREE.MeshBasicMaterial;
   private readonly fingerMeshGroup: THREE.Group;
+  private readonly xrHud: XrHudOverlay;
+  private readonly statusTintMesh: THREE.Mesh;
+  private readonly statusTintGeo: THREE.PlaneGeometry;
+  private readonly statusTintMat: THREE.MeshBasicMaterial;
+  private readonly statusTintTexture: THREE.CanvasTexture;
   private fingerY = 8.0;
 
   private readonly onResizeBound = () => this.handleResize();
@@ -67,6 +74,40 @@ export class VrScene {
     this.rig = new THREE.Group();
     this.rig.add(this.camera);
     this.scene.add(this.rig);
+
+    this.xrHud = new XrHudOverlay(this.rig);
+
+    // Quad de retour d'état (accroupissement / dégâts) attaché à la caméra,
+    // strictement séparé du vignettage anti-cinétose de confort.
+    const tintCanvas = document.createElement('canvas');
+    tintCanvas.width = 256;
+    tintCanvas.height = 256;
+    const tintCtx = tintCanvas.getContext('2d');
+    if (tintCtx) {
+      const grad = tintCtx.createRadialGradient(128, 128, 56, 128, 128, 128);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.25)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 1)');
+      tintCtx.fillStyle = grad;
+      tintCtx.fillRect(0, 0, 256, 256);
+    }
+    this.statusTintTexture = new THREE.CanvasTexture(tintCanvas);
+    this.statusTintGeo = new THREE.PlaneGeometry(5.6, 5.6);
+    this.statusTintMat = new THREE.MeshBasicMaterial({
+      map: this.statusTintTexture,
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.statusTintMesh = new THREE.Mesh(this.statusTintGeo, this.statusTintMat);
+    this.statusTintMesh.position.set(0, 0, -1.4);
+    this.statusTintMesh.renderOrder = 950;
+    this.statusTintMesh.frustumCulled = false;
+    this.statusTintMesh.visible = false;
+    this.camera.add(this.statusTintMesh);
 
     // Éclairage léger compatible WebXR mobile.
     const hemi = new THREE.HemisphereLight('#c7d2fe', '#1e293b', 0.9);
@@ -342,12 +383,67 @@ export class VrScene {
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
   }
 
+  setXrHudVisible(visible: boolean): void {
+    this.xrHud.setVisible(visible);
+  }
+
+  updateXrHud(data: XrHudRenderData): boolean {
+    if (!this.xrHud.isVisible()) return false;
+    return this.xrHud.update(data);
+  }
+
+  updateXrHudPose(dt: number): void {
+    if (!this.xrHud.isVisible()) return;
+    this.xrHud.updatePose(this.camera, dt);
+  }
+
+  /**
+   * Rendu en scène XR des retours d'état (teinte cyan accroupi, pulsation rouge dégâts).
+   * Ne pas fusionner avec le vignettage de confort anti-cinétose.
+   */
+  updateStatusTint(
+    crouching: boolean,
+    damageFlashRemaining: number,
+    xrActive: boolean,
+    nowMs: number,
+  ): void {
+    if (!xrActive) {
+      this.statusTintMesh.visible = false;
+      this.statusTintMat.opacity = 0;
+      return;
+    }
+
+    if (damageFlashRemaining > 0) {
+      const pulse = 0.72 + 0.28 * Math.sin(nowMs * 0.028);
+      const strength = Math.min(1, damageFlashRemaining / 0.55);
+      this.statusTintMat.color.set('#f43f5e');
+      this.statusTintMat.opacity = 0.55 * strength * pulse;
+      this.statusTintMesh.visible = true;
+      return;
+    }
+
+    if (crouching) {
+      this.statusTintMat.color.set('#38bdf8');
+      this.statusTintMat.opacity = 0.24;
+      this.statusTintMesh.visible = true;
+      return;
+    }
+
+    this.statusTintMesh.visible = false;
+    this.statusTintMat.opacity = 0;
+  }
+
   render(): void {
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose(): void {
     window.removeEventListener('resize', this.onResizeBound);
+    this.xrHud.dispose();
+    this.statusTintMesh.removeFromParent();
+    this.statusTintGeo.dispose();
+    this.statusTintMat.dispose();
+    this.statusTintTexture.dispose();
     this.renderer.setAnimationLoop(null);
     this.renderer.dispose();
   }
