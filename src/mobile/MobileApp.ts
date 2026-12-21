@@ -3,8 +3,6 @@ import {
   SequenceGuard,
   buildHostSnapshot,
   createDamageEvent,
-  createExitEvent,
-  createFingerEvent,
   createGameOverEvent,
   createHostStatus,
   createPelletEvent,
@@ -402,7 +400,8 @@ export class MobileApp {
           );
           break;
         case 'exit_unlocked':
-          this.session.sendReliable(createExitEvent());
+          // État propagé immédiatement par le snapshot autoritaire (`exitUnlocked`).
+          this.sendSnapshotNow();
           navigator.vibrate?.([80, 40, 80]);
           break;
         case 'player_damaged':
@@ -418,14 +417,7 @@ export class MobileApp {
           navigator.vibrate?.(250);
           break;
         case 'finger_changed':
-          this.session.sendReliable(
-            createFingerEvent({
-              cmd: evt.phase === 'idle' || evt.phase === 'overheated' ? 'up' : 'move',
-              phase: evt.phase,
-              x: evt.x,
-              z: evt.z,
-            }),
-          );
+          // État du doigt propagé par snapshot autoritaire (phase, x, z, préavis, énergie).
           if (evt.phase === 'overheated') {
             navigator.vibrate?.([150, 60, 150]);
           }
@@ -451,17 +443,7 @@ export class MobileApp {
     if (!pt) return;
     this.activePointerId = e.pointerId;
     this.canvasEl.setPointerCapture(e.pointerId);
-    const evt = handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
-    if (evt && evt.type === 'finger_changed') {
-      this.session.sendReliable(
-        createFingerEvent({
-          cmd: 'down',
-          phase: evt.phase,
-          x: evt.x,
-          z: evt.z,
-        }),
-      );
-    }
+    handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
     this.sendSnapshotNow();
   }
 
@@ -484,17 +466,7 @@ export class MobileApp {
       x: this.simState.finger.x,
       z: this.simState.finger.z,
     };
-    const evt = handleFingerCommand(this.simState, { type: 'up', x: pt.x, z: pt.z });
-    if (evt && evt.type === 'finger_changed') {
-      this.session.sendReliable(
-        createFingerEvent({
-          cmd: 'up',
-          phase: evt.phase,
-          x: evt.x,
-          z: evt.z,
-        }),
-      );
-    }
+    handleFingerCommand(this.simState, { type: 'up', x: pt.x, z: pt.z });
     this.sendSnapshotNow();
   }
 

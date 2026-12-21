@@ -8,6 +8,12 @@ import type {
 
 export const PROTOCOL_VERSION = 1;
 
+/**
+ * Événements hôte retirés de l'émission (conservés au décodeur pour compatibilité filaire) :
+ * leur état complet et idempotent est transporté directement par les snapshots temps réel `s`.
+ */
+export const RETIRED_HOST_EVENT_TYPES = ['finger_evt', 'exit_evt'] as const;
+
 /** Paquet non fiable 30 Hz : Client VR -> Hôte mobile. */
 export interface VrPosePacket {
   v: typeof PROTOCOL_VERSION;
