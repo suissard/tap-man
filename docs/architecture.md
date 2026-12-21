@@ -76,20 +76,23 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - **`VrPosePacket` (`t: 'p'`) — VR → Hôte** :
   `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching }`
 - **`HostSnapshotPacket` (`t: 's'`) — Hôte → VR** :
-  `{ v, t: 's', seq, tick, status, paused, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen }], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  `{ v, t: 's', seq, roundId, tick, status, paused, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen }], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  - `status` vaut `'waiting' | 'ready' | 'playing' | 'victory' | 'defeat'` (détails dans `docs/demarrage-partie.md`).
   - `pelletsMask` est un **bitmask hexadécimal** compact (`1` bit par pastille).
   - Un snapshot complet étant envoyé à chaque cycle, la perte d'un paquet ne crée aucune dérive durable : le snapshot suivant resynchronise l'intégralité de l'état.
 - **`SequenceGuard`** filtre les paquets dupliqués ou reçus dans le désordre (`seq <= lastSeq`) et compte les écarts estimés comme perdus.
 
 ### Canal fiable (événements critiques)
-- `hello` (`role: 'vr' | 'sim'`, `code`) / `welcome` (`seed`, `code`, `paused`)
+- `hello` (`role: 'vr' | 'sim'`, `code`) / `welcome` (`seed`, `code`, `roundId`, `paused`, `snapshot`)
+- `vr_ready` (`roundId`, `trigger: 'enter_vr' | 'calibrate' | 'manual'`)
+- `vr_inactive` (`roundId`, `reason: 'hidden' | 'pagehide' | 'xr_ended'`)
 - `finger_evt` (`cmd: 'down' | 'move' | 'up'`, `phase`, `x`, `z`)
 - `pellet_evt` (`pelletIndex`, `collectedCount`, `totalCount`, `energy`)
 - `damage_evt` (`lives`, `knockbackVx`, `knockbackVz`, `duration`, `invincibleSeconds`)
 - `exit_evt`
-- `gameover_evt` (`status: 'victory' | 'defeat'`)
+- `gameover_evt` (`roundId`, `status: 'victory' | 'defeat'`, `lives`)
 - `host_status` (`paused`, `reason?: 'background' | 'manual'`)
-- `restart_evt` (`seed`)
+- `restart_evt` (`seed`, `roundId`, `snapshot`)
 - `ping` / `pong` (mesure du RTT toutes les `2 s`)
 
 ---
