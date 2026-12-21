@@ -41,6 +41,7 @@ export const EXIT_TRIGGER_RADIUS = 0.95;
 export const GHOST_RADIUS = 0.4;
 export const STALKER_SPEED = 2.4;
 export const SHY_SPEED = 4.6;
+export const MIN_GHOST_SPAWN_BFS_DISTANCE = 8;
 
 /** Alphabet sans caractères ambigus (I, O, 0, 1 exclus) pour les codes de salle à 4 caractères. */
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

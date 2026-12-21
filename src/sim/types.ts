@@ -103,10 +103,11 @@ export interface PelletState {
   collected: boolean;
 }
 
-export type GameStatus = 'lobby' | 'playing' | 'victory' | 'defeat';
+export type GameStatus = 'waiting' | 'ready' | 'playing' | 'victory' | 'defeat';
 
 export interface SimState {
   seed: number;
+  roundId: number;
   tick: number;
   elapsedTime: number;
   status: GameStatus;

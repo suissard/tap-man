@@ -1,4 +1,4 @@
-import { CELL_SIZE, MAZE_COLS, MAZE_ROWS } from './constants.ts';
+import { CELL_SIZE, MAZE_COLS, MAZE_ROWS, MIN_GHOST_SPAWN_BFS_DISTANCE } from './constants.ts';
 import { createRng } from './rng.ts';
 import type { CellValue, GridCell, MazeData, Vec2 } from './types.ts';
 
@@ -203,9 +203,18 @@ export function generateMaze(
 
   const exitCell = (walkableCells[0]?.cell ?? playerSpawn) as GridCell;
 
-  // Traqueur : cellule éloignée distincte de la sortie (parmi le haut du classement).
-  let stalkerSpawn: GridCell = walkableCells[1]?.cell ?? exitCell;
-  for (const candidate of walkableCells) {
+  // Contrainte dure de sécurité : les fantômes apparaissent à une distance BFS minimale du joueur.
+  const maxDist = walkableCells[0]?.dist ?? 0;
+  const effectiveMinDist = Math.min(MIN_GHOST_SPAWN_BFS_DISTANCE, maxDist);
+  const farCandidates = walkableCells.filter((entry) => entry.dist >= effectiveMinDist);
+  const stalkerPool = farCandidates.length > 0 ? farCandidates : walkableCells;
+
+  // Traqueur : cellule éloignée distincte de la sortie (distance BFS >= MIN_GHOST_SPAWN_BFS_DISTANCE).
+  let stalkerSpawn: GridCell =
+    stalkerPool.find(
+      (entry) => !(entry.cell.col === exitCell.col && entry.cell.row === exitCell.row),
+    )?.cell ?? exitCell;
+  for (const candidate of stalkerPool) {
     if (candidate.cell.col === exitCell.col && candidate.cell.row === exitCell.row) continue;
     const manhattan = Math.abs(candidate.cell.col - exitCell.col) + Math.abs(candidate.cell.row - exitCell.row);
     if (manhattan >= 4) {
@@ -215,8 +224,14 @@ export function generateMaze(
   }
 
   // Timide : autre cellule éloignée du joueur et distincte du Traqueur et de la sortie.
-  let shySpawn: GridCell = walkableCells[2]?.cell ?? stalkerSpawn;
-  for (const candidate of walkableCells) {
+  const shyPool = farCandidates.length > 0 ? farCandidates : walkableCells;
+  let shySpawn: GridCell =
+    shyPool.find(
+      (entry) =>
+        !(entry.cell.col === exitCell.col && entry.cell.row === exitCell.row) &&
+        !(entry.cell.col === stalkerSpawn.col && entry.cell.row === stalkerSpawn.row),
+    )?.cell ?? stalkerSpawn;
+  for (const candidate of shyPool) {
     const isExit = candidate.cell.col === exitCell.col && candidate.cell.row === exitCell.row;
     const isStalker =
       candidate.cell.col === stalkerSpawn.col && candidate.cell.row === stalkerSpawn.row;

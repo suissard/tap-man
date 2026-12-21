@@ -24,8 +24,8 @@ import type {
   SimState,
 } from './types.ts';
 
-/** Crée un état de simulation initial déterministe à partir d'une graine. */
-export function createSimState(seed: number): SimState {
+/** Crée un état de simulation initial déterministe en attente du joueur VR. */
+export function createSimState(seed: number, roundId = 1): SimState {
   const maze = generateMaze(seed);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
   const stalkerPos = gridToWorld(maze.ghostSpawns.stalker.col, maze.ghostSpawns.stalker.row, maze.cellSize);
@@ -33,9 +33,10 @@ export function createSimState(seed: number): SimState {
 
   return {
     seed: maze.seed,
+    roundId: Math.max(1, Math.floor(roundId)),
     tick: 0,
     elapsedTime: 0,
-    status: 'playing',
+    status: 'waiting',
     maze,
     player: {
       x: spawn.x,
@@ -63,6 +64,34 @@ export function createSimState(seed: number): SimState {
   };
 }
 
+/** Passe l'état de `waiting` à `ready` quand le client VR est connecté. */
+export function markVrConnected(state: SimState): boolean {
+  if (state.status !== 'waiting') return false;
+  state.status = 'ready';
+  return true;
+}
+
+/** Démarre ou reprend la partie quand le client VR a confirmé son entrée (`vr_ready`). */
+export function markVrReady(state: SimState): boolean {
+  if (state.status !== 'waiting' && state.status !== 'ready') return false;
+  state.status = 'playing';
+  return true;
+}
+
+/**
+ * Met la simulation en pause (`waiting`) lors d'une déconnexion ou inactivité du client VR.
+ * Aucune progression (pastilles, vies, positions, énergie, surchauffe, tick) n'est réinitialisée.
+ */
+export function pauseSimForVrDisconnect(state: SimState): boolean {
+  if (state.status !== 'playing' && state.status !== 'ready') return false;
+  state.status = 'waiting';
+  if (state.finger.phase === 'telegraph' || state.finger.phase === 'active') {
+    state.finger.phase = 'idle';
+    state.finger.telegraphElapsed = 0;
+  }
+  return true;
+}
+
 /** Applique une commande du doigt géant dans l'état hôte. */
 export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEvent | null {
   if (state.status !== 'playing') return null;
@@ -78,6 +107,7 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
 
 /** Met à jour la pose joueur transmise par le client VR (l'hôte borne dans les murs). */
 export function applyRemotePlayerPose(state: SimState, pose: RemotePlayerPose): void {
+  if (state.status !== 'playing') return;
   const safe = resolveCircleWallCollision(pose.x, pose.z, PLAYER_RADIUS, state.maze);
   state.player.x = safe.x;
   state.player.z = safe.z;
