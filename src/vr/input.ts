@@ -9,6 +9,10 @@ export interface VrInputFrame {
   pitch: number;
   headHeight: number;
   calibratePressed: boolean;
+  /** Front montant du geste de changement de réglage de confort anti-cinétose. */
+  comfortCyclePressed: boolean;
+  /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
+  toggleHud3dPressed?: boolean;
   /** Incrément discret de rotation (snap-turn) demandé sur cette frame en radians. */
   snapTurnDelta: number;
   /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
@@ -40,6 +44,8 @@ export class SimInputAdapter implements VrInputSource {
   private pitch = 0;
   private crouched = false;
   private calibrateQueued = false;
+  private comfortCycleQueued = false;
+  private toggleHud3dQueued = false;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
   private dragging = false;
   private lastPointerX = 0;
@@ -88,6 +94,10 @@ export class SimInputAdapter implements VrInputSource {
 
     const calibratePressed = this.calibrateQueued;
     this.calibrateQueued = false;
+    const comfortCyclePressed = this.comfortCycleQueued;
+    this.comfortCycleQueued = false;
+    const toggleHud3dPressed = this.toggleHud3dQueued;
+    this.toggleHud3dQueued = false;
 
     const headHeight = this.crouched
       ? this.standingHeight * SIM_CROUCH_HEIGHT_RATIO
@@ -100,6 +110,8 @@ export class SimInputAdapter implements VrInputSource {
       pitch: this.pitch,
       headHeight,
       calibratePressed,
+      comfortCyclePressed,
+      toggleHud3dPressed,
       snapTurnDelta: 0,
       xrActive: false,
     };
@@ -125,6 +137,14 @@ export class SimInputAdapter implements VrInputSource {
     }
     if (e.code === 'KeyK' && !e.repeat) {
       this.calibrateQueued = true;
+      return;
+    }
+    if (e.code === 'KeyV' && !e.repeat) {
+      this.comfortCycleQueued = true;
+      return;
+    }
+    if (e.code === 'KeyH' && !e.repeat) {
+      this.toggleHud3dQueued = true;
       return;
     }
     this.keys.add(e.code);
@@ -185,6 +205,7 @@ export class WebXrInputAdapter implements VrInputSource {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
   private lastTriggerDown = false;
+  private lastComfortDown = false;
   private snapTurnArmed = true;
   private fallbackYaw = 0;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
@@ -208,6 +229,7 @@ export class WebXrInputAdapter implements VrInputSource {
         pitch: 0,
         headHeight: this.standingHeight,
         calibratePressed: false,
+        comfortCyclePressed: false,
         snapTurnDelta: 0,
         xrActive: false,
       };
@@ -225,6 +247,7 @@ export class WebXrInputAdapter implements VrInputSource {
     let rightStickX = 0;
     let hasLeftGamepad = false;
     let triggerDown = false;
+    let comfortDown = false;
     const deadzone = 0.15;
 
     for (const source of session.inputSources) {
@@ -238,6 +261,9 @@ export class WebXrInputAdapter implements VrInputSource {
       const gp = source.gamepad;
       if (!gp) continue;
       if (gp.buttons[0]?.pressed) triggerDown = true;
+      if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed || gp.buttons[5]?.pressed) {
+        comfortDown = true;
+      }
 
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
       const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
@@ -269,6 +295,8 @@ export class WebXrInputAdapter implements VrInputSource {
 
     const calibratePressed = triggerDown && !this.lastTriggerDown;
     this.lastTriggerDown = triggerDown;
+    const comfortCyclePressed = comfortDown && !this.lastComfortDown;
+    this.lastComfortDown = comfortDown;
 
     return {
       moveForward,
@@ -277,6 +305,7 @@ export class WebXrInputAdapter implements VrInputSource {
       pitch: 0,
       headHeight,
       calibratePressed,
+      comfortCyclePressed,
       snapTurnDelta,
       xrActive: true,
     };

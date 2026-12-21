@@ -19,10 +19,21 @@ import {
   type PlayerState,
 } from '../sim/index.ts';
 import {
-  DEFAULT_COMFORT_LEVEL,
   formatComfortLabel,
+  loadComfortLevel,
+  nextComfortLevel,
+  saveComfortLevel,
   type ComfortLevel,
+  type KeyValueStorage,
 } from './comfort.ts';
+
+function safeGetLocalStorage(): KeyValueStorage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
@@ -87,7 +98,8 @@ export class VrApp {
   private xrSupported = false;
   private connectedCode = '';
   private networkLabel = 'Déconnecté';
-  private comfortLevel: ComfortLevel = DEFAULT_COMFORT_LEVEL;
+  private comfortLevel: ComfortLevel;
+  private simHud3dPreview = false;
   private snapYawOffset = 0;
   private hasPrevPlayerPose = false;
   private prevPlayerX = 0;
@@ -106,6 +118,7 @@ export class VrApp {
   private readonly hudPostureEl: HTMLElement;
   private readonly hudGameStatusEl: HTMLElement;
   private readonly hudNetEl: HTMLElement;
+  private readonly comfortBtnEl: HTMLButtonElement;
   private readonly vignetteEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly bannerTextEl: HTMLElement;
@@ -137,7 +150,7 @@ export class VrApp {
   };
   private readonly onXrSessionEndBound = () => {
     this.shellEl.classList.remove('xr-active');
-    this.sceneView.setXrHudVisible(false);
+    this.sceneView.setXrHudVisible(this.simHud3dPreview);
     if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     const reason = this.activityGuard.onXrSessionEnd();
@@ -149,6 +162,7 @@ export class VrApp {
     this.mode = mode;
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
+    this.comfortLevel = loadComfortLevel(safeGetLocalStorage());
 
     const desktopStripHtml = this.desktopSession
       ? `<div class="desktop-session-strip vr-desktop-strip" id="vr-desktop-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
@@ -157,8 +171,8 @@ export class VrApp {
 
     const hintText =
       mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer'
-        : 'Joystick : déplacer · Baissez la tête (≤ 70 %) : passer sous le doigt · Gâchette : calibrer';
+        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · V : confort · H : HUD 3D'
+        : 'Joystick : déplacer · Stick droit : snap-turn · Baissez la tête (≤ 70 %) : accroupir · Gâchette : calibrer · A/B ou Grip : confort';
 
     this.root.innerHTML = `
       <div class="${shellClass}">
@@ -179,6 +193,7 @@ export class VrApp {
             <button class="btn btn-small btn-success hidden" id="btn-enter-vr" type="button">
               Entrer en VR
             </button>
+            <button class="btn btn-small" id="btn-comfort" type="button">${formatComfortLabel(this.comfortLevel)}</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
           </div>
@@ -260,6 +275,7 @@ export class VrApp {
     this.hudPostureEl = this.mustEl('vr-posture');
     this.hudGameStatusEl = this.mustEl('vr-game-status');
     this.hudNetEl = this.mustEl('vr-net');
+    this.comfortBtnEl = this.mustEl('btn-comfort') as HTMLButtonElement;
     this.vignetteEl = this.mustEl('vr-vignette');
     this.bannerEl = this.mustEl('vr-banner');
     this.bannerTextEl = this.mustEl('vr-banner-text');
@@ -279,6 +295,7 @@ export class VrApp {
       if (e.key === 'Enter') this.connectWithCode();
     });
     this.joinBtnEl.addEventListener('click', () => this.connectWithCode());
+    this.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
     this.mustEl('btn-calibrate').addEventListener('click', () => this.calibrateStandingHeight());
     this.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
     this.readyEnterBtnEl.addEventListener('click', () => {
@@ -616,6 +633,14 @@ export class VrApp {
     this.updateHud();
   }
 
+  private cycleComfortLevel(): void {
+    this.comfortLevel = nextComfortLevel(this.comfortLevel);
+    saveComfortLevel(this.comfortLevel, safeGetLocalStorage());
+    this.comfortBtnEl.textContent = formatComfortLabel(this.comfortLevel);
+    this.lastDomHudSignature = '';
+    this.updateHud();
+  }
+
   private calibrateStandingHeight(showToast = true, confirmIfWaiting = true): void {
     if (!this.player) return;
     const sample = this.input.sample(0, this.player.standingHeight);
@@ -650,6 +675,13 @@ export class VrApp {
       const inputFrame = this.input.sample(dt, this.player.standingHeight);
       if (inputFrame.calibratePressed) {
         this.calibrateStandingHeight();
+      }
+      if (inputFrame.comfortCyclePressed) {
+        this.cycleComfortLevel();
+      }
+      if (inputFrame.toggleHud3dPressed && !inputFrame.xrActive) {
+        this.simHud3dPreview = !this.simHud3dPreview;
+        this.sceneView.setXrHudVisible(this.simHud3dPreview);
       }
 
       const synced = this.hudState.snapshot;
@@ -719,7 +751,7 @@ export class VrApp {
         xrActive,
         safeNowMs,
       );
-      if (xrActive) {
+      if (xrActive || this.simHud3dPreview) {
         const view = deriveVrHudView(this.hudState);
         const fingerAlert = computeFingerAlert(
           { x: this.player.x, z: this.player.z },
