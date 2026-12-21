@@ -6,10 +6,12 @@ Le cahier des charges complet est dans [`docs/cahier-des-charges.md`](docs/cahie
 L'architecture technique détaillée est dans [`docs/architecture.md`](docs/architecture.md).
 Le démarrage conditionné et la reprise sont décrits dans [`docs/demarrage-partie.md`](docs/demarrage-partie.md).
 Le mode session de bureau (`?desktop=1`) est détaillé dans [`docs/session-bureau.md`](docs/session-bureau.md).
+La pause d'inactivité VR et la différence casque / simulateur sont documentées dans [`docs/inactivite-pause.md`](docs/inactivite-pause.md).
 Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-21-jalons-1-2.md`](docs/comptes-rendus/2026-12-21-jalons-1-2.md)
 - [`docs/comptes-rendus/2026-12-21-fix-demarrage.md`](docs/comptes-rendus/2026-12-21-fix-demarrage.md)
 - [`docs/comptes-rendus/2026-12-21-test-deux-onglets.md`](docs/comptes-rendus/2026-12-21-test-deux-onglets.md)
+- [`docs/comptes-rendus/2026-12-21-fix-inactivite.md`](docs/comptes-rendus/2026-12-21-fix-inactivite.md)
 
 ## État (Jalons 1 et 2)
 
@@ -35,7 +37,7 @@ Hors périmètre (réservés au jalon 3, points d'extension préparés dans `src
 npm install      # Installer les dépendances
 npm run dev      # Lancer le serveur de développement Vite
 npm run lint     # Vérifier le code avec ESLint (règles strictes + interdiction Math.random/Three.js dans src/sim)
-npm test         # Exécuter la suite Vitest (9 fichiers, 29 tests unitaires)
+npm test         # Exécuter la suite Vitest (10 fichiers, 34 tests unitaires)
 npm run build    # Vérifier les types (tsc --noEmit) et générer le build 100 % statique dans dist/
 npm run preview  # Prévisualiser le build statique dist/
 ```

@@ -23,7 +23,7 @@ Ce document décrit le drapeau explicite **session de bureau**, son périmètre 
 | Hôte : `document.hidden === true` | Met la simulation en pause (`host_status { paused: true, reason: 'background' }`), relâche le doigt, bloque `stepSimulation` et affiche le bouton **Reprendre la partie**. | **Ne met pas en pause** : la simulation continue de tourner. |
 | Hôte : `pagehide` | Met la simulation en pause. | **Ne met pas en pause**. |
 | Hôte : boucle lorsque l'onglet est masqué | Suspendue avec `requestAnimationFrame`. | Relais par `setInterval` à `33 ms` (~30 Hz) tant que l'onglet est masqué (`startBackgroundTicker` / `stopBackgroundTicker`) afin de continuer à simuler et émettre les snapshots. |
-| Hôte : watchdog d'inactivité VR | `2 500 ms` (`VR_INACTIVITY_TIMEOUT_MS`). | `5 000 ms` (`VR_INACTIVITY_TIMEOUT_DESKTOP_MS`) pour absorber le ralentissement éventuel d'un onglet masqué. |
+| Hôte : watchdog d'inactivité VR | `2 500 ms` (`VR_INACTIVITY_TIMEOUT_MS`), mesuré exclusivement sur la réception de poses à 30 Hz. | **Désactivé** (`VrInactivityGuard` retourne `false` en `?desktop=1`) — voir [`docs/inactivite-pause.md`](inactivite-pause.md). |
 | Client VR/Sim : `document.hidden === true` (hors XR) | Envoie `vr_inactive { reason: 'hidden' }`, ce qui met la partie en pause côté hôte. | **N'envoie pas `vr_inactive`**. |
 | Client VR/Sim : `pagehide` (hors XR) | Envoie `vr_inactive { reason: 'pagehide' }`. | **N'envoie pas `vr_inactive`**. |
 | Client VR/Sim : maintien de session en onglet masqué | Aucun. | Keepalive envoyant la pose courante toutes les `400 ms` (`DESKTOP_BG_KEEPALIVE_MS`) tant que la partie est en `playing` et l'onglet masqué, afin d'éviter un déclenchement du watchdog hôte. |
@@ -38,7 +38,7 @@ Le mode session de bureau n'affaiblit ni le gameplay ni les protections réseau 
 - **Démarrage conditionné** : la simulation démarre toujours en `waiting` et n'avance qu'après réception de `vr_ready`.
 - **Règles de simulation** : physique, déplacements, cône de vision, fantômes, doigt géant, énergie, vies, pastilles et victoire/défaite sont rigoureusement identiques.
 - **Déconnexion WebRTC réelle** : `onPeerDisconnected` met toujours la partie en pause sans réinitialiser la progression.
-- **Inactivité prolongée réelle du client VR** : le watchdog hôte reste actif (avec une marge de `5 s` en mode bureau) ; si l'onglet client est fermé ou figé, la partie se met en pause.
+- **Inactivité VR hors session de bureau** : le watchdog hôte (`VrInactivityGuard`, `2 500 ms` sans pose en `playing`) reste pleinement actif sur casque réel (sans `?desktop=1`). En session de bureau (`?desktop=1`), il est désactivé pour permettre à un testeur de s'arrêter lire la carte — détail dans [`docs/inactivite-pause.md`](inactivite-pause.md).
 - **Cycle de vie WebXR** : en session `immersive-vr`, la fin de session (`xr_ended`) et le passage de `xrSession.visibilityState` à `'hidden'` (`xr_hidden`) mettent toujours la partie en pause.
 - **Comportement par défaut** : sans `?desktop=1`, rien ne change par rapport à la protection anti-veille mobile existante.
 
