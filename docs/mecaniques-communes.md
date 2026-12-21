@@ -1,0 +1,56 @@
+# Mécaniques communes — Carte de référence (Phase A)
+
+Ce document recense la **source de vérité unique** pour chaque mécanique partagée entre l'hôte mobile, le client VR (WebXR ou simulateur bureau `?mode=sim`) et la simulation pure (`src/sim/`). Il sert de référence pour les phases ultérieures de refonte.
+
+---
+
+## 1. Tableau de correspondance
+
+| Mécanique | Module source unique | Consommateurs (hôte mobile / client VR / simulation) | Statut |
+| :--- | :--- | :--- | :--- |
+| **Collisions et murs** | `src/sim/maze.ts` (`isWallAtCell`, `isWallAtWorld`, `clampToPlayableArea`, `resolveCircleWallCollision`) | Hôte mobile (`MobileRenderer.ts`, `MobileApp.ts` via `viewTransform.ts` et `engine.ts`), client VR (`VrScene.ts`, `VrApp.ts` via `stepPlayerMovement`), simulation (`player.ts`, `ghosts.ts`, `poseValidation.ts`, `vision.ts`) | **Déjà partagée** (encadrée Phase A par `clampToPlayableArea` dans `resolveCircleWallCollision` pour corriger les positions hors carte) |
+| **Grille et conversions (monde↔grille, écran↔monde)** | `src/sim/maze.ts` (`gridToWorld`, `worldToGrid`, `cellIndex`) et `src/mobile/viewTransform.ts` (`computeViewTransform`, `worldToScreen`, `screenToWorld`, `screenToWalkableWorld`) | Monde↔grille : hôte mobile (`MobileRenderer.ts`), client VR (`VrScene.ts`), simulation (`engine.ts`, `ghosts.ts`, `pathfinding.ts`, `poseValidation.ts`). Écran↔monde : hôte mobile (`MobileRenderer.ts`, `MobileApp.ts`) | **Monde↔grille déjà partagée** ; **Écran↔monde factorisée Phase A** (module pur sans DOM, rejet des taps sur murs et letterbox) |
+| **Vision et cône** | `src/sim/vision.ts` (`normalizeAngle`, `getForwardVector`, `getRightVector`, `hasLineOfSight`, `isPointInVisionCone`, `computeVisionConePolygon`) | Hôte mobile (`MobileRenderer.ts`), client VR (`src/vr/input.ts`), simulation (`player.ts`, `ghosts.ts`, `poseValidation.ts`) | **Déjà partagée** |
+| **Accroupissement** | `src/sim/player.ts` (`computeCrouchState`) | Client VR (via `stepPlayerMovement`), simulation (`player.ts`, `poseValidation.ts` / `applyRemotePlayerPose`) | **Déjà partagée**, désormais **imposée côté hôte** (Phase A : recalcul systématique à partir de `y` et `standingHeight` clampé, sans recopier le booléen client) |
+| **Mouvement du joueur et validation autoritaire de pose** | `src/sim/player.ts` (`stepPlayerMovement`, `stepPlayerKnockback`) et `src/sim/poseValidation.ts` (`acceptRemotePose`, `segmentCrossesWall`, `clampToPlayableArea`) | Client VR (`VrApp.ts` : intégration zéro latence via `stepPlayerMovement`), hôte mobile (`MobileApp.ts` → `engine.ts` : `applyRemotePlayerPose` via `acceptRemotePose`), simulation (`engine.ts` : `stepPlayerKnockback` sans `localInput`) | **Factorisée Phase A** (validation complète côté hôte + extraction unique de `stepPlayerKnockback` pour supprimer le recul dupliqué dans `engine.ts`) |
+| **Doigt géant** | `src/sim/finger.ts` (`createInitialFingerState`, `applyFingerCommand`, `stepFingerAndEnergy`, `rechargeEnergyFromPellet`) + `src/sim/player.ts` (`resolveCircleFingerCollision`) | Hôte mobile (`MobileApp.ts` → `engine.ts:handleFingerCommand` avec garde `isWallAtCell`), simulation (`engine.ts`, `ghosts.ts`, `player.ts`), client VR (rendu à partir du snapshot autoritaire `s` dans `VrScene.ts`) | **Déjà partagée** (durcie Phase A : rejet des appuis/déplacements `down`/`move` dans les cellules mur côté `MobileRenderer` et `handleFingerCommand`) |
+| **HUD (réducteur d'état)** | `src/vr/hudState.ts` (`createInitialVrHudState`, `applyAuthoritativeWelcome`, `applySnapshotUpdate`, `applyDamageEvent`, `applyPelletEvent`, `applyGameOverEvent`, `deriveVrHudView`) | Client VR (`VrApp.ts`) et tests unitaires (`tests/startup.test.ts`) | **Déjà partagée** (source unique pour le HUD et les overlays VR) |
+| **Protocole réseau** | `src/net/protocol.ts` (types nommés, fabriques `createWelcomeMessage`, `createRestartEvent`, `createPelletEvent`, `createDamageEvent`, `createFingerEvent`, `createHostStatus`, `createGameOverEvent`, `createExitEvent`, `buildHostSnapshot`, `applyHostSnapshot`, `encodeProtocolMessage`, `decodeProtocolMessage`, `SequenceGuard`, `RETIRED_HOST_EVENT_TYPES`) | Hôte mobile (`MobileApp.ts`), client VR (`VrApp.ts`), transport (`src/net/peerSession.ts`), tests (`tests/protocol.test.ts`, `tests/protocolContract.test.ts`) | **Factorisée Phase A** (fabriques typées uniques côté hôte + suppression du trafic mort `finger_evt`/`exit_evt` + test de contrat) |
+
+---
+
+## 2. Architecture d'autorité sur le joueur
+
+- **Client VR (`src/vr/VrApp.ts`)** : reste maître de son intégration locale à zéro latence via `stepPlayerMovement` (déplacement, collisions locales murs/doigt, calcul de l'accroupissement). Il transmet ses poses sur le canal non fiable à 30 Hz (`t: 'p'`).
+- **Hôte mobile (`src/mobile/MobileApp.ts` → `src/sim/engine.ts`)** :
+  - Valide chaque pose entrante par `acceptRemotePose` dans cet ordre strict :
+    1. Rejet des coordonnées non finies (`NaN`, `±Infinity`) ou `dtSeconds < 0`.
+    2. Clamp dans la zone jouable (`clampToPlayableArea`, exception explicite si une cellule de sortie praticable se trouve sur une bordure).
+    3. Plafond de vitesse `PLAYER_WALK_SPEED * 1.5 * dt` (`REMOTE_POSE_SPEED_TOLERANCE = 1.5` pour absorber la gigue réseau).
+    4. Balayage anti-téléportation `segmentCrossesWall` (pas de `PLAYER_RADIUS * 0.5 = 0,175 m` s'appuyant sur `isWallAtWorld`) suivi de `resolveCircleWallCollision`.
+    5. Recalcul serveur de `crouching` par `computeCrouchState(clampedY, clampedStandingHeight)` avec `y ∈ [0.2, 2.6]` et `standingHeight ∈ [0.8, 2.4]`.
+  - En cas de refus, conserve la dernière position valide sans figer la simulation.
+  - Fait avancer la minuterie d'invincibilité et le recul post-impact via `stepPlayerKnockback` (source unique partagée avec `stepPlayerMovement`), sans dupliquer l'intégration de déplacement joueur.
+
+---
+
+## 3. Décision sur le trafic mort (`finger_evt` et `exit_evt`)
+
+**Constat :** l'hôte émettait `finger_evt` et `exit_evt` sur le canal fiable (`MobileApp.ts`), mais `VrApp.ts` ne les traitait pas (`handleReliableMessage` ne gère que `welcome`, `restart_evt`, `pellet_evt`, `damage_evt`, `host_status`, `gameover_evt`).
+
+**Option retenue : supprimer l'émission côté hôte** (et conserver les types, fabriques et décodeurs dans `src/net/protocol.ts` pour la compatibilité filaire et la couverture des tests protocole existants).
+
+**Justification :**
+- Le snapshot autoritaire `HostSnapshotPacket` (`t: 's'`) transporte déjà l'état complet et idempotent du doigt (`phase`, `x`, `z`, `telegraphElapsed`, `overheatRemaining`, `energy`) et de la sortie (`exitUnlocked`) à 30 Hz.
+- `MobileApp.ts` déclenche déjà un envoi immédiat (`sendSnapshotNow()`) lors de `pointerdown`, `pointerup`, et désormais lors de `exit_unlocked`.
+- `finger_evt` ne contient ni `telegraphElapsed`, ni `overheatRemaining`, ni `energy` : l'appliquer côté client VR risquerait d'introduire des états transitoires incohérents avec le snapshot pour un gain nul.
+- La liste `RETIRED_HOST_EVENT_TYPES = ['finger_evt', 'exit_evt'] as const` dans `src/net/protocol.ts` documente explicitement ce retrait, et `tests/protocolContract.test.ts` garantit automatiquement qu'aucun message émis par `MobileApp.ts` n'est silencieusement ignoré par `VrApp.ts`.
+
+---
+
+## 4. Règles de garde pour les phases suivantes
+
+1. Ne jamais créer un second résolveur de collision : `resolveCircleWallCollision` reste l'unique implémentation.
+2. Ne jamais construire un message protocole à la main dans `MobileApp.ts` : passer exclusivement par les fabriques de `src/net/protocol.ts`.
+3. Ne jamais recopier un booléen de posture ou une position brute issue du client VR côté hôte : passer par `acceptRemotePose`.
+4. Tout nouveau type de message émis par `MobileApp.ts` doit être géré dans `VrApp.ts` (vérifié par `tests/protocolContract.test.ts`).
