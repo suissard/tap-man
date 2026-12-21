@@ -31,7 +31,7 @@ Hors périmètre (réservés au jalon 3, points d'extension préparés dans `src
 
 ## Prérequis et commandes
 
-- **Node.js** >= 20 et **npm**.
+- **Node.js** >= 22.12 (voir `.nvmrc`) et **npm**.
 
 ```bash
 npm install      # Installer les dépendances
