@@ -1,0 +1,251 @@
+import * as THREE from 'three';
+import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
+import { normalizeAngle } from '../sim/vision.ts';
+
+export interface VrInputFrame {
+  moveForward: number;
+  moveRight: number;
+  yaw: number;
+  pitch: number;
+  headHeight: number;
+  calibratePressed: boolean;
+  /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
+  xrActive: boolean;
+}
+
+export interface VrInputSource {
+  readonly mode: 'vr' | 'sim';
+  sample(dt: number, standingHeight: number): VrInputFrame;
+  setStandingHeight(height: number): void;
+  dispose(): void;
+}
+
+/**
+ * Adaptateur bureau pour `?mode=sim`.
+ * Utilise le même moteur de mouvement (`stepPlayerMovement`) et le même réseau que WebXR :
+ * - `KeyW`/`KeyA`/`KeyS`/`KeyD` (couvre à la fois WASD QWERTY et ZQSD AZERTY via `event.code`).
+ * - Flèches haut/bas pour avancer/reculer, gauche/droite pour pivoter (secours sans souris).
+ * - Souris (PointerLock au clic sur la scène ou glisser-cliquer) pour regarder.
+ * - `C` pour basculer debout / accroupi.
+ * - `K` pour recalibrer la hauteur debout.
+ */
+export class SimInputAdapter implements VrInputSource {
+  readonly mode = 'sim' as const;
+
+  private readonly targetEl: HTMLElement;
+  private readonly keys = new Set<string>();
+  private yaw = 0;
+  private pitch = 0;
+  private crouched = false;
+  private calibrateQueued = false;
+  private standingHeight = DEFAULT_STANDING_HEIGHT;
+  private dragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  private readonly onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
+  private readonly onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
+  private readonly onMouseMoveBound = (e: MouseEvent) => this.handleMouseMove(e);
+  private readonly onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
+  private readonly onPointerUpBound = () => {
+    this.dragging = false;
+  };
+  private readonly onBlurBound = () => {
+    this.keys.clear();
+    this.dragging = false;
+  };
+
+  constructor(targetEl: HTMLElement) {
+    this.targetEl = targetEl;
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    window.addEventListener('blur', this.onBlurBound);
+    this.targetEl.addEventListener('pointerdown', this.onPointerDownBound);
+  }
+
+  setStandingHeight(height: number): void {
+    this.standingHeight = Math.max(0.8, Math.min(2.4, height));
+  }
+
+  sample(dt: number, standingHeight: number): VrInputFrame {
+    this.standingHeight = standingHeight;
+
+    let moveForward = 0;
+    let moveRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
+    if (this.keys.has('KeyD')) moveRight += 1;
+    if (this.keys.has('KeyA')) moveRight -= 1;
+
+    // Rotation clavier de secours (utile sur pavé tactile ou sans PointerLock).
+    const turnSpeed = 2.0;
+    if (this.keys.has('ArrowLeft')) this.yaw = normalizeAngle(this.yaw + turnSpeed * dt);
+    if (this.keys.has('ArrowRight')) this.yaw = normalizeAngle(this.yaw - turnSpeed * dt);
+
+    const calibratePressed = this.calibrateQueued;
+    this.calibrateQueued = false;
+
+    const headHeight = this.crouched
+      ? this.standingHeight * SIM_CROUCH_HEIGHT_RATIO
+      : this.standingHeight;
+
+    return {
+      moveForward,
+      moveRight,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      headHeight,
+      calibratePressed,
+      xrActive: false,
+    };
+  }
+
+  dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    this.targetEl.removeEventListener('pointerdown', this.onPointerDownBound);
+    if (document.pointerLockElement === this.targetEl) {
+      document.exitPointerLock?.();
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'KeyC' && !e.repeat) {
+      this.crouched = !this.crouched;
+      return;
+    }
+    if (e.code === 'KeyK' && !e.repeat) {
+      this.calibrateQueued = true;
+      return;
+    }
+    this.keys.add(e.code);
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.keys.delete(e.code);
+  }
+
+  private handlePointerDown(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    this.dragging = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    if (document.pointerLockElement !== this.targetEl) {
+      try {
+        const res = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
+        res?.catch?.(() => {});
+      } catch {
+        // PointerLock refusé : le glisser-cliquer prend le relais.
+      }
+    }
+  }
+
+  private handleMouseMove(e: MouseEvent): void {
+    let dx: number;
+    let dy: number;
+    if (document.pointerLockElement === this.targetEl) {
+      dx = e.movementX;
+      dy = e.movementY;
+    } else if (this.dragging) {
+      dx = e.clientX - this.lastPointerX;
+      dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    } else {
+      return;
+    }
+
+    const sensitivity = 0.0028;
+    this.yaw = normalizeAngle(this.yaw - dx * sensitivity);
+    this.pitch = Math.max(-1.15, Math.min(1.15, this.pitch - dy * sensitivity));
+  }
+}
+
+/**
+ * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
+ * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
+ * et la gâchette pour le calibrage.
+ */
+export class WebXrInputAdapter implements VrInputSource {
+  readonly mode = 'vr' as const;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly dirScratch = new THREE.Vector3();
+  private lastTriggerDown = false;
+  private fallbackYaw = 0;
+  private standingHeight = DEFAULT_STANDING_HEIGHT;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
+  }
+
+  setStandingHeight(height: number): void {
+    this.standingHeight = Math.max(0.8, Math.min(2.4, height));
+  }
+
+  sample(_dt: number, standingHeight: number): VrInputFrame {
+    this.standingHeight = standingHeight;
+    const session = this.renderer.xr.getSession();
+    if (!session) {
+      return {
+        moveForward: 0,
+        moveRight: 0,
+        yaw: this.fallbackYaw,
+        pitch: 0,
+        headHeight: this.standingHeight,
+        calibratePressed: false,
+        xrActive: false,
+      };
+    }
+
+    const xrCam = this.renderer.xr.getCamera();
+    xrCam.getWorldDirection(this.dirScratch);
+    const yaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+    this.fallbackYaw = yaw;
+    const headHeight = xrCam.position.y > 0.25 ? xrCam.position.y : this.standingHeight;
+
+    let moveRight = 0;
+    let moveForward = 0;
+    let triggerDown = false;
+    const deadzone = 0.15;
+
+    for (const source of session.inputSources) {
+      const gp = source.gamepad;
+      if (!gp) continue;
+      if (gp.buttons[0]?.pressed) triggerDown = true;
+
+      // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
+      const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
+      const axY = gp.axes.length >= 4 ? (gp.axes[3] ?? 0) : (gp.axes[1] ?? 0);
+      if (Math.abs(axX) > deadzone && Math.abs(axX) >= Math.abs(moveRight)) {
+        moveRight = axX;
+      }
+      if (Math.abs(axY) > deadzone && Math.abs(axY) >= Math.abs(moveForward)) {
+        moveForward = -axY;
+      }
+    }
+
+    const calibratePressed = triggerDown && !this.lastTriggerDown;
+    this.lastTriggerDown = triggerDown;
+
+    return {
+      moveForward,
+      moveRight,
+      yaw,
+      pitch: 0,
+      headHeight,
+      calibratePressed,
+      xrActive: true,
+    };
+  }
+
+  dispose(): void {
+    // Aucun écouteur DOM à nettoyer.
+  }
+}
