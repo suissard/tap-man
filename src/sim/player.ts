@@ -56,6 +56,32 @@ export function resolveCircleFingerCollision(
 }
 
 /**
+ * Fait avancer le recul post-impact et la minuterie d'invincibilité du joueur.
+ * Source unique partagée entre `stepPlayerMovement` et l'avancement hôte sans `localInput`.
+ */
+export function stepPlayerKnockback(
+  player: PlayerState,
+  maze: MazeData,
+  dt: number,
+): void {
+  const safeDt = Math.max(0, dt);
+  player.invincibleRemaining = Math.max(0, player.invincibleRemaining - safeDt);
+  if (player.knockbackRemaining <= 0) return;
+
+  const kbDt = Math.min(safeDt, player.knockbackRemaining);
+  const nextX = player.x + player.knockbackVx * kbDt;
+  const nextZ = player.z + player.knockbackVz * kbDt;
+  const safe = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
+  player.x = safe.x;
+  player.z = safe.z;
+  player.knockbackRemaining = Math.max(0, player.knockbackRemaining - safeDt);
+  if (player.knockbackRemaining === 0) {
+    player.knockbackVx = 0;
+    player.knockbackVz = 0;
+  }
+}
+
+/**
  * Physique joueur UNIQUE utilisée côté WebXR, simulateur bureau (?mode=sim) et tests Vitest.
  * - Calcule l'accroupissement (seuil 70 %).
  * - Réduit la vitesse de 40 % en posture accroupie.
@@ -73,21 +99,20 @@ export function stepPlayerMovement(
   const yaw = normalizeAngle(input.yaw);
   const crouching = computeCrouchState(input.headHeight, player.standingHeight);
 
-  let nextX = player.x;
-  let nextZ = player.z;
+  let resolved: Vec2;
+  let invincibleRemaining = Math.max(0, player.invincibleRemaining - safeDt);
   let knockbackRemaining = player.knockbackRemaining;
   let knockbackVx = player.knockbackVx;
   let knockbackVz = player.knockbackVz;
 
   if (knockbackRemaining > 0) {
-    const kbDt = Math.min(safeDt, knockbackRemaining);
-    nextX += knockbackVx * kbDt;
-    nextZ += knockbackVz * kbDt;
-    knockbackRemaining = Math.max(0, knockbackRemaining - safeDt);
-    if (knockbackRemaining === 0) {
-      knockbackVx = 0;
-      knockbackVz = 0;
-    }
+    const temp: PlayerState = { ...player };
+    stepPlayerKnockback(temp, maze, safeDt);
+    resolved = { x: temp.x, z: temp.z };
+    invincibleRemaining = temp.invincibleRemaining;
+    knockbackRemaining = temp.knockbackRemaining;
+    knockbackVx = temp.knockbackVx;
+    knockbackVz = temp.knockbackVz;
   } else {
     let forwardAmt = Math.max(-1, Math.min(1, input.moveForward));
     let rightAmt = Math.max(-1, Math.min(1, input.moveRight));
@@ -100,11 +125,10 @@ export function stepPlayerMovement(
     const speed = PLAYER_WALK_SPEED * (crouching ? CROUCH_SPEED_MULTIPLIER : 1);
     const forward = getForwardVector(yaw);
     const right = getRightVector(yaw);
-    nextX += (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
-    nextZ += (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
+    const nextX = player.x + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
+    const nextZ = player.z + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
+    resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
-
-  let resolved: Vec2 = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
 
   // Un joueur accroupi passe sous le doigt géant ; un joueur debout est bloqué.
   if (!crouching && finger.phase === 'active') {
@@ -121,7 +145,7 @@ export function stepPlayerMovement(
     y: input.headHeight,
     yaw,
     crouching,
-    invincibleRemaining: Math.max(0, player.invincibleRemaining - safeDt),
+    invincibleRemaining,
     knockbackRemaining,
     knockbackVx,
     knockbackVz,

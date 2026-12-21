@@ -277,8 +277,59 @@ export function generateMaze(
 }
 
 /**
+ * Borne une position monde dans la zone jouable intérieure du labyrinthe.
+ * Si le labyrinthe est plus étroit que `2 * radius` (ou si les coordonnées sont non finies),
+ * retourne le centre de la cellule de départ.
+ * Autorise l'accès à la cellule de sortie lorsqu'elle est praticable et située sur une bordure.
+ */
+export function clampToPlayableArea(
+  x: number,
+  z: number,
+  radius: number,
+  maze: MazeData,
+): Vec2 {
+  const safeR = Math.max(0, radius);
+  const cs = maze.cellSize;
+  let minX = cs + safeR;
+  let maxX = (maze.cols - 1) * cs - safeR;
+  let minZ = cs + safeR;
+  let maxZ = (maze.rows - 1) * cs - safeR;
+
+  if (minX > maxX || minZ > maxZ || !Number.isFinite(x) || !Number.isFinite(z)) {
+    return gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, cs);
+  }
+
+  const exit = maze.exitCell;
+  if (!isWallAtCell(maze, exit.col, exit.row)) {
+    const exitLeft = exit.col * cs;
+    const exitRight = (exit.col + 1) * cs;
+    const exitTop = exit.row * cs;
+    const exitBottom = (exit.row + 1) * cs;
+
+    if (exit.col === 0 && z >= exitTop && z <= exitBottom) {
+      minX = Math.min(minX, safeR);
+    }
+    if (exit.col === maze.cols - 1 && z >= exitTop && z <= exitBottom) {
+      maxX = Math.max(maxX, maze.cols * cs - safeR);
+    }
+    if (exit.row === 0 && x >= exitLeft && x <= exitRight) {
+      minZ = Math.min(minZ, safeR);
+    }
+    if (exit.row === maze.rows - 1 && x >= exitLeft && x <= exitRight) {
+      maxZ = Math.max(maxZ, maze.rows * cs - safeR);
+    }
+  }
+
+  return {
+    x: Math.max(minX, Math.min(maxX, x)),
+    z: Math.max(minZ, Math.min(maxZ, z)),
+  };
+}
+
+/**
  * Résout les collisions cercle / murs (AABB de chaque cellule mur voisine).
- * Empêche toute traversée de mur ou dépassement des bordures.
+ * Encadre l'entrée et la sortie par `clampToPlayableArea` afin de ramener
+ * toute position hors carte dans la zone jouable et d'empêcher toute traversée.
  */
 export function resolveCircleWallCollision(
   x: number,
@@ -286,8 +337,9 @@ export function resolveCircleWallCollision(
   radius: number,
   maze: MazeData,
 ): Vec2 {
-  let rx = x;
-  let rz = z;
+  const initial = clampToPlayableArea(x, z, radius, maze);
+  let rx = initial.x;
+  let rz = initial.z;
   const cs = maze.cellSize;
 
   // Deux passes garantissent un coin propre même en mouvement diagonal.
@@ -334,5 +386,5 @@ export function resolveCircleWallCollision(
     }
   }
 
-  return { x: rx, z: rz };
+  return clampToPlayableArea(rx, rz, radius, maze);
 }

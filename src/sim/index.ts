@@ -5,6 +5,7 @@ export * from './maze.ts';
 export * from './pathfinding.ts';
 export * from './vision.ts';
 export * from './player.ts';
+export * from './poseValidation.ts';
 export * from './finger.ts';
 export * from './ghosts.ts';
 export * from './engine.ts';

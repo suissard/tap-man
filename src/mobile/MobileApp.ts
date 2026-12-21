@@ -57,6 +57,7 @@ export class MobileApp {
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
   private activePointerId: number | null = null;
+  private lastPoseAtMs: number | null = null;
   private readonly desktopSession: boolean;
   private readonly bgGuard: HostBackgroundGuard;
   private readonly inactivityGuard: VrInactivityGuard;
@@ -198,6 +199,7 @@ export class MobileApp {
         this.networkErrorText = null;
         this.poseSeqGuard.reset();
         this.inactivityGuard.reset();
+        this.lastPoseAtMs = null;
         markVrConnected(this.simState);
         this.sendWelcomeBundle();
         void this.requestWakeLock();
@@ -209,8 +211,14 @@ export class MobileApp {
       onRealtimeMessage: (msg) => {
         if (msg.t !== 'p') return;
         if (!this.poseSeqGuard.accept(msg.seq)) return;
-        this.inactivityGuard.onPoseReceived(performance.now());
-        applyRemotePlayerPose(this.simState, msg);
+        const nowMs = performance.now();
+        const dtSeconds =
+          this.lastPoseAtMs === null
+            ? NETWORK_SYNC_INTERVAL
+            : Math.max(NETWORK_SYNC_INTERVAL, Math.min(0.25, (nowMs - this.lastPoseAtMs) / 1000));
+        this.lastPoseAtMs = nowMs;
+        this.inactivityGuard.onPoseReceived(nowMs);
+        applyRemotePlayerPose(this.simState, msg, dtSeconds);
       },
       onReliableMessage: (msg) => {
         if (msg.t === 'hello') {
@@ -225,6 +233,7 @@ export class MobileApp {
             const nowMs = performance.now();
             this.runner.reset();
             this.lastFrameMs = nowMs;
+            this.lastPoseAtMs = null;
             this.inactivityGuard.onPlayingStarted(nowMs);
           }
           this.sendSnapshotNow();
@@ -366,6 +375,7 @@ export class MobileApp {
   private handleVrPaused(): void {
     pauseSimForVrDisconnect(this.simState);
     this.activePointerId = null;
+    this.lastPoseAtMs = null;
     this.runner.reset();
     this.inactivityGuard.reset();
     this.updateStatusBanner();
@@ -554,6 +564,7 @@ export class MobileApp {
     this.bgGuard.resume();
     this.networkErrorText = null;
     this.inactivityGuard.reset();
+    this.lastPoseAtMs = null;
     this.runner.reset();
     this.syncAccumulator = 0;
     this.poseSeqGuard.reset();

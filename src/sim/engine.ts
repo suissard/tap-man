@@ -8,14 +8,15 @@ import {
   KNOCKBACK_SPEED,
   MAX_FRAME_DT,
   MAX_LIVES,
+  NETWORK_SYNC_INTERVAL,
   PELLET_PICKUP_RADIUS,
   PLAYER_RADIUS,
 } from './constants.ts';
 import { applyFingerCommand, createInitialFingerState, rechargeEnergyFromPellet, stepFingerAndEnergy } from './finger.ts';
 import { stepGhosts } from './ghosts.ts';
-import { generateMaze, gridToWorld, resolveCircleWallCollision } from './maze.ts';
-import { stepPlayerMovement } from './player.ts';
-import { normalizeAngle } from './vision.ts';
+import { generateMaze, gridToWorld } from './maze.ts';
+import { stepPlayerKnockback, stepPlayerMovement } from './player.ts';
+import { acceptRemotePose } from './poseValidation.ts';
 import type {
   FingerCommand,
   PlayerMoveInput,
@@ -105,16 +106,22 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
   };
 }
 
-/** Met à jour la pose joueur transmise par le client VR (l'hôte borne dans les murs). */
-export function applyRemotePlayerPose(state: SimState, pose: RemotePlayerPose): void {
-  if (state.status !== 'playing') return;
-  const safe = resolveCircleWallCollision(pose.x, pose.z, PLAYER_RADIUS, state.maze);
-  state.player.x = safe.x;
-  state.player.z = safe.z;
-  state.player.y = Math.max(0.2, Math.min(2.6, pose.y));
-  state.player.yaw = normalizeAngle(pose.yaw);
-  state.player.standingHeight = Math.max(0.8, Math.min(2.4, pose.standingHeight));
-  state.player.crouching = pose.crouching;
+/** Valide et applique la pose joueur transmise par le client VR. */
+export function applyRemotePlayerPose(
+  state: SimState,
+  pose: RemotePlayerPose,
+  dtSeconds = NETWORK_SYNC_INTERVAL,
+): boolean {
+  if (state.status !== 'playing') return false;
+  const result = acceptRemotePose(state.player, pose, dtSeconds, state.maze);
+  if (!result.accepted) return false;
+  state.player.x = result.x;
+  state.player.z = result.z;
+  state.player.y = result.y;
+  state.player.yaw = result.yaw;
+  state.player.standingHeight = result.standingHeight;
+  state.player.crouching = result.crouching;
+  return true;
 }
 
 /**
@@ -137,20 +144,7 @@ export function stepSimulation(
   if (localInput) {
     state.player = stepPlayerMovement(state.player, localInput, state.maze, state.finger, safeDt);
   } else {
-    state.player.invincibleRemaining = Math.max(0, state.player.invincibleRemaining - safeDt);
-    if (state.player.knockbackRemaining > 0) {
-      const kbDt = Math.min(safeDt, state.player.knockbackRemaining);
-      const nextX = state.player.x + state.player.knockbackVx * kbDt;
-      const nextZ = state.player.z + state.player.knockbackVz * kbDt;
-      const safe = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, state.maze);
-      state.player.x = safe.x;
-      state.player.z = safe.z;
-      state.player.knockbackRemaining = Math.max(0, state.player.knockbackRemaining - safeDt);
-      if (state.player.knockbackRemaining === 0) {
-        state.player.knockbackVx = 0;
-        state.player.knockbackVz = 0;
-      }
-    }
+    stepPlayerKnockback(state.player, state.maze, safeDt);
   }
 
   const fingerChanged = stepFingerAndEnergy(state.finger, safeDt);
