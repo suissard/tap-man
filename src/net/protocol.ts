@@ -9,8 +9,9 @@ import type {
   TimedMarker,
 } from '../sim/types.ts';
 import { getFingerRadius } from '../sim/finger.ts';
+import type { LaserRay } from '../sim/laser.ts';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /**
  * Événements hôte retirés de l'émission (conservés au décodeur pour compatibilité filaire) :
@@ -52,6 +53,7 @@ export interface SnapshotExtras {
   power: number;
   titan: number;
   xray: number;
+  ammo: number;
 }
 
 export interface SnapshotPlayer {
@@ -173,6 +175,7 @@ export type ReliableMessage =
   | { v: typeof PROTOCOL_VERSION; t: 'vr_ready'; roundId: number; trigger: VrReadyTrigger }
   | { v: typeof PROTOCOL_VERSION; t: 'vr_inactive'; roundId: number; reason: VrInactiveReason }
   | { v: typeof PROTOCOL_VERSION; t: 'use_item'; roundId: number; yaw: number }
+  | ({ v: typeof PROTOCOL_VERSION; t: 'fire'; roundId: number } & LaserRay)
   | FingerEventMessage
   | PelletEventMessage
   | DamageEventMessage
@@ -323,6 +326,7 @@ export function buildHostSnapshot(
       power: round3(state.extras.power),
       titan: round3(state.extras.titan),
       xray: round3(state.extras.xray),
+      ammo: state.extras.ammo,
     },
     ghosts: state.ghosts.map((g) => ({
       id: g.id,
@@ -436,7 +440,8 @@ function isValidExtras(v: unknown): v is SnapshotExtras {
     (v.heldItem === null || v.heldItem === 'decoy' || v.heldItem === 'teleporter') &&
     isFiniteNumber(v.power) &&
     isFiniteNumber(v.titan) &&
-    isFiniteNumber(v.xray)
+    isFiniteNumber(v.xray) &&
+    isFiniteNumber(v.ammo)
   );
 }
 
@@ -573,6 +578,13 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
           !isFiniteNumber(parsed.yaw)
         ) {
           return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'fire': {
+        if (!isFiniteNumber(parsed.roundId) || !Number.isInteger(parsed.roundId)) return null;
+        for (const key of ['x', 'y', 'z', 'dx', 'dy', 'dz']) {
+          if (!isFiniteNumber(parsed[key])) return null;
         }
         return parsed as unknown as ReliableMessage;
       }

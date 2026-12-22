@@ -148,7 +148,7 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
       inputSources: [
         {
           handedness: 'left',
-          gamepad: { axes: [0, 0, 0.5, -0.8], buttons: makeButtons([0, 1, 3]) },
+          gamepad: { axes: [0, 0, 0.5, -0.8], buttons: makeButtons([0, 1, 3, 4, 5]) },
         },
         {
           handedness: 'right',
@@ -157,6 +157,8 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
       ],
     };
     const f1 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f1.triggerPressed).toBe(true);
+    expect(f1.useItemPressed).toBe(true);
     expect(f1.calibratePressed).toBe(true);
     expect(f1.comfortCyclePressed).toBe(true);
     expect(f1.recenterPressed).toBe(true);
@@ -223,7 +225,7 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
     const f5 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
     expect(f5.moveRight).toBeCloseTo(-0.6, 5);
     expect(f5.moveForward).toBeCloseTo(0.4, 5);
-    expect(f5.comfortCyclePressed).toBe(true);
+    expect(f5.calibratePressed).toBe(true);
     expect(f5.snapTurnDelta).toBe(0);
 
     adapter.dispose();
@@ -311,5 +313,25 @@ describe('SimInputAdapter (happy-dom)', () => {
     const afterBlur = adapter.sample(0.016, 1.7);
     expect(afterBlur.moveForward).toBe(0);
     expect(afterBlur.moveRight).toBe(0);
+  });
+
+  it('tire avec F, ou au clic une fois la souris capturée (le premier clic ne tire pas)', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    adapter = new SimInputAdapter(host);
+    let locked: Element | null = null;
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => locked });
+    const click = () => host?.dispatchEvent(new MouseEvent('pointerdown', { button: 0 }));
+
+    click();
+    expect(adapter.sample(0.016, 1.7).firePressed).toBe(false);
+    locked = host;
+    click();
+    expect(adapter.sample(0.016, 1.7).firePressed).toBe(true);
+    expect(adapter.sample(0.016, 1.7).firePressed).toBe(false);
+    locked = null;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' }));
+    expect(adapter.sample(0.016, 1.7).firePressed).toBe(true);
+    Reflect.deleteProperty(document, 'pointerLockElement');
   });
 });

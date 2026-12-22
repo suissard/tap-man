@@ -152,6 +152,16 @@ export function applyPelletEvent(
   };
 }
 
+/** Décompte immédiatement la munition tirée, sans attendre le prochain snapshot. */
+export function applyLaserFired(state: VrHudState): VrHudState {
+  if (!state.snapshot) return state;
+  const { extras } = state.snapshot;
+  return {
+    ...state,
+    snapshot: { ...state.snapshot, extras: { ...extras, ammo: Math.max(0, extras.ammo - 1) } },
+  };
+}
+
 /**
  * Enregistre un `gameover_evt` fiable pour la partie en cours.
  * Met à jour atomiquement `status` et `lives` pour garantir la cohérence HUD/overlay.

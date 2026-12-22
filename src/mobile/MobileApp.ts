@@ -21,6 +21,7 @@ import {
   RemotePoseGate,
   consumeHeldItem,
   createSimState,
+  fireLaser,
   generateRoomCodeFromSeed,
   handleFingerCommand,
   markVrConnected,
@@ -254,6 +255,14 @@ export class MobileApp {
             this.poseGate.reset();
             this.sendSnapshotNow();
           }
+          return;
+        }
+        if (msg.t === 'fire') {
+          if (msg.roundId !== this.simState.roundId || this.pausedForBackground) return;
+          const impact = fireLaser(this.simState, msg);
+          if (impact?.ghostId) navigator.vibrate?.(40);
+          // Même refusé, le snapshot remet le compteur de munitions du casque à jour.
+          this.sendSnapshotNow();
           return;
         }
         if (msg.t === 'vr_inactive') {
@@ -623,6 +632,7 @@ export class MobileApp {
   private describeEffects(): string {
     const { extras } = this.simState;
     const parts: string[] = [];
+    if (extras.ammo > 0) parts.push(`🔫 ${extras.ammo}`);
     if (extras.touchDisabled > 0) {
       parts.push(`⚡ Tactile coupé ${Math.ceil(extras.touchDisabled)} s`);
     }

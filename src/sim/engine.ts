@@ -1,4 +1,5 @@
 import {
+  AMMO_PER_PELLET,
   BEACON_TAP_MAX_SECONDS,
   DEFAULT_STANDING_HEIGHT,
   ENERGY_DRAIN_PER_SEC,
@@ -236,6 +237,7 @@ export function stepSimulation(
       pellet.collected = true;
       collectedCount += 1;
       rechargeEnergyFromPellet(state.finger);
+      state.extras.ammo += AMMO_PER_PELLET;
       events.push({
         type: 'pellet_collected',
         pelletIndex: i,

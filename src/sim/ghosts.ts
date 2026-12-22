@@ -253,7 +253,7 @@ export function applyFingerImpact(state: SimState): void {
   const reach = getFingerRadius(state.finger) * CRAWLER_CRUSH_RATIO;
   for (const ghost of state.ghosts) {
     if (ghost.kind === 'crawler' && fingerDistance(ghost, state) <= reach) {
-      ghost.stunRemaining = CRAWLER_STUN_SECONDS;
+      ghost.stunRemaining = Math.max(ghost.stunRemaining ?? 0, CRAWLER_STUN_SECONDS);
     }
   }
 }

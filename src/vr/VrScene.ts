@@ -10,6 +10,7 @@ import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import type { BonusKind, GhostKind, MazeData, Vec2 } from '../sim/types.ts';
 import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
+import { LaserGun, type LaserView } from './LaserGun.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
 import { XrPromptPanel } from './XrPromptPanel.ts';
@@ -80,6 +81,7 @@ export class VrScene {
   private readonly beaconMesh: THREE.Mesh;
   private readonly bonusMesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
   private readonly decoyMesh: THREE.Mesh;
+  private readonly laserGun: LaserGun;
   private xrayActive = false;
   private readonly comfortVignette: ComfortVignette;
   private readonly statusTintMesh: THREE.Mesh;
@@ -114,6 +116,7 @@ export class VrScene {
     this.rig.add(this.camera);
     this.scene.add(this.rig);
 
+    this.laserGun = new LaserGun(this.scene, this.rig, this.camera);
     this.xrHud = new XrHudOverlay(this.rig);
     this.promptPanel = new XrPromptPanel(this.rig);
     this.comfortVignette = new ComfortVignette(this.camera);
@@ -528,6 +531,14 @@ export class VrScene {
     if (this.renderer.xr.isPresenting) this.renderer.xr.updateCamera(this.camera);
   }
 
+  updateLaser(view: LaserView, dt: number): void {
+    this.laserGun.update(view, dt);
+  }
+
+  showLaserBeam(to: Vec2 & { y: number }, onGhost: boolean): void {
+    this.laserGun.showBeam(to, onGhost);
+  }
+
   updateXrPrompt(prompt: XrPrompt | null, dt: number): void {
     this.promptPanel.update(prompt, this.camera, dt);
   }
@@ -600,6 +611,7 @@ export class VrScene {
     this.clearMaze();
     disposeObjectTree(this.fingerGroup);
     for (const mesh of [this.beaconMesh, this.bonusMesh, this.decoyMesh]) disposeObjectTree(mesh);
+    this.laserGun.dispose(disposeObjectTree);
     this.promptPanel.dispose();
     this.xrHud.dispose();
     this.comfortVignette.dispose();

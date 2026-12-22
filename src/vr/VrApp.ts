@@ -15,6 +15,7 @@ import {
   DEFAULT_SEATED_HEIGHT_M,
   DEFAULT_STANDING_HEIGHT,
   NETWORK_SYNC_INTERVAL,
+  castLaser,
   computeJoystickStep,
   createInitialFingerState,
   generateMaze,
@@ -24,10 +25,12 @@ import {
   stepPlayerMovement,
   validateCalibrationHeight,
   type FingerState,
+  type LaserRay,
   type MazeData,
   type PlayerState,
   type Vec2,
 } from '../sim/index.ts';
+import { computeCameraRay, computeControllerRay } from './aim.ts';
 import { CalibrationCountdown, canRecalibrateInGame } from './calibration.ts';
 import {
   formatComfortLabel,
@@ -41,6 +44,7 @@ import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
   applyGameOverEvent,
+  applyLaserFired,
   applyPeerConnected,
   applyPeerDisconnected,
   applyPelletEvent,
@@ -104,7 +108,7 @@ function formatSeatedLabel(seated: boolean): string {
 /** Résumé « objet tenu · effets actifs » du HUD, à la seconde près. */
 export function describeExtras(extras: SnapshotExtras): string {
   const parts: string[] = [];
-  if (extras.heldItem) parts.push(`${BONUS_LABELS[extras.heldItem]} (E / gâchette)`);
+  if (extras.heldItem) parts.push(`${BONUS_LABELS[extras.heldItem]} (E / grip)`);
   for (const kind of ['power', 'titan', 'xray'] as const) {
     if (extras[kind] > 0) parts.push(`${BONUS_LABELS[kind]} ${Math.ceil(extras[kind])} s`);
   }
@@ -163,6 +167,8 @@ export class VrApp {
   private corridorYaw = 0;
   /** Position monde de la tête affichée ; confondue avec le joueur pendant la partie. */
   private viewPos: Vec2 = { x: 0, z: 0 };
+  /** Position monde du rig XR, nécessaire pour situer le fusil. */
+  private rigPos: Vec2 = { x: 0, z: 0 };
   private wasPlaying = false;
   private prevYaw: number | null = null;
   private toast: { text: string; remaining: number } | null = null;
@@ -476,7 +482,7 @@ export class VrApp {
     }
     if (now.heldItem && now.heldItem !== before.heldItem) {
       this.audio.play('bonus');
-      this.showToast(`${BONUS_LABELS[now.heldItem]} : ${this.mode === 'sim' ? 'touche E' : 'gâchette'}`);
+      this.showToast(`${BONUS_LABELS[now.heldItem]} : ${this.mode === 'sim' ? 'touche E' : 'grip'}`);
     }
     for (const kind of ['power', 'titan', 'xray'] as const) {
       if (now[kind] > before[kind]) {
@@ -643,7 +649,7 @@ export class VrApp {
     if (!this.player) return;
     const status = this.hudState.snapshot?.status;
     if (status === 'waiting' || status === 'ready') {
-      this.handleTrigger();
+      this.confirmStart();
       return;
     }
     const frame = this.lastInput;
@@ -702,34 +708,64 @@ export class VrApp {
     this.updateHud();
   }
 
-  /** Retourne vrai si la gâchette a servi (démarrage ou objet tenu). */
-  private handleTrigger(): boolean {
+  /** Démarre ou reprend la partie si elle attend le joueur VR. */
+  private confirmStart(): void {
     const status = this.hudState.snapshot?.status;
-    if (status === 'waiting' || status === 'ready') {
-      const frame = this.lastInput;
-      // La consigne affichée demande de se tenir droit : on en profite pour mesurer.
-      const reference = this.seatedMode ? this.seatedHeight : this.player?.standingHeight;
-      if (
-        frame?.xrActive &&
-        reference !== undefined &&
-        canRecalibrateInGame(frame.headHeight, reference)
-      ) {
-        this.applyMeasuredHeight(frame);
-      }
-      this.confirmVrReady('calibrate');
-      return true;
+    if (status !== 'waiting' && status !== 'ready') return;
+    const frame = this.lastInput;
+    // La consigne affichée demande de se tenir droit : on en profite pour mesurer.
+    const reference = this.seatedMode ? this.seatedHeight : this.player?.standingHeight;
+    if (
+      frame?.xrActive &&
+      reference !== undefined &&
+      canRecalibrateInGame(frame.headHeight, reference)
+    ) {
+      this.applyMeasuredHeight(frame);
     }
-    if (!this.isPlaying() || !this.player || !this.session || this.hudState.roundId === null) {
-      return true;
-    }
-    if (!this.hudState.snapshot?.extras.heldItem) return false;
+    this.confirmVrReady('calibrate');
+  }
+
+  private useHeldItem(): void {
+    if (!this.isPlaying() || !this.player || !this.session || this.hudState.roundId === null) return;
+    if (!this.hudState.snapshot?.extras.heldItem) return;
     this.session.sendReliable({
       v: PROTOCOL_VERSION,
       t: 'use_item',
       roundId: this.hudState.roundId,
       yaw: this.player.yaw,
     });
-    return true;
+  }
+
+  /** Vise en continu (mire) et tire : l'effet est immédiat ici, l'hôte arbitre le résultat. */
+  private updateLaser(input: VrInputFrame, fire: boolean, dt: number): void {
+    const { maze, player, session } = this;
+    const { roundId, snapshot } = this.hudState;
+    const ammo = snapshot?.extras.ammo ?? 0;
+    let ray: LaserRay | null = null;
+    if (player && input.aim) {
+      ray = computeControllerRay(input.aim, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset);
+    } else if (player && !input.xrActive) {
+      ray = computeCameraRay(player.x, input.headHeight, player.z, player.yaw, input.pitch);
+    }
+    const impact =
+      ray && maze && player && snapshot && this.isPlaying()
+        ? castLaser(maze, player, ray, snapshot.ghosts)
+        : null;
+    const onGhost = impact !== null && impact.ghostId !== null;
+    this.sceneView.updateLaser({ aim: input.aim, target: impact, onGhost, ammo }, dt);
+    this.dom.updateCrosshair(onGhost, ammo <= 0);
+
+    if (!fire || !ray || !impact || !session || roundId === null) return;
+    if (ammo <= 0) {
+      this.audio.play('laser_empty');
+      this.showToast('Plus de munitions : ramassez des pastilles');
+      return;
+    }
+    session.sendReliable({ v: PROTOCOL_VERSION, t: 'fire', roundId, ...ray });
+    this.hudState = applyLaserFired(this.hudState);
+    this.sceneView.showLaserBeam(impact, onGhost);
+    this.audio.play(onGhost ? 'laser_hit' : 'laser');
+    this.input.pulse(0.7, 60);
   }
 
   private cycleComfortLevel(): void {
@@ -771,11 +807,14 @@ export class VrApp {
       this.roomScale.rigYawOffset,
     );
     this.lastInput = input;
+    // La gâchette qui valide le calibrage ne doit pas tirer.
+    const fire = input.firePressed && !(this.calibration && input.xrActive);
     this.handleInputActions(input, dt);
 
     if (this.maze && this.player) {
       this.stepLocalPlayer(input, this.player, this.maze, dt, safeNowMs);
     }
+    this.updateLaser(input, fire, dt);
     this.updateOverlays(input, dt, safeNowMs);
     this.sceneView.render();
   }
@@ -793,9 +832,9 @@ export class VrApp {
         this.confirmVrReady('enter_vr');
       }
     } else {
-      // En VR, la gâchette calibre seulement si elle n'a servi ni à démarrer ni à un objet.
-      const consumed = input.triggerPressed && this.handleTrigger();
-      if (input.calibratePressed && !consumed) this.recalibrateInGame();
+      if (input.triggerPressed) this.confirmStart();
+      if (input.useItemPressed) this.useHeldItem();
+      if (input.calibratePressed) this.recalibrateInGame();
     }
     if (input.toggleSeatedPressed) this.toggleSeatedMode();
     if (input.comfortCyclePressed) this.cycleComfortLevel();
@@ -896,7 +935,10 @@ export class VrApp {
         );
       }
     }
-    if (rig) this.roomScale = rig.state;
+    if (rig) {
+      this.roomScale = rig.state;
+      this.rigPos = { x: rig.rigX, z: rig.rigZ };
+    }
     this.wasPlaying = isPlaying;
 
     const angularSpeed = input.xrActive
@@ -1021,6 +1063,7 @@ export class VrApp {
       seated: this.seatedMode,
       headsetResting: this.lastInput?.headsetResting ?? false,
       damaged: this.damageFlashRemaining > 0,
+      ammo: extras?.ammo ?? null,
       effectsText: this.toast?.text ?? effects,
     });
   }

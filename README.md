@@ -36,6 +36,7 @@ Fonctionnalités implémentées dans ce périmètre :
   - niveau 3 : **Spectre** (traverse les murs, simple grésillement sur la carte mobile).
 - **Balise de guidage** : un tap bref sur la carte, visible et audible `3 s` en VR.
 - **Bonus** : Super-Gomme, Doigt Titanesque, Vision Rayon-X, Grenade leurre, Téléporteur d'urgence.
+- **Fusil laser** : chaque pastille donne une munition ; un tir au but immobilise le fantôme `3 s`, et les tirs enchaînés s'additionnent. En VR, le fusil est tenu par la manette, avec œilleton, guidon et mire au point d'impact ; sur ordinateur, le tir part au centre de l'écran.
 - **Audio spatialisé** synthétisé (aucun fichier son) et vibrations des manettes.
 - **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
 - **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
@@ -97,6 +98,7 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
 ### Contrôles du simulateur (`?mode=sim&desktop=1`)
 - **Déplacement** : `WASD` (QWERTY) ou `ZQSD` (AZERTY) — basé sur `event.code` — ou flèches haut/bas.
 - **Regarder** : cliquer dans la scène (verrouillage souris / PointerLock) ou cliquer-glisser. Les flèches `←` / `→` pivotent également la vue en secours.
+- **Tirer au laser** : clic gauche une fois la souris capturée (le premier clic la capture), ou touche `F`.
 - **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, permet de passer sous le doigt géant avec vitesse `-40 %`).
 - **Recalibrer** : touche `K`.
 - **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
@@ -118,7 +120,7 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
 4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=vr` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
-5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la gâchette utilise l'objet tenu (sans objet, elle recalibre) et le **clic du joystick** recentre la vue. Le mode assis se choisit avant d'entrer en VR.
+5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu, **A/X** change le confort, **B/Y** recalibre la taille et le **clic du joystick** recentre la vue. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.
    - Verrouiller brièvement l'écran du smartphone ⇒ la partie se met bien en pause sur les deux appareils.

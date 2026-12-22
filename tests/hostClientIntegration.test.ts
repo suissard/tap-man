@@ -81,6 +81,8 @@ vi.mock('../src/vr/VrScene.ts', () => ({
     updateXrHud(): void {}
     updateXrHudPose(): void {}
     updateXrPrompt(): void {}
+    updateLaser(): void {}
+    showLaserBeam(): void {}
     setXrHudVisible(): void {}
     render(): void {}
     dispose(): void {}
@@ -108,6 +110,8 @@ describe('Intégration hôte mobile ↔ client VR', () => {
   let waypoints: Vec2[] = [];
   let input: VrInputFrame;
   let triggerNext = false;
+  let itemNext = false;
+  let fireNext = false;
 
   const sim = (): SimState => (host as unknown as Internals).simState;
   const player = (): PlayerState => (client as unknown as Internals).player;
@@ -118,6 +122,10 @@ describe('Intégration hôte mobile ↔ client VR', () => {
   function steer(): void {
     input.triggerPressed = triggerNext;
     triggerNext = false;
+    input.useItemPressed = itemNext;
+    itemNext = false;
+    input.firePressed = fireNext;
+    fireNext = false;
     const target = waypoints[0];
     input.moveForward = 0;
     if (!target) return;
@@ -189,7 +197,7 @@ describe('Intégration hôte mobile ↔ client VR', () => {
       moveForward: 0, moveRight: 0, yaw: 0, pitch: 0, headHeight: 1.65,
       headLocalYaw: 0, camLocalX: 0, camLocalZ: 0, hasValidXrPose: false,
       headsetResting: false, recenterPressed: false,
-      triggerPressed: false, calibratePressed: false, comfortCyclePressed: false,
+      triggerPressed: false, firePressed: false, useItemPressed: false, aim: null, calibratePressed: false, comfortCyclePressed: false,
       snapTurnDelta: 0, xrActive: false,
     };
     (client as unknown as Internals).input.sample = () => input;
@@ -345,10 +353,35 @@ describe('Intégration hôte mobile ↔ client VR', () => {
     const before = player().z;
     sim().extras.heldItem = 'teleporter';
     advance(0.2);
-    triggerNext = true;
+    itemNext = true;
     advance(0.5);
     expect(before - player().z).toBeCloseTo(4, 1);
     expect(gap()).toBeLessThan(0.02);
     expect(sim().extras.heldItem).toBeNull();
+  });
+
+  it('tire au laser de bout en bout : munition consommée et fantôme immobilisé', () => {
+    start();
+    const target = sim().ghosts[0];
+    if (!target) throw new Error('fantôme introuvable');
+    target.stunRemaining = 0;
+    Object.assign(target, { x: player().x, z: player().z - 0.9 });
+    sim().player.invincibleRemaining = 1e9;
+
+    // Sans munition, rien ne part.
+    fireNext = true;
+    advance(0.2);
+    expect(target.stunRemaining).toBe(0);
+
+    Object.assign(target, { x: player().x, z: player().z - 0.9 });
+    sim().extras.ammo = 2;
+    input.yaw = 0;
+    advance(0.1);
+    fireNext = true;
+    advance(0.2);
+    fireNext = true;
+    advance(0.2);
+    expect(sim().extras.ammo).toBe(0);
+    expect(target.stunRemaining).toBeGreaterThan(5.4);
   });
 });

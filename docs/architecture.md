@@ -29,7 +29,7 @@ Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.rando
 
 ### Moteur unique partagé entre WebXR et `?mode=sim`
 Le client VR (`VrApp.ts`) appelle **la même fonction** `stepPlayerMovement()` (`src/sim/player.ts`) que les tests Vitest, que le mode soit WebXR ou `?mode=sim`. Seul l'adaptateur d'entrée (`VrInputSource` dans `src/vr/input.ts`) change :
-- `WebXrInputAdapter` : lit `camera.position.y`, l'orientation du casque, les axes joystick (`axes[2/3]`, deadzone `0.15`) et la gâchette.
+- `WebXrInputAdapter` : lit `camera.position.y`, l'orientation du casque, les axes joystick (`axes[2/3]`, deadzone `0.15`), la gâchette (tir), les autres boutons et la visée de la manette (`targetRaySpace`).
 - `SimInputAdapter` : lit `WASD`/`ZQSD` (`event.code`), la souris (PointerLock ou glisser-cliquer), les flèches en secours, `C` pour s'accroupir et `K` pour recalibrer.
 
 ---
@@ -69,7 +69,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 
 - **Simulation hôte** : pas fixe `FIXED_DT = 1/60 s` (60 Hz), clamp `MAX_FRAME_DT = 0.1 s` via `FixedStepRunner`.
 - **Synchronisation réseau** : `NETWORK_SYNC_HZ = 30 Hz` (`1/30 s`) dans les deux sens.
-- **Version de protocole** : `PROTOCOL_VERSION = 2` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
+- **Version de protocole** : `PROTOCOL_VERSION = 3` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
 - **Encodage** : JSON compact sérialisé en UTF-8 (`Uint8Array`).
 
 ### Canal non fiable (30 Hz)
@@ -94,6 +94,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `host_status` (`paused`, `reason?: 'background' | 'manual'`)
 - `restart_evt` (`seed`, `roundId`, `snapshot`)
 - `use_item` (`roundId`, `yaw`) — VR → Hôte : objet tenu (leurre, téléporteur)
+- `fire` (`roundId`, origine `x/y/z`, direction `dx/dy/dz`) — VR → Hôte : tir laser, arbitré par l'hôte (munition, murs, fantôme touché)
 - `ping` / `pong` (mesure du RTT toutes les `2 s`)
 
 ---

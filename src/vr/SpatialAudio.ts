@@ -20,7 +20,7 @@ export const GHOST_VOICES: Readonly<Record<GhostKind, GhostVoice>> = {
   specter: { wave: 'sine', frequency: 196, pulseHz: 0.6, gain: 0.26 },
 };
 
-export type SoundCue = 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat';
+export type SoundCue = 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat' | 'laser' | 'laser_hit' | 'laser_empty';
 
 /** Notes jouées pour chaque signal : [fréquence Hz, départ s, durée s]. */
 const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number])[]>> = {
@@ -30,6 +30,9 @@ const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number
   beacon: [[1046, 0, 0.12], [1318, 0.12, 0.2]],
   exit: [[392, 0, 0.2], [523, 0.18, 0.3]],
   victory: [[523, 0, 0.15], [659, 0.14, 0.15], [784, 0.28, 0.15], [1046, 0.42, 0.4]],
+  laser: [[1500, 0, 0.05], [950, 0.04, 0.06], [520, 0.08, 0.1]],
+  laser_hit: [[1500, 0, 0.05], [740, 0.05, 0.1], [370, 0.13, 0.25]],
+  laser_empty: [[170, 0, 0.05]],
   defeat: [[330, 0, 0.25], [262, 0.22, 0.25], [196, 0.44, 0.5]],
 };
 

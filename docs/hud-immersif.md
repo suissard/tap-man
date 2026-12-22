@@ -106,7 +106,7 @@ Propriétés garanties par les tests :
 
 ### Accès dans le casque et persistance
 
-- **Dans le casque :** front montant sur les boutons `A/B/X/Y` ou `Grip` (`buttons[1]`, `buttons[4]`, `buttons[5]`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
+- **Dans le casque :** front montant sur les boutons `A/X` (`buttons[4]`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
 - **Hors casque / simulateur bureau (`?mode=sim`) :** touche `V` (confort), bouton `#btn-comfort` dans la barre `.vr-hud`, et touche `H` pour prévisualiser le panneau HUD 3D dans la scène.
 - **Persistance :** clé `localStorage` `tapman.vr.comfortLevel`, lue/écrite avec protection `try/catch`. Cette donnée reste strictement locale : elle n'entre jamais dans la seed, le RNG, la simulation ni le protocole réseau.
 

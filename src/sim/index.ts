@@ -11,4 +11,5 @@ export * from './poseGate.ts';
 export * from './finger.ts';
 export * from './extras.ts';
 export * from './ghosts.ts';
+export * from './laser.ts';
 export * from './engine.ts';

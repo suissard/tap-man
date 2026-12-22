@@ -293,8 +293,21 @@ export class MobileRenderer {
         ctx.font = `800 ${Math.max(8, Math.floor(r * 0.95))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ghost.frozen ? '❄' : stunned ? '✶' : '!', pt.sx, pt.sy);
+        ctx.fillText(stunned ? String(Math.ceil(ghost.stunRemaining ?? 0)) : ghost.frozen ? '❄' : '!', pt.sx, pt.sy);
       }
+    }
+
+    // Tir laser.
+    const shot = state.extras.laserShot;
+    if (shot) {
+      const from = this.worldToScreen(shot.x, shot.z);
+      const to = this.worldToScreen(shot.toX, shot.toZ);
+      ctx.beginPath();
+      ctx.moveTo(from.sx, from.sy);
+      ctx.lineTo(to.sx, to.sy);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
 
     // Joueur VR.

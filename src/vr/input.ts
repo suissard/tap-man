@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
 import { isHeadsetResting } from '../sim/crouch.ts';
 import { normalizeAngle } from '../sim/vision.ts';
+import type { ControllerAim } from './aim.ts';
 
 export interface VrInputFrame {
   moveForward: number;
@@ -20,9 +21,15 @@ export interface VrInputFrame {
   headHeight: number;
   /** Vrai si la hauteur mesurée indique un casque posé (<= 0,60 m ou invalide). */
   headsetResting: boolean;
-  /** Gâchette / touche E : confirme le démarrage, ou utilise l'objet tenu pendant la partie. */
+  /** Gâchette / touche E : confirme le démarrage ou la reprise. */
   triggerPressed: boolean;
-  /** Gâchette / touche K : calibrage, si la gâchette n'a pas servi à autre chose. */
+  /** Gâchette de la main armée / clic gauche ou touche F : tir laser. */
+  firePressed: boolean;
+  /** Grip / touche E : utilise l'objet tenu. */
+  useItemPressed: boolean;
+  /** Visée de la manette armée, ou `null` (simulateur, manette non suivie). */
+  aim: ControllerAim | null;
+  /** Bouton B/Y / touche K : calibrage. */
   calibratePressed: boolean;
   /** Touche N (simulateur) : active ou coupe le son. */
   toggleAudioPressed?: boolean;
@@ -62,6 +69,7 @@ export interface VrInputSource {
  * - Flèches haut/bas pour avancer/reculer, gauche/droite pour pivoter (secours sans souris).
  * - Souris (PointerLock au clic sur la scène ou glisser-cliquer) pour regarder.
  * - `C` pour basculer debout / accroupi.
+ * - Clic gauche (souris capturée) ou `F` pour tirer au centre de l'écran.
  * - `K` pour recalibrer la hauteur debout.
  */
 export class SimInputAdapter implements VrInputSource {
@@ -74,6 +82,7 @@ export class SimInputAdapter implements VrInputSource {
   private crouched = false;
   private calibrateQueued = false;
   private triggerQueued = false;
+  private fireQueued = false;
   private toggleAudioQueued = false;
   private comfortCycleQueued = false;
   private recenterQueued = false;
@@ -139,6 +148,8 @@ export class SimInputAdapter implements VrInputSource {
     this.calibrateQueued = false;
     const triggerPressed = this.triggerQueued;
     this.triggerQueued = false;
+    const firePressed = this.fireQueued;
+    this.fireQueued = false;
     const toggleAudioPressed = this.toggleAudioQueued;
     this.toggleAudioQueued = false;
     const comfortCyclePressed = this.comfortCycleQueued;
@@ -166,6 +177,9 @@ export class SimInputAdapter implements VrInputSource {
       headHeight,
       headsetResting: false,
       triggerPressed,
+      firePressed,
+      useItemPressed: triggerPressed,
+      aim: null,
       calibratePressed,
       toggleAudioPressed,
       comfortCyclePressed,
@@ -207,6 +221,10 @@ export class SimInputAdapter implements VrInputSource {
       this.triggerQueued = true;
       return;
     }
+    if (e.code === 'KeyF' && !e.repeat) {
+      this.fireQueued = true;
+      return;
+    }
     if (e.code === 'KeyN' && !e.repeat) {
       this.toggleAudioQueued = true;
       return;
@@ -236,16 +254,19 @@ export class SimInputAdapter implements VrInputSource {
 
   private handlePointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
+    // Le premier clic capture la souris ; les suivants tirent.
+    if (document.pointerLockElement === this.targetEl) {
+      this.fireQueued = true;
+      return;
+    }
     this.dragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    if (document.pointerLockElement !== this.targetEl) {
-      try {
-        const res = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
-        res?.catch?.(() => {});
-      } catch {
-        // PointerLock refusé : le glisser-cliquer prend le relais.
-      }
+    try {
+      const res = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      res?.catch?.(() => {});
+    } catch {
+      // PointerLock refusé : le glisser-cliquer prend le relais.
     }
   }
 
@@ -277,7 +298,8 @@ const SNAP_TURN_RELEASE = 0.3;
 /**
  * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
  * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
- * (translation + snap-turn ±30° sur manette droite si présente) et la gâchette pour le calibrage.
+ * (translation + snap-turn ±30° sur manette droite si présente), les boutons et la visée de la manette armée.
+ * Le fusil est dans la main droite ; presser l'autre gâchette le change de main sans tirer.
  */
 export class WebXrInputAdapter implements VrInputSource {
   readonly mode = 'vr' as const;
@@ -285,7 +307,10 @@ export class WebXrInputAdapter implements VrInputSource {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
   private readonly quatScratch = new THREE.Quaternion();
-  private lastTriggerDown = false;
+  private readonly triggerDownByHand = new Map<XRHandedness, boolean>();
+  private gunHand: XRHandedness = 'right';
+  private lastItemDown = false;
+  private lastCalibrateDown = false;
   private lastComfortDown = false;
   private lastRecenterDown = false;
   private snapTurnArmed = true;
@@ -322,6 +347,9 @@ export class WebXrInputAdapter implements VrInputSource {
         headHeight: this.standingHeight,
         headsetResting: false,
         triggerPressed: false,
+        firePressed: false,
+        useItemPressed: false,
+        aim: null,
         calibratePressed: false,
         comfortCyclePressed: false,
         recenterPressed: false,
@@ -376,7 +404,10 @@ export class WebXrInputAdapter implements VrInputSource {
     let snapTurnDelta = 0;
     let rightStickX = 0;
     let hasLeftGamepad = false;
-    let triggerDown = false;
+    let triggerPressed = false;
+    let firePressed = false;
+    let itemDown = false;
+    let calibrateDown = false;
     let comfortDown = false;
     let recenterDown = false;
     const deadzone = 0.15;
@@ -388,13 +419,25 @@ export class WebXrInputAdapter implements VrInputSource {
       }
     }
 
-    for (const source of session.inputSources) {
+    const armed = [...session.inputSources].filter((source) => source.gamepad);
+    // Une seule manette allumée : elle porte forcément le fusil.
+    const onlyHand = armed.length === 1 ? armed[0]?.handedness : undefined;
+    if (onlyHand) this.gunHand = onlyHand;
+
+    for (const source of armed) {
       const gp = source.gamepad;
       if (!gp) continue;
-      if (gp.buttons[0]?.pressed) triggerDown = true;
-      if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed || gp.buttons[5]?.pressed) {
-        comfortDown = true;
+      const hand = source.handedness;
+      const triggerDown = gp.buttons[0]?.pressed ?? false;
+      if (triggerDown && !this.triggerDownByHand.get(hand)) {
+        triggerPressed = true;
+        if (hand === this.gunHand) firePressed = true;
+        else this.gunHand = hand;
       }
+      this.triggerDownByHand.set(hand, triggerDown);
+      if (gp.buttons[1]?.pressed) itemDown = true;
+      if (gp.buttons[4]?.pressed) comfortDown = true;
+      if (gp.buttons[5]?.pressed) calibrateDown = true;
       if (gp.buttons[3]?.pressed) recenterDown = true;
 
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
@@ -425,8 +468,13 @@ export class WebXrInputAdapter implements VrInputSource {
       this.snapTurnArmed = true;
     }
 
-    const calibratePressed = triggerDown && !this.lastTriggerDown;
-    this.lastTriggerDown = triggerDown;
+    const gunSource = armed.find((source) => source.handedness === this.gunHand);
+    const aim = gunSource && frame && refSpace ? this.readAim(gunSource, frame, refSpace) : null;
+
+    const useItemPressed = itemDown && !this.lastItemDown;
+    this.lastItemDown = itemDown;
+    const calibratePressed = calibrateDown && !this.lastCalibrateDown;
+    this.lastCalibrateDown = calibrateDown;
     const comfortCyclePressed = comfortDown && !this.lastComfortDown;
     this.lastComfortDown = comfortDown;
     const recenterPressed = recenterDown && !this.lastRecenterDown;
@@ -443,12 +491,35 @@ export class WebXrInputAdapter implements VrInputSource {
       pitch: 0,
       headHeight,
       headsetResting,
-      triggerPressed: calibratePressed,
+      triggerPressed,
+      firePressed,
+      useItemPressed,
+      aim,
       calibratePressed,
       comfortCyclePressed,
       recenterPressed,
       snapTurnDelta,
       xrActive: true,
+    };
+  }
+
+  private readAim(
+    source: XRInputSource,
+    frame: XRFrame,
+    refSpace: XRReferenceSpace,
+  ): ControllerAim | null {
+    const pose = source.targetRaySpace ? frame.getPose?.(source.targetRaySpace, refSpace) : null;
+    if (!pose) return null;
+    const { position, orientation } = pose.transform;
+    return {
+      hand: source.handedness,
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      qx: orientation.x,
+      qy: orientation.y,
+      qz: orientation.z,
+      qw: orientation.w,
     };
   }
 

@@ -51,6 +51,8 @@ export function createExtrasState(): ExtrasState {
     titan: 0,
     xray: 0,
     touchDisabled: 0,
+    ammo: 0,
+    laserShot: null,
   };
 }
 
@@ -115,6 +117,11 @@ export function stepExtras(state: SimState, dt: number): SimEvent[] {
   extras.xray = Math.max(0, extras.xray - dt);
   extras.touchDisabled = Math.max(0, extras.touchDisabled - dt);
 
+  if (extras.laserShot) {
+    extras.laserShot.remaining -= dt;
+    if (extras.laserShot.remaining <= 0) extras.laserShot = null;
+  }
+
   if (extras.beacon) {
     extras.beacon.remaining -= dt;
     if (extras.beacon.remaining <= 0) extras.beacon = null;
@@ -126,7 +133,9 @@ export function stepExtras(state: SimState, dt: number): SimEvent[] {
       // Fin du leurre : flash aveuglant pour les fantômes attirés autour.
       for (const ghost of state.ghosts) {
         const dist = Math.hypot(ghost.x - extras.decoy.x, ghost.z - extras.decoy.z);
-        if (dist <= DECOY_BLIND_RANGE) ghost.stunRemaining = DECOY_BLIND_SECONDS;
+        if (dist <= DECOY_BLIND_RANGE) {
+          ghost.stunRemaining = Math.max(ghost.stunRemaining ?? 0, DECOY_BLIND_SECONDS);
+        }
       }
       extras.decoy = null;
     }

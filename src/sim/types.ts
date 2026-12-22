@@ -141,6 +141,10 @@ export interface ExtrasState {
   xray: number;
   /** Tactile mobile désactivé par une décharge de l'Électrique. */
   touchDisabled: number;
+  /** Munitions du fusil laser (une par pastille ramassée). */
+  ammo: number;
+  /** Dernier tir, affiché brièvement sur la carte mobile. */
+  laserShot: { x: number; z: number; toX: number; toZ: number; remaining: number } | null;
 }
 
 export interface PelletState {

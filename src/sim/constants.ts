@@ -69,6 +69,18 @@ export const ELECTRIC_SPEED = 2.6;
 export const ELECTRIC_SHOCK_SECONDS = 3.0;
 export const SPECTER_SPEED = 1.3;
 
+/* --- Fusil laser --- */
+export const AMMO_PER_PELLET = 1;
+/** Immobilisation ajoutée par chaque tir au but (les tirs se cumulent). */
+export const LASER_STUN_SECONDS = 3.0;
+export const LASER_RANGE = 25;
+/** Tolérance (m) autour du fantôme : compense la latence entre le casque et l'hôte. */
+export const LASER_AIM_ASSIST = 0.15;
+/** Écart maximal (m) accepté entre le joueur et le fusil : bras tendu + latence. */
+export const LASER_MAX_ORIGIN_OFFSET = 1.5;
+/** Durée d'affichage du tir sur la carte mobile. */
+export const LASER_SHOT_VISIBLE_SECONDS = 0.3;
+
 /* --- Bonus --- */
 export const BONUS_FIRST_SPAWN_SECONDS = 12;
 export const BONUS_RESPAWN_SECONDS = 15;

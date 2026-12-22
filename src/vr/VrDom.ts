@@ -21,6 +21,8 @@ export interface VrDomHudInput {
   seated: boolean;
   headsetResting: boolean;
   damaged: boolean;
+  /** Munitions laser, `null` tant qu'aucune partie n'est chargée. */
+  ammo: number | null;
   effectsText: string;
 }
 
@@ -45,6 +47,8 @@ export class VrDom {
   private readonly joinStatusEl: HTMLElement;
   private readonly livesEl: HTMLElement;
   private readonly pelletsEl: HTMLElement;
+  private readonly ammoEl: HTMLElement;
+  private readonly crosshairEl: HTMLElement;
   private readonly postureEl: HTMLElement;
   private readonly gameStatusEl: HTMLElement;
   private readonly effectsEl: HTMLElement;
@@ -70,8 +74,8 @@ export class VrDom {
 
     const hintText =
       options.mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · E : objet · K : calibrer · R : recentrer · M : mode assis · V : confort · N : son · H : HUD 3D'
-        : 'Joystick : déplacer · Stick droit : snap-turn · Clic stick : recentrer · Baissez la tête (≤ 70 %) : accroupir · Gâchette : démarrer / objet / calibrer · A/B ou Grip : confort';
+        ? 'WASD / ZQSD : déplacer · Souris (ou ←/→) : regarder · Clic / F : tirer · C : accroupir · E : objet · K : calibrer · R : recentrer · M : mode assis · V : confort · N : son · H : HUD 3D'
+        : 'Joystick : déplacer · Stick droit : snap-turn · Clic stick : recentrer · Baissez la tête (≤ 70 %) : accroupir · Gâchette : démarrer / tirer · Grip : objet · A/X : confort · B/Y : calibrer';
 
     root.innerHTML = `
       <div class="${shellClass}">
@@ -84,6 +88,7 @@ export class VrDom {
           <div class="vr-hud-box">
             <span class="lives" id="vr-lives">—</span>
             <span id="vr-pellets">Pastilles : —</span>
+            <span id="vr-ammo">Laser : —</span>
             <span class="badge" id="vr-posture">Debout</span>
             <span class="badge badge-warn" id="vr-game-status">En attente</span>
             <span class="badge badge-ok hidden" id="vr-effects"></span>
@@ -169,6 +174,8 @@ export class VrDom {
     this.enterVrBtnEl = this.must<HTMLButtonElement>('#btn-enter-vr');
     this.livesEl = this.must('#vr-lives');
     this.pelletsEl = this.must('#vr-pellets');
+    this.ammoEl = this.must('#vr-ammo');
+    this.crosshairEl = this.must('.vr-crosshair');
     this.postureEl = this.must('#vr-posture');
     this.gameStatusEl = this.must('#vr-game-status');
     this.effectsEl = this.must('#vr-effects');
@@ -239,6 +246,12 @@ export class VrDom {
     return label;
   }
 
+  /** Viseur central : rouge sur un fantôme, estompé sans munition. */
+  updateCrosshair(onGhost: boolean, empty: boolean): void {
+    this.crosshairEl.classList.toggle('on-ghost', onGhost && !empty);
+    this.crosshairEl.classList.toggle('empty', empty);
+  }
+
   /** Met à jour le HUD bureau ; n'écrit dans le DOM que si quelque chose a changé. */
   updateHud(input: VrDomHudInput): void {
     const signature = JSON.stringify(input);
@@ -248,6 +261,7 @@ export class VrDom {
     const { view } = input;
     this.livesEl.textContent = view.livesText;
     this.pelletsEl.textContent = view.pelletsText;
+    this.ammoEl.textContent = `Laser : ${input.ammo ?? '—'}`;
     this.gameStatusEl.textContent = view.statusLabel;
     const isOk =
       (view.status === 'playing' && !input.hostPaused) || view.gameOverOverlay === 'victory';
