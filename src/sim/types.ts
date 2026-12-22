@@ -62,6 +62,9 @@ export interface PlayerState {
   yaw: number;
   standingHeight: number;
   crouching: boolean;
+  /** État interne de confirmation temporelle d'accroupissement. */
+  crouchPendingTarget?: boolean | null;
+  crouchPendingElapsedMs?: number;
   lives: number;
   invincibleRemaining: number;
   knockbackRemaining: number;
@@ -76,9 +79,12 @@ export interface PlayerMoveInput {
   moveRight: number;
   yaw: number;
   headHeight: number;
-  /** Déplacement physique du casque dans la pièce sur cette frame (m, repère monde). */
-  physicalDx?: number;
-  physicalDz?: number;
+  /** Déplacement physique room-scale en repère monde sur la frame (m). */
+  physicalDeltaX?: number;
+  physicalDeltaZ?: number;
+  /** Mode assis et hauteur de référence assise optionnelle (m). */
+  seated?: boolean;
+  seatedHeight?: number;
 }
 
 export interface RemotePlayerPose {

@@ -13,7 +13,6 @@ import type { ComfortLevel } from './comfort.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
 import { XrPromptPanel } from './XrPromptPanel.ts';
-import { computeRigPosition } from './roomScale.ts';
 import type { XrPrompt } from './xrPrompt.ts';
 import type { ClientSyncedState, SnapshotGhost } from '../net/protocol.ts';
 
@@ -505,12 +504,17 @@ export class VrScene {
     yaw: number,
     pitch: number,
     xrActive: boolean,
-    snapYawOffset = 0,
+    rigYawOffset = 0,
+    rigPosX?: number,
+    rigPosZ?: number,
   ): void {
     if (xrActive) {
-      const rig = computeRigPosition({ x, z }, this.camera.position, snapYawOffset);
-      this.rig.rotation.y = snapYawOffset;
-      this.rig.position.set(rig.x, 0, rig.z);
+      // En WebXR, la caméra porte le tracking physique local : le rig est positionné
+      // par l'intégration room-scale (pas de compensation absolue qui annulerait les pas).
+      this.rig.rotation.y = rigYawOffset;
+      if (rigPosX !== undefined && rigPosZ !== undefined) {
+        this.rig.position.set(rigPosX, 0, rigPosZ);
+      }
       return;
     }
     this.rig.rotation.y = 0;

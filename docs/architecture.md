@@ -128,7 +128,7 @@ Le client est maître de son mouvement ; l'hôte valide. `RemotePoseGate` (`src/
 ## 8. Repères VR
 
 - Le yaw transmis est l'orientation physique du casque **plus** le décalage des rotations par paliers.
-- Un pas réel déplace le joueur dans le labyrinthe, collisions comprises (`RoomScaleTracker`) ; le rig est recalé à chaque image pour que la caméra soit exactement sur le joueur.
+- Un pas réel déplace le joueur dans le labyrinthe, collisions comprises (`src/vr/locomotion.ts`, voir `docs/locomotion.md`) ; le rig reste fixe en espace libre.
 - La posture (taille calibrée, accroupissement) appartient au client et n'est jamais écrasée par un snapshot.
 - `deriveXrPrompt` choisit l'unique message affiché dans le casque (connexion, pause, calibrage, fin de partie, bonus).
 

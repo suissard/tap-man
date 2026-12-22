@@ -9,6 +9,7 @@ export interface VrDomOptions {
   prefilledCode: string;
   comfortLabel: string;
   audioLabel: string;
+  seatedLabel: string;
 }
 
 export interface VrDomHudInput {
@@ -17,6 +18,8 @@ export interface VrDomHudInput {
   xrSupported: boolean;
   /** `null` tant qu'aucune partie n'est chargée. */
   crouching: boolean | null;
+  seated: boolean;
+  headsetResting: boolean;
   damaged: boolean;
   effectsText: string;
 }
@@ -30,6 +33,8 @@ export class VrDom {
   readonly enterVrBtnEl: HTMLButtonElement;
   readonly comfortBtnEl: HTMLButtonElement;
   readonly audioBtnEl: HTMLButtonElement;
+  readonly seatedBtnEl: HTMLButtonElement;
+  readonly recenterBtnEl: HTMLButtonElement;
   readonly calibrateBtnEl: HTMLButtonElement;
   readonly readyEnterBtnEl: HTMLButtonElement;
   readonly readyCalibrateBtnEl: HTMLButtonElement;
@@ -65,8 +70,8 @@ export class VrDom {
 
     const hintText =
       options.mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · E : objet · K : calibrer · V : confort · M : son · H : HUD 3D'
-        : 'Joystick : déplacer · Stick droit : snap-turn · Baissez la tête (≤ 70 %) : accroupir · Gâchette : démarrer / objet · Clic joystick : calibrer · A/B ou Grip : confort';
+        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · E : objet · K : calibrer · R : recentrer · M : mode assis · V : confort · N : son · H : HUD 3D'
+        : 'Joystick : déplacer · Stick droit : snap-turn · Clic stick : recentrer · Baissez la tête (≤ 70 %) : accroupir · Gâchette : démarrer / objet / calibrer · A/B ou Grip : confort';
 
     root.innerHTML = `
       <div class="${shellClass}">
@@ -90,6 +95,8 @@ export class VrDom {
             </button>
             <button class="btn btn-small" id="btn-comfort" type="button">${options.comfortLabel}</button>
             <button class="btn btn-small" id="btn-audio" type="button">${options.audioLabel}</button>
+            <button class="btn btn-small" id="btn-seated" type="button">${options.seatedLabel}</button>
+            <button class="btn btn-small" id="btn-recenter" type="button">Recentrer</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
           </div>
@@ -168,6 +175,8 @@ export class VrDom {
     this.netEl = this.must('#vr-net');
     this.comfortBtnEl = this.must<HTMLButtonElement>('#btn-comfort');
     this.audioBtnEl = this.must<HTMLButtonElement>('#btn-audio');
+    this.seatedBtnEl = this.must<HTMLButtonElement>('#btn-seated');
+    this.recenterBtnEl = this.must<HTMLButtonElement>('#btn-recenter');
     this.calibrateBtnEl = this.must<HTMLButtonElement>('#btn-calibrate');
     this.vignetteEl = this.must('#vr-vignette');
     this.bannerEl = this.must('#vr-banner');
@@ -269,8 +278,16 @@ export class VrDom {
     }
 
     if (input.crouching !== null) {
-      this.postureEl.textContent = input.crouching ? 'Accroupi (-40%)' : 'Debout';
-      this.postureEl.className = input.crouching ? 'badge badge-ok' : 'badge';
+      if (input.headsetResting) {
+        this.postureEl.textContent = 'Casque posé';
+        this.postureEl.className = 'badge badge-warn';
+      } else if (input.crouching) {
+        this.postureEl.textContent = 'Accroupi (-40%)';
+        this.postureEl.className = 'badge badge-ok';
+      } else {
+        this.postureEl.textContent = input.seated ? 'Assis' : 'Debout';
+        this.postureEl.className = 'badge';
+      }
     }
     this.vignetteEl.classList.toggle('crouching', input.crouching === true);
     this.vignetteEl.classList.toggle('damaged', input.damaged);

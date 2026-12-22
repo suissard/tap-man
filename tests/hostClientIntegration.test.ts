@@ -18,7 +18,7 @@ const net = vi.hoisted(() => ({
   queue: [] as { at: number; deliver: () => void }[],
   peers: {} as Partial<Record<'host' | 'client', PeerSessionCallbacks>>,
 }));
-const xr = vi.hoisted(() => ({ frame: null as ((now: number) => void) | null, mazeBuilds: 0 }));
+const xr = vi.hoisted(() => ({ frame: null as ((now: number) => void) | null, mazeBuilds: 0, rig: [] as unknown[] }));
 
 vi.mock('../src/net/peerSession.ts', () => ({
   PeerSession: class {
@@ -73,7 +73,9 @@ vi.mock('../src/vr/VrScene.ts', () => ({
     }
     applySyncedState(): void {}
     refreshXrCamera(): void {}
-    updateCameraPose(): void {}
+    updateCameraPose(...args: unknown[]): void {
+      xr.rig = args.slice(6, 9);
+    }
     updateComfortVignette(): void {}
     updateStatusTint(): void {}
     updateXrHud(): void {}
@@ -184,7 +186,9 @@ describe('Intégration hôte mobile ↔ client VR', () => {
     const code = (host as unknown as { roomCode: string }).roomCode;
     (client as unknown as { connectedCode: string }).connectedCode = code;
     input = {
-      moveForward: 0, moveRight: 0, yaw: 0, pitch: 0, headHeight: 1.65, headLocal: null,
+      moveForward: 0, moveRight: 0, yaw: 0, pitch: 0, headHeight: 1.65,
+      headLocalYaw: 0, camLocalX: 0, camLocalZ: 0, hasValidXrPose: false,
+      headsetResting: false, recenterPressed: false,
       triggerPressed: false, calibratePressed: false, comfortCyclePressed: false,
       snapTurnDelta: 0, xrActive: false,
     };
@@ -266,6 +270,33 @@ describe('Intégration hôte mobile ↔ client VR', () => {
     expect(sim().poseEpoch).toBe(1);
     expect(gap()).toBeLessThan(0.02);
     expect(Math.hypot(player().x - exit.x, player().z - exit.z)).toBeGreaterThan(5);
+  });
+
+  it('en casque : un pas réel déplace le joueur sans bouger le rig, et le recentrage aligne la vue', () => {
+    start();
+    Object.assign(input, { xrActive: true, hasValidXrPose: true, headLocalYaw: 0.7 });
+    input.recenterPressed = true;
+    advance(1 / 60);
+    input.recenterPressed = false;
+    advance(0.2);
+    // Après recentrage, « devant » pointe vers le couloir de départ, donc sans mur.
+    const yaw = player().yaw;
+    const [rigYaw, rigX, rigZ] = xr.rig as [number, number, number];
+    expect(yaw).toBeCloseTo(0.7 + rigYaw, 5);
+    const before = { x: player().x, z: player().z };
+    for (let i = 0; i < 50; i += 1) {
+      // 1 m devant soi, exprimé dans le repère de la pièce.
+      input.camLocalX -= Math.sin(0.7) * 0.02;
+      input.camLocalZ -= Math.cos(0.7) * 0.02;
+      advance(1 / 60);
+    }
+    expect(player().x - before.x).toBeCloseTo(-Math.sin(yaw), 2);
+    expect(player().z - before.z).toBeCloseTo(-Math.cos(yaw), 2);
+    expect(xr.rig[1] as number).toBeCloseTo(rigX, 2);
+    expect(xr.rig[2] as number).toBeCloseTo(rigZ, 2);
+    advance(0.3);
+    expect(gap()).toBeLessThan(0.02);
+    expect(sim().poseEpoch).toBe(0);
   });
 
   it('conserve le calibrage au démarrage et d’une manche à l’autre', () => {

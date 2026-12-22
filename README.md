@@ -15,6 +15,7 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-21-mecaniques-communes.md`](docs/comptes-rendus/2026-12-21-mecaniques-communes.md)
 - [`docs/comptes-rendus/2026-12-22-testabilite.md`](docs/comptes-rendus/2026-12-22-testabilite.md)
 - [`docs/comptes-rendus/2026-12-22-hud-immersif.md`](docs/comptes-rendus/2026-12-22-hud-immersif.md)
+- [`docs/comptes-rendus/2026-12-22-locomotion.md`](docs/comptes-rendus/2026-12-22-locomotion.md)
 - [`docs/comptes-rendus/2026-12-22-audit-corrections.md`](docs/comptes-rendus/2026-12-22-audit-corrections.md)
 
 ## État
@@ -99,7 +100,8 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
 - **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, permet de passer sous le doigt géant avec vitesse `-40 %`).
 - **Recalibrer** : touche `K`.
 - **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
-- **Couper / remettre le son** : touche `M`.
+- **Recentrer la vue** : touche `R` ; **mode assis** : touche `M`.
+- **Couper / remettre le son** : touche `N`.
 - **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; un clic bref pose une balise.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
@@ -116,7 +118,7 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
 4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=vr` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
-5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la gâchette utilise l'objet tenu et le **clic du joystick** recalibre.
+5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la gâchette utilise l'objet tenu (sans objet, elle recalibre) et le **clic du joystick** recentre la vue. Le mode assis se choisit avant d'entrer en VR.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.
    - Verrouiller brièvement l'écran du smartphone ⇒ la partie se met bien en pause sur les deux appareils.

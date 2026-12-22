@@ -15,6 +15,7 @@ export interface XrPromptInput {
   hostStale: boolean;
   /** Secondes restantes de calibrage, ou `null` hors calibrage. */
   calibrationRemaining: number | null;
+  seated: boolean;
   /** Message temporaire (bonus ramassé, calibrage refusé…). */
   toast: string | null;
 }
@@ -25,6 +26,7 @@ export interface XrPromptInput {
  */
 export function deriveXrPrompt(input: XrPromptInput): XrPrompt | null {
   const { view } = input;
+  const posture = input.seated ? 'Assis bien droit' : 'Debout';
   if (!input.connected) {
     return view.hasAuthoritativeState
       ? {
@@ -55,17 +57,17 @@ export function deriveXrPrompt(input: XrPromptInput): XrPrompt | null {
   }
   if (input.calibrationRemaining !== null) {
     return {
-      title: 'Tenez-vous droit',
+      title: input.seated ? 'Asseyez-vous droit' : 'Tenez-vous droit',
       body: `Gâchette pour valider, ou patientez ${Math.max(1, Math.ceil(input.calibrationRemaining))} s.`,
       tone: 'info',
     };
   }
   if (view.showReadyOverlay) {
     return view.isResuming
-      ? { title: 'Partie en pause', body: 'Debout, appuyez sur la gâchette pour reprendre.', tone: 'warn' }
+      ? { title: 'Partie en pause', body: `${posture}, appuyez sur la gâchette pour reprendre.`, tone: 'warn' }
       : {
           title: `Niveau ${view.level}`,
-          body: 'Debout, appuyez sur la gâchette pour commencer.',
+          body: `${posture}, appuyez sur la gâchette pour commencer.`,
           tone: 'info',
         };
   }

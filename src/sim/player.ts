@@ -1,19 +1,14 @@
 import {
-  CROUCH_HEIGHT_RATIO,
   CROUCH_SPEED_MULTIPLIER,
+  MAX_PHYSICAL_DELTA_PER_FRAME_M,
   PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
 } from './constants.ts';
+import { canPassUnderFinger, computeCrouchState } from './crouch.ts';
 import { getFingerRadius } from './finger.ts';
 import { resolveCircleWallCollision } from './maze.ts';
 import { getForwardVector, getRightVector, normalizeAngle } from './vision.ts';
 import type { FingerState, MazeData, PlayerMoveInput, PlayerState, Vec2 } from './types.ts';
-
-/** Retourne vrai si la hauteur de tête passe sous 70 % de la taille debout calibrée. */
-export function computeCrouchState(headHeight: number, standingHeight: number): boolean {
-  const safeStanding = Math.max(0.5, standingHeight);
-  return headHeight <= safeStanding * CROUCH_HEIGHT_RATIO;
-}
 
 /**
  * Repousse un cercle hors du doigt actif.
@@ -91,12 +86,44 @@ export function stepPlayerKnockback(
   }
 }
 
+/** Déplacement (m) demandé au joystick pendant `dt`, avant collisions. */
+export function computeJoystickStep(
+  input: Pick<PlayerMoveInput, 'moveForward' | 'moveRight' | 'yaw'>,
+  slowed: boolean,
+  dt: number,
+): Vec2 {
+  let forwardAmt = Math.max(-1, Math.min(1, input.moveForward));
+  let rightAmt = Math.max(-1, Math.min(1, input.moveRight));
+  const mag = Math.hypot(forwardAmt, rightAmt);
+  if (mag > 1) {
+    forwardAmt /= mag;
+    rightAmt /= mag;
+  }
+  const dist = PLAYER_WALK_SPEED * (slowed ? CROUCH_SPEED_MULTIPLIER : 1) * Math.max(0, dt);
+  const forward = getForwardVector(input.yaw);
+  const right = getRightVector(input.yaw);
+  return {
+    x: (forward.x * forwardAmt + right.x * rightAmt) * dist,
+    z: (forward.z * forwardAmt + right.z * rightAmt) * dist,
+  };
+}
+
+/** Borne un pas physique sous le rayon du joueur, pour ne jamais sauter un mur. */
+function clampPhysicalStep(x: number | undefined, z: number | undefined): Vec2 {
+  const dx = Number.isFinite(x) ? (x ?? 0) : 0;
+  const dz = Number.isFinite(z) ? (z ?? 0) : 0;
+  const mag = Math.hypot(dx, dz);
+  const scale = mag > MAX_PHYSICAL_DELTA_PER_FRAME_M ? MAX_PHYSICAL_DELTA_PER_FRAME_M / mag : 1;
+  return { x: dx * scale, z: dz * scale };
+}
+
 /**
  * Physique joueur UNIQUE utilisée côté WebXR, simulateur bureau (?mode=sim) et tests Vitest.
- * - Calcule l'accroupissement (seuil 70 %).
+ * - Calcule l'accroupissement avec hystérésis (±3 cm) et confirmation temporelle (80 ms).
  * - Réduit la vitesse de 40 % en posture accroupie.
  * - Empêche la traversée des murs.
- * - Bloque le joueur DEBOUT face au doigt actif, laisse le joueur ACCROUPI passer dessous.
+ * - Passage sous le doigt actif selon la hauteur réelle de la tête (`canPassUnderFinger`),
+ *   et non d'après le simple booléen `crouching`.
  * - Doigt posé directement sur un joueur debout : ralenti comme accroupi, jamais éjecté
  *   (un déplacement imposé de la caméra rend malade en VR).
  * - Le déplacement physique dans la pièce s'ajoute au joystick, avec les mêmes collisions.
@@ -110,11 +137,22 @@ export function stepPlayerMovement(
 ): PlayerState {
   const safeDt = Math.max(0, dt);
   const yaw = normalizeAngle(input.yaw);
-  const crouching = computeCrouchState(input.headHeight, player.standingHeight);
+  const crouch = computeCrouchState(
+    input.headHeight,
+    player.standingHeight,
+    {
+      crouching: player.crouching,
+      pendingCrouching: player.crouchPendingTarget ?? null,
+      pendingElapsedMs: player.crouchPendingElapsedMs ?? 0,
+      threshold: 0,
+      headsetResting: false,
+    },
+    { dtMs: safeDt * 1000, seated: input.seated, seatedHeight: input.seatedHeight },
+  );
+  const crouching = crouch.crouching;
 
   const underFinger = isPlayerUnderFinger(player, finger);
-  const physicalDx = Number.isFinite(input.physicalDx) ? (input.physicalDx ?? 0) : 0;
-  const physicalDz = Number.isFinite(input.physicalDz) ? (input.physicalDz ?? 0) : 0;
+  const physical = clampPhysicalStep(input.physicalDeltaX, input.physicalDeltaZ);
 
   let resolved: Vec2;
   let invincibleRemaining = Math.max(0, player.invincibleRemaining - safeDt);
@@ -123,7 +161,7 @@ export function stepPlayerMovement(
   let knockbackVz = player.knockbackVz;
 
   if (knockbackRemaining > 0) {
-    const temp: PlayerState = { ...player, x: player.x + physicalDx, z: player.z + physicalDz };
+    const temp: PlayerState = { ...player, x: player.x + physical.x, z: player.z + physical.z };
     stepPlayerKnockback(temp, maze, safeDt);
     resolved = { x: temp.x, z: temp.z };
     invincibleRemaining = temp.invincibleRemaining;
@@ -131,26 +169,14 @@ export function stepPlayerMovement(
     knockbackVx = temp.knockbackVx;
     knockbackVz = temp.knockbackVz;
   } else {
-    let forwardAmt = Math.max(-1, Math.min(1, input.moveForward));
-    let rightAmt = Math.max(-1, Math.min(1, input.moveRight));
-    const mag = Math.hypot(forwardAmt, rightAmt);
-    if (mag > 1) {
-      forwardAmt /= mag;
-      rightAmt /= mag;
-    }
-
-    const speed = PLAYER_WALK_SPEED * (crouching || underFinger ? CROUCH_SPEED_MULTIPLIER : 1);
-    const forward = getForwardVector(yaw);
-    const right = getRightVector(yaw);
-    const nextX =
-      player.x + physicalDx + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
-    const nextZ =
-      player.z + physicalDz + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
+    const step = computeJoystickStep({ ...input, yaw }, crouching || underFinger, safeDt);
+    const nextX = player.x + physical.x + step.x;
+    const nextZ = player.z + physical.z + step.z;
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
 
-  // Un joueur accroupi passe sous le doigt géant ; un joueur debout est bloqué.
-  if (!crouching && !underFinger && finger.phase === 'active') {
+  // Décision basée sur la hauteur réelle de la tête face à FINGER_CLEARANCE_Y (avec marge).
+  if (finger.phase === 'active' && !underFinger && !canPassUnderFinger(input.headHeight)) {
     const fingerRes = resolveCircleFingerCollision(resolved.x, resolved.z, PLAYER_RADIUS, finger);
     if (fingerRes.blocked) {
       resolved = resolveCircleWallCollision(fingerRes.x, fingerRes.z, PLAYER_RADIUS, maze);
@@ -168,6 +194,8 @@ export function stepPlayerMovement(
     y: input.headHeight,
     yaw,
     crouching,
+    crouchPendingTarget: crouch.pendingCrouching,
+    crouchPendingElapsedMs: crouch.pendingElapsedMs,
     invincibleRemaining,
     knockbackRemaining,
     knockbackVx,

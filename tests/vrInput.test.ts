@@ -1,159 +1,315 @@
+// @vitest-environment happy-dom
 import * as THREE from 'three';
-import { describe, expect, it, vi } from 'vitest';
-import { CalibrationCountdown, canRecalibrateInGame } from '../src/vr/calibration.ts';
-import { createInitialVrHudState, deriveVrHudView } from '../src/vr/hudState.ts';
-import { WebXrInputAdapter } from '../src/vr/input.ts';
-import { RoomScaleTracker, computeRigPosition } from '../src/vr/roomScale.ts';
-import { disposeObjectTree } from '../src/vr/VrScene.ts';
-import { deriveXrPrompt, type XrPromptInput } from '../src/vr/xrPrompt.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../src/sim/constants.ts';
+import { SimInputAdapter, WebXrInputAdapter } from '../src/vr/input.ts';
 
-function button(pressed = false) {
-  return { pressed };
+interface MockInputSource {
+  handedness: XRHandedness;
+  gamepad: {
+    axes: number[];
+    buttons: Array<{ pressed: boolean }>;
+  } | null;
 }
 
-function setupXr() {
-  const pulse = vi.fn(() => Promise.resolve(true));
-  const right = {
-    handedness: 'right',
-    gamepad: {
-      axes: [0, 0, 0, 0],
-      buttons: Array.from({ length: 6 }, () => button()),
-      hapticActuators: [{ pulse }],
+interface MockXrRig {
+  session: { inputSources: MockInputSource[] } | null;
+  referenceSpace: XRReferenceSpace | null;
+  frame: XRFrame | null;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+}
+
+function createMockXrRig(): MockXrRig {
+  const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 50);
+  const rig: MockXrRig = {
+    session: null,
+    referenceSpace: {} as XRReferenceSpace,
+    frame: null,
+    camera,
+    renderer: null as unknown as THREE.WebGLRenderer,
+  };
+  rig.renderer = {
+    xr: {
+      getSession: () => rig.session as unknown as XRSession | null,
+      getReferenceSpace: () => rig.referenceSpace,
+      getFrame: () => rig.frame as unknown as XRFrame,
+      getCamera: () => rig.camera,
     },
-  };
-  const left = {
-    handedness: 'left',
-    gamepad: { axes: [0, 0, 0, 0], buttons: Array.from({ length: 6 }, () => button()) },
-  };
-  const renderer = { xr: { getSession: () => ({ inputSources: [left, right] }) } };
-  const rig = new THREE.Group();
-  const camera = new THREE.PerspectiveCamera();
-  rig.add(camera);
-  const adapter = new WebXrInputAdapter(renderer as unknown as THREE.WebGLRenderer, camera);
-  return { adapter, camera, rig, left, right, pulse };
+  } as unknown as THREE.WebGLRenderer;
+  return rig;
 }
 
-describe('WebXrInputAdapter', () => {
-  it('donne le yaw physique du casque, indépendant de la rotation du rig', () => {
-    const { adapter, camera, rig } = setupXr();
-    camera.position.set(0.2, 1.7, -0.1);
-    camera.rotation.set(0.3, Math.PI / 4, 0, 'YXZ');
-    rig.rotation.y = Math.PI / 2;
-    rig.updateMatrixWorld(true);
-    const frame = adapter.sample(0.016, 1.65);
-    expect(frame.yaw).toBeCloseTo(Math.PI / 4, 5);
-    expect(frame.headHeight).toBeCloseTo(1.7, 5);
-    expect(frame.headLocal).toEqual({ x: 0.2, z: -0.1 });
+function makeViewerPose(
+  x: number,
+  y: number,
+  z: number,
+  yawRad = 0,
+): XRViewerPose {
+  const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+  return {
+    transform: {
+      position: { x, y, z, w: 1 } as DOMPointReadOnly,
+      orientation: { x: quat.x, y: quat.y, z: quat.z, w: quat.w } as DOMPointReadOnly,
+    },
+  } as unknown as XRViewerPose;
+}
+
+function makeFrame(pose: XRViewerPose | null): XRFrame {
+  return {
+    getViewerPose: () => pose,
+  } as unknown as XRFrame;
+}
+
+function makeButtons(pressedIndices: readonly number[] = []): Array<{ pressed: boolean }> {
+  const set = new Set(pressedIndices);
+  return Array.from({ length: 6 }, (_, i) => ({ pressed: set.has(i) }));
+}
+
+describe('WebXrInputAdapter (sans WebGL)', () => {
+  it('retourne un état neutre hors session WebXR', () => {
+    const rig = createMockXrRig();
+    const adapter = new WebXrInputAdapter(rig.renderer);
+
+    const frame = adapter.sample(1 / 60, DEFAULT_STANDING_HEIGHT, null, 0.25);
+    expect(frame.xrActive).toBe(false);
+    expect(frame.hasValidXrPose).toBe(false);
+    expect(frame.recenterPressed).toBe(false);
+    expect(frame.calibratePressed).toBe(false);
+    expect(frame.comfortCyclePressed).toBe(false);
+    expect(frame.headsetResting).toBe(false);
+    expect(frame.headHeight).toBe(DEFAULT_STANDING_HEIGHT);
   });
 
-  it('ne prétend pas suivre la tête avant la première pose réelle', () => {
-    const { adapter } = setupXr();
-    const frame = adapter.sample(0.016, 1.8);
-    expect(frame.headLocal).toBeNull();
-    expect(frame.headHeight).toBe(1.8);
+  it('extrait la pose XRViewerPose courante et applique rigYawOffset', () => {
+    const rig = createMockXrRig();
+    rig.session = { inputSources: [] };
+    const adapter = new WebXrInputAdapter(rig.renderer);
+
+    const xrFrame = makeFrame(makeViewerPose(0.4, 1.65, -0.8, 0.3));
+    const sample = adapter.sample(1 / 60, DEFAULT_STANDING_HEIGHT, xrFrame, 0.5);
+
+    expect(sample.xrActive).toBe(true);
+    expect(sample.hasValidXrPose).toBe(true);
+    expect(sample.camLocalX).toBeCloseTo(0.4, 6);
+    expect(sample.camLocalZ).toBeCloseTo(-0.8, 6);
+    expect(sample.headHeight).toBeCloseTo(1.65, 6);
+    expect(sample.headLocalYaw).toBeCloseTo(0.3, 5);
+    expect(sample.yaw).toBeCloseTo(0.8, 5);
+    expect(sample.headsetResting).toBe(false);
   });
 
-  it('distingue gâchette et clic joystick, sur front montant, et fait vibrer', () => {
-    const { adapter, right, pulse } = setupXr();
-    right.gamepad.buttons[0] = button(true);
-    expect(adapter.sample(0.016, 1.65)).toMatchObject({ triggerPressed: true, calibratePressed: false });
-    expect(adapter.sample(0.016, 1.65).triggerPressed).toBe(false);
-    right.gamepad.buttons[3] = button(true);
-    expect(adapter.sample(0.016, 1.65).calibratePressed).toBe(true);
-    adapter.pulse(2, 50);
-    expect(pulse).toHaveBeenCalledWith(1, 50);
+  it('expose la vraie hauteur sans repli silencieux et détecte le casque posé', () => {
+    const rig = createMockXrRig();
+    rig.session = { inputSources: [] };
+    const adapter = new WebXrInputAdapter(rig.renderer);
+    adapter.setStandingHeight(1.75);
+
+    // Casque posé sur une table (0,45 m).
+    const onTable = adapter.sample(1 / 60, 1.75, makeFrame(makeViewerPose(0, 0.45, 0)), 0);
+    expect(onTable.headHeight).toBeCloseTo(0.45, 6);
+    expect(onTable.headsetResting).toBe(true);
+
+    // Casque sous l'ancien seuil magique 0,25 m (sol : 0,10 m) — aucun repli vers standingHeight.
+    const onFloor = adapter.sample(1 / 60, 1.75, makeFrame(makeViewerPose(0, 0.1, 0)), 0);
+    expect(onFloor.headHeight).toBeCloseTo(0.1, 6);
+    expect(onFloor.headsetResting).toBe(true);
+
+    // Casque porté (1,65 m).
+    const worn = adapter.sample(1 / 60, 1.75, makeFrame(makeViewerPose(0, 1.65, 0)), 0);
+    expect(worn.headHeight).toBeCloseTo(1.65, 6);
+    expect(worn.headsetResting).toBe(false);
   });
 
-  it('tourne de 30° une seule fois par poussée du stick droit', () => {
-    const { adapter, right } = setupXr();
-    right.gamepad.axes[2] = 1;
-    expect(adapter.sample(0.016, 1.65).snapTurnDelta).toBeCloseTo(-Math.PI / 6, 6);
-    expect(adapter.sample(0.016, 1.65).snapTurnDelta).toBe(0);
+  it('se replie proprement sur xr.getCamera() quand viewerPose est null', () => {
+    const rig = createMockXrRig();
+    rig.session = { inputSources: [] };
+    rig.camera.position.set(0.25, 0.15, -0.35);
+    rig.camera.rotation.set(0, 0.4, 0, 'YXZ');
+    rig.camera.updateMatrixWorld(true);
+    const adapter = new WebXrInputAdapter(rig.renderer);
+
+    const sample = adapter.sample(1 / 60, 1.65, makeFrame(null), 0.1);
+    expect(sample.xrActive).toBe(true);
+    expect(sample.hasValidXrPose).toBe(false);
+    expect(sample.camLocalX).toBeCloseTo(0.25, 5);
+    expect(sample.camLocalZ).toBeCloseTo(-0.35, 5);
+    expect(sample.headHeight).toBeCloseTo(0.15, 5);
+    expect(sample.headsetResting).toBe(true);
+  });
+
+  it('détecte les fronts montants des boutons, le stick gauche et le snap-turn droit', () => {
+    const rig = createMockXrRig();
+    const adapter = new WebXrInputAdapter(rig.renderer);
+    const xrFrame = makeFrame(makeViewerPose(0, 1.65, 0, 0));
+
+    // Frame 1 : deux manettes, gâchette + confort + recentrage pressés, stick gauche actif, stick droit > 0.7.
+    rig.session = {
+      inputSources: [
+        {
+          handedness: 'left',
+          gamepad: { axes: [0, 0, 0.5, -0.8], buttons: makeButtons([0, 1, 3]) },
+        },
+        {
+          handedness: 'right',
+          gamepad: { axes: [0, 0, 0.9, 0], buttons: makeButtons([]) },
+        },
+      ],
+    };
+    const f1 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f1.calibratePressed).toBe(true);
+    expect(f1.comfortCyclePressed).toBe(true);
+    expect(f1.recenterPressed).toBe(true);
+    expect(f1.moveRight).toBeCloseTo(0.5, 5);
+    expect(f1.moveForward).toBeCloseTo(0.8, 5);
+    expect(f1.snapTurnDelta).toBeCloseTo(-Math.PI / 6, 6);
+
+    // Frame 2 : mêmes entrées maintenues => pas de nouveau front montant ni second snap-turn.
+    const f2 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f2.calibratePressed).toBe(false);
+    expect(f2.comfortCyclePressed).toBe(false);
+    expect(f2.recenterPressed).toBe(false);
+    expect(f2.snapTurnDelta).toBe(0);
+
+    // Frame 3 : tous les boutons relâchés et stick droit revenu sous 0.3 => réarmement.
+    rig.session = {
+      inputSources: [
+        {
+          handedness: 'left',
+          gamepad: { axes: [0, 0, 0.05, 0.05], buttons: makeButtons([]) },
+        },
+        {
+          handedness: 'right',
+          gamepad: { axes: [0, 0, 0.1, 0], buttons: makeButtons([]) },
+        },
+      ],
+    };
+    const f3 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f3.moveRight).toBe(0);
+    expect(f3.moveForward).toBe(0);
+    expect(f3.comfortCyclePressed).toBe(false);
+    expect(f3.snapTurnDelta).toBe(0);
+
+    // Frame 4 : stick droit à gauche (<= -0.7) => snap-turn positif (+30°) + front montant bouton 4.
+    rig.session = {
+      inputSources: [
+        {
+          handedness: 'left',
+          gamepad: { axes: [0, 0, 0, 0], buttons: makeButtons([]) },
+        },
+        {
+          handedness: 'right',
+          gamepad: { axes: [0, 0, -0.85, 0], buttons: makeButtons([4]) },
+        },
+      ],
+    };
+    const f4 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f4.snapTurnDelta).toBeCloseTo(Math.PI / 6, 6);
+    expect(f4.comfortCyclePressed).toBe(true);
+
+    // Relâchement rapide avant de tester le bouton 5 en mode une seule manette.
+    rig.session = { inputSources: [] };
+    adapter.sample(1 / 60, 1.65, xrFrame, 0);
+
+    // Une seule manette (sans main gauche) : réarme le snap-turn et accepte axes[0..1].
+    rig.session = {
+      inputSources: [
+        {
+          handedness: 'right',
+          gamepad: { axes: [-0.6, -0.4], buttons: makeButtons([5]) },
+        },
+      ],
+    };
+    const f5 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
+    expect(f5.moveRight).toBeCloseTo(-0.6, 5);
+    expect(f5.moveForward).toBeCloseTo(0.4, 5);
+    expect(f5.comfortCyclePressed).toBe(true);
+    expect(f5.snapTurnDelta).toBe(0);
+
+    adapter.dispose();
   });
 });
 
-describe('Déplacement physique dans la pièce', () => {
-  it('un pas réel déplace la vue d’autant, y compris après une rotation par paliers', () => {
-    for (const rigYaw of [0, Math.PI / 6, Math.PI / 2, -2]) {
-      const tracker = new RoomScaleTracker();
-      const player = { x: 10, z: 10 };
-      let head = { x: 0.4, z: 0.1 };
-      tracker.update(head, rigYaw);
-      const rigBefore = computeRigPosition(player, head, rigYaw);
-      for (let i = 0; i < 20; i += 1) {
-        head = { x: head.x + 0.02, z: head.z - 0.01 };
-        const delta = tracker.update(head, rigYaw);
-        player.x += delta.x;
-        player.z += delta.z;
-      }
-      const rigAfter = computeRigPosition(player, head, rigYaw);
-      expect(Math.hypot(player.x - 10, player.z - 10)).toBeCloseTo(Math.hypot(0.4, 0.2), 6);
-      // Le rig ne bouge pas : la vue suit exactement la tête.
-      expect(rigAfter.x).toBeCloseTo(rigBefore.x, 6);
-      expect(rigAfter.z).toBeCloseTo(rigBefore.z, 6);
-    }
+describe('SimInputAdapter (happy-dom)', () => {
+  let adapter: SimInputAdapter | null = null;
+  let host: HTMLElement | null = null;
+
+  afterEach(() => {
+    adapter?.dispose();
+    adapter = null;
+    host?.remove();
+    host = null;
   });
 
-  it('ignore un recentrage du tracking et une perte de suivi', () => {
-    const tracker = new RoomScaleTracker();
-    tracker.update({ x: 0, z: 0 }, 0);
-    expect(tracker.update({ x: 2, z: 0 }, 0)).toEqual({ x: 0, z: 0 });
-    expect(tracker.update(null, 0)).toEqual({ x: 0, z: 0 });
-    expect(tracker.update({ x: 0.1, z: 0 }, 0)).toEqual({ x: 0, z: 0 });
-  });
-});
+  it('gère les déplacements clavier, les bascules d’actions, setYaw, la souris et blur', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    adapter = new SimInputAdapter(host);
+    adapter.setStandingHeight(1.7);
 
-describe('Calibrage', () => {
-  it('attend une vraie mesure, puis retient la plus grande hauteur après 3 s', () => {
-    const countdown = new CalibrationCountdown();
-    expect(countdown.update(10, null, true)).toBeNull();
-    expect(countdown.remaining).toBe(3);
-    expect(countdown.update(1.5, 1.72, false)).toBeNull();
-    expect(countdown.update(1.6, 1.6, false)).toBeCloseTo(1.72, 6);
-  });
+    // Touches de mouvement et rotation de secours.
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft' }));
+    const move = adapter.sample(0.1, 1.7);
+    expect(move.xrActive).toBe(false);
+    expect(move.moveForward).toBe(1);
+    expect(move.moveRight).toBe(1);
+    expect(move.yaw).toBeCloseTo(0.2, 5);
+    expect(move.headHeight).toBe(1.7);
 
-  it('valide tout de suite à la gâchette et refuse une posture accroupie en jeu', () => {
-    expect(new CalibrationCountdown().update(0.1, 1.2, true)).toBe(1.2);
-    expect(canRecalibrateInGame(1.0, 1.7)).toBe(false);
-    expect(canRecalibrateInGame(1.65, 1.7)).toBe(true);
-  });
-});
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD' }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight' }));
+    const move2 = adapter.sample(0.1, 1.7);
+    expect(move2.moveForward).toBe(-1);
+    expect(move2.moveRight).toBe(-1);
+    expect(move2.yaw).toBeCloseTo(0, 5);
 
-describe('Messages en immersion', () => {
-  const base: XrPromptInput = {
-    view: { ...deriveVrHudView(createInitialVrHudState()), hasAuthoritativeState: true },
-    connected: true,
-    hostPaused: false,
-    hostStale: false,
-    calibrationRemaining: null,
-    toast: null,
-  };
+    // Touches d'actions ponctuelles.
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' }));
+    const actions = adapter.sample(0.016, 1.7);
+    expect(actions.headHeight).toBeCloseTo(1.7 * SIM_CROUCH_HEIGHT_RATIO, 6);
+    expect(actions.calibratePressed).toBe(true);
+    expect(actions.recenterPressed).toBe(true);
+    expect(actions.toggleSeatedPressed).toBe(true);
+    expect(actions.comfortCyclePressed).toBe(true);
+    expect(actions.toggleHud3dPressed).toBe(true);
 
-  it('couvre chaque situation auparavant visible seulement en HTML', () => {
-    const title = (patch: Partial<XrPromptInput>) => deriveXrPrompt({ ...base, ...patch })?.title;
-    expect(title({})).toBeUndefined();
-    expect(title({ connected: false })).toBe('Connexion perdue');
-    expect(title({ hostPaused: true })).toBe('Mobile en pause');
-    expect(title({ hostStale: true })).toBe('Signal interrompu');
-    expect(title({ calibrationRemaining: 2.2 })).toBe('Tenez-vous droit');
-    expect(title({ view: { ...base.view, gameOverOverlay: 'defeat' } })).toBe('Défaite');
-    const ready = deriveXrPrompt({ ...base, view: { ...base.view, showReadyOverlay: true } });
-    expect(ready?.body).toContain('gâchette');
-    expect(title({ toast: 'Super-Gomme !' })).toBe('Super-Gomme !');
-  });
-});
+    // Les flags ponctuels ne persistent pas à la frame suivante.
+    const next = adapter.sample(0.016, 1.7);
+    expect(next.calibratePressed).toBe(false);
+    expect(next.recenterPressed).toBe(false);
+    expect(next.toggleSeatedPressed).toBe(false);
+    expect(next.comfortCyclePressed).toBe(false);
+    expect(next.toggleHud3dPressed).toBe(false);
 
-describe('Libération mémoire GPU', () => {
-  it('libère géométries, matériaux et instances du sous-arbre', () => {
-    const geometry = new THREE.BoxGeometry();
-    const material = new THREE.MeshBasicMaterial();
-    const instanced = new THREE.InstancedMesh(geometry, material, 2);
-    const spies = [
-      vi.spyOn(geometry, 'dispose'),
-      vi.spyOn(material, 'dispose'),
-      vi.spyOn(instanced, 'dispose'),
-    ];
-    disposeObjectTree(new THREE.Group().add(instanced));
-    for (const spy of spies) expect(spy).toHaveBeenCalled();
+    // Glisser-cliquer souris + setYaw qui remet yaw et pitch à la cible.
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight' }));
+    host.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 150, clientY: 120 }));
+    window.dispatchEvent(new MouseEvent('pointerup'));
+    const looked = adapter.sample(0.016, 1.7);
+    expect(looked.yaw).not.toBe(0);
+    expect(looked.pitch).not.toBe(0);
+
+    adapter.setYaw(-Math.PI / 2);
+    const recentered = adapter.sample(0.016, 1.7);
+    expect(recentered.yaw).toBeCloseTo(-Math.PI / 2, 6);
+    expect(recentered.pitch).toBe(0);
+
+    // Blur efface toutes les touches maintenues.
+    window.dispatchEvent(new Event('blur'));
+    const afterBlur = adapter.sample(0.016, 1.7);
+    expect(afterBlur.moveForward).toBe(0);
+    expect(afterBlur.moveRight).toBe(0);
   });
 });

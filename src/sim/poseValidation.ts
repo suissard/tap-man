@@ -1,7 +1,7 @@
 import { PLAYER_RADIUS, PLAYER_WALK_SPEED } from './constants.ts';
+import { computeCrouchState } from './crouch.ts';
 import { clampToPlayableArea, isWallAtWorld, resolveCircleWallCollision, worldToGrid } from './maze.ts';
 import { findShortestPath } from './pathfinding.ts';
-import { computeCrouchState } from './player.ts';
 import { normalizeAngle } from './vision.ts';
 import type { MazeData, PlayerState, RemotePlayerPose } from './types.ts';
 
@@ -149,7 +149,7 @@ export function acceptRemotePose(
     MIN_STANDING_HEIGHT,
     Math.min(MAX_STANDING_HEIGHT, pose.standingHeight),
   );
-  const crouching = computeCrouchState(clampedY, clampedStandingHeight);
+  const crouching = computeCrouchState(clampedY, clampedStandingHeight).crouching;
   const yaw = normalizeAngle(pose.yaw);
 
   return {

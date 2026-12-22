@@ -1,26 +1,39 @@
 import * as THREE from 'three';
 import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
-import type { Vec2 } from '../sim/types.ts';
+import { isHeadsetResting } from '../sim/crouch.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 
 export interface VrInputFrame {
   moveForward: number;
   moveRight: number;
   yaw: number;
+  /** Orientation locale horizontale de la tête dans le repère du rig (rad). */
+  headLocalYaw: number;
+  /** Position locale X de la caméra dans le repère du rig (m). */
+  camLocalX: number;
+  /** Position locale Z de la caméra dans le repère du rig (m). */
+  camLocalZ: number;
+  /** Vrai si `XRViewerPose` a été lue sur la frame XR courante. */
+  hasValidXrPose: boolean;
   pitch: number;
+  /** Hauteur réelle mesurée du casque (sans repli silencieux vers `standingHeight`). */
   headHeight: number;
-  /** Position physique de la tête dans la pièce (repère du rig), `null` si non suivie. */
-  headLocal: Vec2 | null;
+  /** Vrai si la hauteur mesurée indique un casque posé (<= 0,60 m ou invalide). */
+  headsetResting: boolean;
   /** Gâchette / touche E : confirme le démarrage, ou utilise l'objet tenu pendant la partie. */
   triggerPressed: boolean;
-  /** Clic de joystick / touche K : recalibrage de la taille debout. */
+  /** Gâchette / touche K : calibrage, si la gâchette n'a pas servi à autre chose. */
   calibratePressed: boolean;
-  /** Touche M (simulateur) : active ou coupe le son. */
+  /** Touche N (simulateur) : active ou coupe le son. */
   toggleAudioPressed?: boolean;
   /** Front montant du geste de changement de réglage de confort anti-cinétose. */
   comfortCyclePressed: boolean;
+  /** Front montant de la commande de recentrage (clic stick en XR, touche `R` en sim). */
+  recenterPressed: boolean;
   /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
   toggleHud3dPressed?: boolean;
+  /** Bascule du mode assis en simulateur bureau (`KeyM`). */
+  toggleSeatedPressed?: boolean;
   /** Incrément discret de rotation (snap-turn) demandé sur cette frame en radians. */
   snapTurnDelta: number;
   /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
@@ -29,8 +42,14 @@ export interface VrInputFrame {
 
 export interface VrInputSource {
   readonly mode: 'vr' | 'sim';
-  sample(dt: number, standingHeight: number): VrInputFrame;
+  sample(
+    dt: number,
+    standingHeight: number,
+    xrFrame?: XRFrame | null,
+    rigYawOffset?: number,
+  ): VrInputFrame;
   setStandingHeight(height: number): void;
+  setYaw?(yaw: number): void;
   /** Retour haptique (sans effet hors manettes VR). */
   pulse(intensity: number, durationMs: number): void;
   dispose(): void;
@@ -43,7 +62,7 @@ export interface VrInputSource {
  * - Flèches haut/bas pour avancer/reculer, gauche/droite pour pivoter (secours sans souris).
  * - Souris (PointerLock au clic sur la scène ou glisser-cliquer) pour regarder.
  * - `C` pour basculer debout / accroupi.
- * - `K` pour recalibrer la hauteur debout, `E` pour utiliser l'objet tenu, `M` pour le son.
+ * - `K` pour recalibrer la hauteur debout.
  */
 export class SimInputAdapter implements VrInputSource {
   readonly mode = 'sim' as const;
@@ -57,7 +76,9 @@ export class SimInputAdapter implements VrInputSource {
   private triggerQueued = false;
   private toggleAudioQueued = false;
   private comfortCycleQueued = false;
+  private recenterQueued = false;
   private toggleHud3dQueued = false;
+  private toggleSeatedQueued = false;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
   private dragging = false;
   private lastPointerX = 0;
@@ -89,7 +110,17 @@ export class SimInputAdapter implements VrInputSource {
     this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
-  sample(dt: number, standingHeight: number): VrInputFrame {
+  setYaw(yaw: number): void {
+    this.yaw = normalizeAngle(yaw);
+    this.pitch = 0;
+  }
+
+  sample(
+    dt: number,
+    standingHeight: number,
+    _xrFrame?: XRFrame | null,
+    _rigYawOffset = 0,
+  ): VrInputFrame {
     this.standingHeight = standingHeight;
 
     let moveForward = 0;
@@ -112,8 +143,12 @@ export class SimInputAdapter implements VrInputSource {
     this.toggleAudioQueued = false;
     const comfortCyclePressed = this.comfortCycleQueued;
     this.comfortCycleQueued = false;
+    const recenterPressed = this.recenterQueued;
+    this.recenterQueued = false;
     const toggleHud3dPressed = this.toggleHud3dQueued;
     this.toggleHud3dQueued = false;
+    const toggleSeatedPressed = this.toggleSeatedQueued;
+    this.toggleSeatedQueued = false;
 
     const headHeight = this.crouched
       ? this.standingHeight * SIM_CROUCH_HEIGHT_RATIO
@@ -123,14 +158,20 @@ export class SimInputAdapter implements VrInputSource {
       moveForward,
       moveRight,
       yaw: this.yaw,
+      headLocalYaw: this.yaw,
+      camLocalX: 0,
+      camLocalZ: 0,
+      hasValidXrPose: false,
       pitch: this.pitch,
       headHeight,
-      headLocal: null,
+      headsetResting: false,
       triggerPressed,
       calibratePressed,
       toggleAudioPressed,
       comfortCyclePressed,
+      recenterPressed,
       toggleHud3dPressed,
+      toggleSeatedPressed,
       snapTurnDelta: 0,
       xrActive: false,
     };
@@ -166,7 +207,7 @@ export class SimInputAdapter implements VrInputSource {
       this.triggerQueued = true;
       return;
     }
-    if (e.code === 'KeyM' && !e.repeat) {
+    if (e.code === 'KeyN' && !e.repeat) {
       this.toggleAudioQueued = true;
       return;
     }
@@ -176,6 +217,14 @@ export class SimInputAdapter implements VrInputSource {
     }
     if (e.code === 'KeyH' && !e.repeat) {
       this.toggleHud3dQueued = true;
+      return;
+    }
+    if (e.code === 'KeyM' && !e.repeat) {
+      this.toggleSeatedQueued = true;
+      return;
+    }
+    if (e.code === 'KeyR' && !e.repeat) {
+      this.recenterQueued = true;
       return;
     }
     this.keys.add(e.code);
@@ -225,60 +274,102 @@ const SNAP_TURN_RAD = Math.PI / 6; // ±30°
 const SNAP_TURN_ACTIVATE = 0.7;
 const SNAP_TURN_RELEASE = 0.3;
 
-/** Sous cette hauteur, le casque n'est pas encore suivi (ou est posé au sol). */
-const MIN_TRACKED_HEAD_HEIGHT = 0.25;
-
 /**
  * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
- * Lit la pose physique du casque dans le repère du rig : hauteur, position et yaw. La
- * rotation par paliers n'y est PAS incluse ; `VrApp` l'ajoute pour obtenir le yaw monde.
+ * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
+ * (translation + snap-turn ±30° sur manette droite si présente) et la gâchette pour le calibrage.
  */
 export class WebXrInputAdapter implements VrInputSource {
   readonly mode = 'vr' as const;
 
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly camera: THREE.Camera;
   private readonly dirScratch = new THREE.Vector3();
+  private readonly quatScratch = new THREE.Quaternion();
   private lastTriggerDown = false;
-  private lastCalibrateDown = false;
   private lastComfortDown = false;
+  private lastRecenterDown = false;
   private snapTurnArmed = true;
-  private lastYaw = 0;
+  private fallbackYaw = 0;
+  private lastHeadLocalYaw = 0;
+  private standingHeight = DEFAULT_STANDING_HEIGHT;
 
-  constructor(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
+  constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
-    this.camera = camera;
   }
 
-  setStandingHeight(): void {
-    // La hauteur vient toujours du casque.
+  setStandingHeight(height: number): void {
+    this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
-  sample(_dt: number, standingHeight: number): VrInputFrame {
+  sample(
+    _dt: number,
+    standingHeight: number,
+    xrFrame?: XRFrame | null,
+    rigYawOffset = 0,
+  ): VrInputFrame {
+    this.standingHeight = standingHeight;
     const session = this.renderer.xr.getSession();
     if (!session) {
       return {
         moveForward: 0,
         moveRight: 0,
-        yaw: this.lastYaw,
+        yaw: this.fallbackYaw,
+        headLocalYaw: normalizeAngle(this.fallbackYaw - rigYawOffset),
+        camLocalX: 0,
+        camLocalZ: 0,
+        hasValidXrPose: false,
         pitch: 0,
-        headHeight: standingHeight,
-        headLocal: null,
+        headHeight: this.standingHeight,
+        headsetResting: false,
         triggerPressed: false,
         calibratePressed: false,
         comfortCyclePressed: false,
+        recenterPressed: false,
         snapTurnDelta: 0,
         xrActive: false,
       };
     }
 
-    // La caméra est enfant du rig : sa pose locale est la pose physique dans la pièce.
-    const head = this.camera.position;
-    const tracked = head.y > MIN_TRACKED_HEAD_HEIGHT;
-    this.dirScratch.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    if (Math.hypot(this.dirScratch.x, this.dirScratch.z) > 0.05) {
-      this.lastYaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+    const frame = xrFrame ?? (this.renderer.xr.getFrame?.() as XRFrame | null) ?? null;
+    const refSpace = this.renderer.xr.getReferenceSpace();
+    const viewerPose = frame && refSpace ? frame.getViewerPose(refSpace) : null;
+
+    let camLocalX: number;
+    let camLocalZ: number;
+    let headLocalYaw: number;
+    let yaw: number;
+    let headHeight: number;
+    let hasValidXrPose = false;
+
+    if (viewerPose) {
+      const pos = viewerPose.transform.position;
+      const ori = viewerPose.transform.orientation;
+      camLocalX = pos.x;
+      camLocalZ = pos.z;
+      this.quatScratch.set(ori.x, ori.y, ori.z, ori.w);
+      this.dirScratch.set(0, 0, -1).applyQuaternion(this.quatScratch);
+      // Regard vertical : le cap est indéfini, on garde le dernier connu.
+      if (Math.hypot(this.dirScratch.x, this.dirScratch.z) > 0.05) {
+        this.lastHeadLocalYaw = normalizeAngle(
+          Math.atan2(-this.dirScratch.x, -this.dirScratch.z),
+        );
+      }
+      headLocalYaw = this.lastHeadLocalYaw;
+      yaw = normalizeAngle(headLocalYaw + rigYawOffset);
+      this.fallbackYaw = yaw;
+      headHeight = pos.y;
+      hasValidXrPose = true;
+    } else {
+      const xrCam = this.renderer.xr.getCamera();
+      xrCam.getWorldDirection(this.dirScratch);
+      yaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+      headLocalYaw = normalizeAngle(yaw - rigYawOffset);
+      this.fallbackYaw = yaw;
+      camLocalX = xrCam.position.x;
+      camLocalZ = xrCam.position.z;
+      headHeight = xrCam.position.y;
     }
+    const headsetResting = isHeadsetResting(headHeight);
 
     let moveRight = 0;
     let moveForward = 0;
@@ -286,8 +377,8 @@ export class WebXrInputAdapter implements VrInputSource {
     let rightStickX = 0;
     let hasLeftGamepad = false;
     let triggerDown = false;
-    let calibrateDown = false;
     let comfortDown = false;
+    let recenterDown = false;
     const deadzone = 0.15;
 
     for (const source of session.inputSources) {
@@ -301,10 +392,10 @@ export class WebXrInputAdapter implements VrInputSource {
       const gp = source.gamepad;
       if (!gp) continue;
       if (gp.buttons[0]?.pressed) triggerDown = true;
-      if (gp.buttons[3]?.pressed) calibrateDown = true;
       if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed || gp.buttons[5]?.pressed) {
         comfortDown = true;
       }
+      if (gp.buttons[3]?.pressed) recenterDown = true;
 
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
       const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
@@ -334,23 +425,28 @@ export class WebXrInputAdapter implements VrInputSource {
       this.snapTurnArmed = true;
     }
 
-    const triggerPressed = triggerDown && !this.lastTriggerDown;
+    const calibratePressed = triggerDown && !this.lastTriggerDown;
     this.lastTriggerDown = triggerDown;
-    const calibratePressed = calibrateDown && !this.lastCalibrateDown;
-    this.lastCalibrateDown = calibrateDown;
     const comfortCyclePressed = comfortDown && !this.lastComfortDown;
     this.lastComfortDown = comfortDown;
+    const recenterPressed = recenterDown && !this.lastRecenterDown;
+    this.lastRecenterDown = recenterDown;
 
     return {
       moveForward,
       moveRight,
-      yaw: this.lastYaw,
+      yaw,
+      headLocalYaw,
+      camLocalX,
+      camLocalZ,
+      hasValidXrPose,
       pitch: 0,
-      headHeight: tracked ? head.y : standingHeight,
-      headLocal: tracked ? { x: head.x, z: head.z } : null,
-      triggerPressed,
+      headHeight,
+      headsetResting,
+      triggerPressed: calibratePressed,
       calibratePressed,
       comfortCyclePressed,
+      recenterPressed,
       snapTurnDelta,
       xrActive: true,
     };
