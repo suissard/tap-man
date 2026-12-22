@@ -1,8 +1,33 @@
 import { MAX_PHYSICAL_DELTA_PER_FRAME_M } from '../sim/constants.ts';
 import type { Vec2 } from '../sim/types.ts';
 import { normalizeAngle } from '../sim/vision.ts';
+import type { KeyValueStorage } from './comfort.ts';
 
 export { MAX_PHYSICAL_DELTA_PER_FRAME_M };
+
+/** Clé `localStorage` locale du mode assis (jamais incluse dans la seed ni le protocole réseau). */
+export const SEATED_MODE_STORAGE_KEY = 'tapman.vr.seatedMode';
+
+/** Charge la préférence locale de mode assis (défaut : `false`). */
+export function loadSeatedMode(storage?: KeyValueStorage | null): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(SEATED_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Persiste la préférence locale de mode assis sans jamais lever si le stockage est bloqué. */
+export function saveSeatedMode(seated: boolean, storage?: KeyValueStorage | null): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(SEATED_MODE_STORAGE_KEY, seated ? 'true' : 'false');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Décalage résiduel maximal entre la tête physique et la position simulée (m).

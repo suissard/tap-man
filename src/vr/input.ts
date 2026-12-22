@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
+import { isHeadsetResting } from '../sim/crouch.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 
 export interface VrInputFrame {
@@ -15,12 +16,17 @@ export interface VrInputFrame {
   /** Vrai si `XRViewerPose` a été lue sur la frame XR courante. */
   hasValidXrPose: boolean;
   pitch: number;
+  /** Hauteur réelle mesurée du casque (sans repli silencieux vers `standingHeight`). */
   headHeight: number;
+  /** Vrai si la hauteur mesurée indique un casque posé (<= 0,60 m ou invalide). */
+  headsetResting: boolean;
   calibratePressed: boolean;
   /** Front montant du geste de changement de réglage de confort anti-cinétose. */
   comfortCyclePressed: boolean;
   /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
   toggleHud3dPressed?: boolean;
+  /** Bascule du mode assis en simulateur bureau (`KeyM`). */
+  toggleSeatedPressed?: boolean;
   /** Incrément discret de rotation (snap-turn) demandé sur cette frame en radians. */
   snapTurnDelta: number;
   /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
@@ -59,6 +65,7 @@ export class SimInputAdapter implements VrInputSource {
   private calibrateQueued = false;
   private comfortCycleQueued = false;
   private toggleHud3dQueued = false;
+  private toggleSeatedQueued = false;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
   private dragging = false;
   private lastPointerX = 0;
@@ -116,6 +123,8 @@ export class SimInputAdapter implements VrInputSource {
     this.comfortCycleQueued = false;
     const toggleHud3dPressed = this.toggleHud3dQueued;
     this.toggleHud3dQueued = false;
+    const toggleSeatedPressed = this.toggleSeatedQueued;
+    this.toggleSeatedQueued = false;
 
     const headHeight = this.crouched
       ? this.standingHeight * SIM_CROUCH_HEIGHT_RATIO
@@ -131,9 +140,11 @@ export class SimInputAdapter implements VrInputSource {
       hasValidXrPose: false,
       pitch: this.pitch,
       headHeight,
+      headsetResting: false,
       calibratePressed,
       comfortCyclePressed,
       toggleHud3dPressed,
+      toggleSeatedPressed,
       snapTurnDelta: 0,
       xrActive: false,
     };
@@ -167,6 +178,10 @@ export class SimInputAdapter implements VrInputSource {
     }
     if (e.code === 'KeyH' && !e.repeat) {
       this.toggleHud3dQueued = true;
+      return;
+    }
+    if (e.code === 'KeyM' && !e.repeat) {
+      this.toggleSeatedQueued = true;
       return;
     }
     this.keys.add(e.code);
@@ -260,6 +275,7 @@ export class WebXrInputAdapter implements VrInputSource {
         hasValidXrPose: false,
         pitch: 0,
         headHeight: this.standingHeight,
+        headsetResting: false,
         calibratePressed: false,
         comfortCyclePressed: false,
         snapTurnDelta: 0,
@@ -288,7 +304,7 @@ export class WebXrInputAdapter implements VrInputSource {
       headLocalYaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
       yaw = normalizeAngle(headLocalYaw + rigYawOffset);
       this.fallbackYaw = yaw;
-      headHeight = pos.y > 0.25 ? pos.y : this.standingHeight;
+      headHeight = pos.y;
       hasValidXrPose = true;
     } else {
       const xrCam = this.renderer.xr.getCamera();
@@ -298,8 +314,9 @@ export class WebXrInputAdapter implements VrInputSource {
       this.fallbackYaw = yaw;
       camLocalX = xrCam.position.x;
       camLocalZ = xrCam.position.z;
-      headHeight = xrCam.position.y > 0.25 ? xrCam.position.y : this.standingHeight;
+      headHeight = xrCam.position.y;
     }
+    const headsetResting = isHeadsetResting(headHeight);
 
     let moveRight = 0;
     let moveForward = 0;
@@ -368,6 +385,7 @@ export class WebXrInputAdapter implements VrInputSource {
       hasValidXrPose,
       pitch: 0,
       headHeight,
+      headsetResting,
       calibratePressed,
       comfortCyclePressed,
       snapTurnDelta,

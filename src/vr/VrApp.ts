@@ -10,6 +10,7 @@ import {
 } from '../net/protocol.ts';
 import {
   CROUCH_SPEED_MULTIPLIER,
+  DEFAULT_SEATED_HEIGHT_M,
   NETWORK_SYNC_INTERVAL,
   PLAYER_WALK_SPEED,
   generateMaze,
@@ -18,6 +19,7 @@ import {
   normalizeAngle,
   normalizeRoomCode,
   stepPlayerMovement,
+  validateCalibrationHeight,
   type FingerState,
   type MazeData,
   type PlayerState,
@@ -56,13 +58,15 @@ import {
   DESKTOP_SESSION_BANNER_TEXT,
   VrActivityGuard,
 } from '../sessionPolicy.ts';
-import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
+import { SimInputAdapter, WebXrInputAdapter, type VrInputFrame, type VrInputSource } from './input.ts';
 import {
   applySnapTurn,
   computePlayAreaRadius,
   computeRoomScaleDelta,
   createRoomScaleState,
+  loadSeatedMode,
   resetRoomScaleReference,
+  saveSeatedMode,
   syncRoomScaleIdle,
   updateRoomScaleRig,
   type RoomScaleState,
@@ -113,6 +117,10 @@ export class VrApp {
   private connectedCode = '';
   private networkLabel = 'Déconnecté';
   private comfortLevel: ComfortLevel;
+  private seatedMode: boolean;
+  private seatedHeight = DEFAULT_SEATED_HEIGHT_M;
+  private pendingAutoCalibrationFrames = 0;
+  private lastHeadsetResting = false;
   private simHud3dPreview = false;
   private roomScale: RoomScaleState = createRoomScaleState();
   private hasPrevPlayerPose = false;
@@ -133,6 +141,7 @@ export class VrApp {
   private readonly hudGameStatusEl: HTMLElement;
   private readonly hudNetEl: HTMLElement;
   private readonly comfortBtnEl: HTMLButtonElement;
+  private readonly seatedBtnEl: HTMLButtonElement;
   private readonly vignetteEl: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly bannerTextEl: HTMLElement;
@@ -166,6 +175,8 @@ export class VrApp {
     this.shellEl.classList.remove('xr-active');
     this.sceneView.setXrHudVisible(this.simHud3dPreview);
     this.roomScale = resetRoomScaleReference(this.roomScale);
+    this.pendingAutoCalibrationFrames = 0;
+    this.lastHeadsetResting = false;
     if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     const reason = this.activityGuard.onXrSessionEnd();
@@ -178,6 +189,7 @@ export class VrApp {
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
     this.comfortLevel = loadComfortLevel(safeGetLocalStorage());
+    this.seatedMode = loadSeatedMode(safeGetLocalStorage());
 
     const desktopStripHtml = this.desktopSession
       ? `<div class="desktop-session-strip vr-desktop-strip" id="vr-desktop-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
@@ -186,7 +198,7 @@ export class VrApp {
 
     const hintText =
       mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · V : confort · H : HUD 3D'
+        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · M : mode assis · V : confort · H : HUD 3D'
         : 'Joystick : déplacer · Stick droit : snap-turn · Baissez la tête (≤ 70 %) : accroupir · Gâchette : calibrer · A/B ou Grip : confort';
 
     this.root.innerHTML = `
@@ -209,6 +221,7 @@ export class VrApp {
               Entrer en VR
             </button>
             <button class="btn btn-small" id="btn-comfort" type="button">${formatComfortLabel(this.comfortLevel)}</button>
+            <button class="btn btn-small" id="btn-seated" type="button">${this.seatedMode ? 'Mode : Assis' : 'Mode : Debout'}</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
           </div>
@@ -291,6 +304,7 @@ export class VrApp {
     this.hudGameStatusEl = this.mustEl('vr-game-status');
     this.hudNetEl = this.mustEl('vr-net');
     this.comfortBtnEl = this.mustEl('btn-comfort') as HTMLButtonElement;
+    this.seatedBtnEl = this.mustEl('btn-seated') as HTMLButtonElement;
     this.vignetteEl = this.mustEl('vr-vignette');
     this.bannerEl = this.mustEl('vr-banner');
     this.bannerTextEl = this.mustEl('vr-banner-text');
@@ -311,6 +325,7 @@ export class VrApp {
     });
     this.joinBtnEl.addEventListener('click', () => this.connectWithCode());
     this.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
+    this.seatedBtnEl.addEventListener('click', () => this.toggleSeatedMode());
     this.mustEl('btn-calibrate').addEventListener('click', () => this.calibrateStandingHeight());
     this.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
     this.readyEnterBtnEl.addEventListener('click', () => {
@@ -402,7 +417,9 @@ export class VrApp {
       xrSession.addEventListener('visibilitychange', this.onXrVisibilityChangeBound);
       xrSession.addEventListener('end', this.onXrSessionEndBound);
       this.enterVrBtnEl.classList.add('hidden');
-      this.calibrateStandingHeight(false, false);
+      // Diffère la calibration automatique d'au moins 2 frames XR valides : juste après
+      // `setSession`, three n'a pas encore appliqué la pose réelle du casque.
+      this.pendingAutoCalibrationFrames = 2;
       this.confirmVrReady('enter_vr');
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -661,24 +678,81 @@ export class VrApp {
     this.updateHud();
   }
 
-  private calibrateStandingHeight(showToast = true, confirmIfWaiting = true): void {
-    if (!this.player) return;
-    const sample = this.input.sample(0, this.player.standingHeight);
-    if (sample.xrActive && sample.headHeight > 0.7) {
-      this.player.standingHeight = sample.headHeight;
-    }
-    this.input.setStandingHeight(this.player.standingHeight);
+  private toggleSeatedMode(): void {
+    this.seatedMode = !this.seatedMode;
+    saveSeatedMode(this.seatedMode, safeGetLocalStorage());
+    this.seatedBtnEl.textContent = this.seatedMode ? 'Mode : Assis' : 'Mode : Debout';
+    this.lastDomHudSignature = '';
+    this.updateHud();
+  }
 
+  private calibrateStandingHeight(
+    showToast = true,
+    confirmIfWaiting = true,
+    currentFrame?: VrInputFrame,
+  ): void {
+    if (!this.player) return;
+    const sample = currentFrame ?? this.input.sample(0, this.player.standingHeight);
+
+    if (sample.xrActive) {
+      if (!sample.hasValidXrPose) {
+        if (showToast) {
+          this.showBanner(
+            'Calibration impossible : pose du casque non encore disponible.',
+            true,
+          );
+        }
+        return;
+      }
+
+      const validation = validateCalibrationHeight(sample.headHeight, {
+        seated: this.seatedMode,
+      });
+      if (!validation.accepted) {
+        if (showToast) {
+          this.showBanner(validation.message, true);
+        }
+        return;
+      }
+
+      if (this.seatedMode) {
+        this.seatedHeight = validation.measuredHeight;
+      } else {
+        this.player.standingHeight = validation.measuredHeight;
+        this.input.setStandingHeight(this.player.standingHeight);
+      }
+
+      const status = this.hudState.snapshot?.status;
+      if (confirmIfWaiting && (status === 'waiting' || status === 'ready')) {
+        this.confirmVrReady('calibrate');
+      }
+
+      if (showToast) {
+        this.showBanner(validation.message, validation.warning !== null);
+        window.setTimeout(() => {
+          if (!this.hostPaused) this.hideBanner();
+        }, validation.warning !== null ? 3600 : 1800);
+      }
+      return;
+    }
+
+    // Mode simulateur / hors XR : aucune hauteur physique de casque n'est mesurée.
+    this.input.setStandingHeight(this.player.standingHeight);
     const status = this.hudState.snapshot?.status;
     if (confirmIfWaiting && (status === 'waiting' || status === 'ready')) {
       this.confirmVrReady('calibrate');
     }
 
     if (showToast) {
-      this.showBanner(`Taille debout calibrée (${this.player.standingHeight.toFixed(2)} m).`, false);
+      const refHeight = this.seatedMode ? this.seatedHeight : this.player.standingHeight;
+      const modeLabel = this.seatedMode ? 'assise' : 'debout';
+      this.showBanner(
+        `Hors casque : référence ${modeLabel} conservée (${refHeight.toFixed(2)} m, non mesurée).`,
+        false,
+      );
       window.setTimeout(() => {
         if (!this.hostPaused) this.hideBanner();
-      }, 1800);
+      }, 2200);
     }
   }
 
@@ -698,11 +772,23 @@ export class VrApp {
         xrFrame,
         this.roomScale.rigYawOffset,
       );
+      this.lastHeadsetResting = inputFrame.headsetResting;
+
+      if (this.pendingAutoCalibrationFrames > 0 && inputFrame.xrActive && inputFrame.hasValidXrPose) {
+        this.pendingAutoCalibrationFrames -= 1;
+        if (this.pendingAutoCalibrationFrames === 0) {
+          this.calibrateStandingHeight(true, false, inputFrame);
+        }
+      }
+
       if (inputFrame.calibratePressed) {
-        this.calibrateStandingHeight();
+        this.calibrateStandingHeight(true, true, inputFrame);
       }
       if (inputFrame.comfortCyclePressed) {
         this.cycleComfortLevel();
+      }
+      if (inputFrame.toggleSeatedPressed) {
+        this.toggleSeatedMode();
       }
       if (inputFrame.toggleHud3dPressed && !inputFrame.xrActive) {
         this.simHud3dPreview = !this.simHud3dPreview;
@@ -750,6 +836,8 @@ export class VrApp {
             headHeight: inputFrame.headHeight,
             physicalDeltaX: appliedPhysDx,
             physicalDeltaZ: appliedPhysDz,
+            seated: this.seatedMode,
+            seatedHeight: this.seatedMode ? this.seatedHeight : undefined,
           },
           this.maze,
           this.finger,
@@ -930,6 +1018,8 @@ export class VrApp {
     const view = deriveVrHudView(this.hudState);
     const crouching = this.player?.crouching ?? false;
     const damaged = this.damageFlashRemaining > 0;
+    const resting = this.lastHeadsetResting;
+    const seated = this.seatedMode;
     const domSignature = [
       view.livesText,
       view.pelletsText,
@@ -943,6 +1033,8 @@ export class VrApp {
       this.xrSupported ? '1' : '0',
       this.player ? '1' : '0',
       crouching ? '1' : '0',
+      resting ? '1' : '0',
+      seated ? '1' : '0',
       damaged ? '1' : '0',
     ].join('|');
 
@@ -991,8 +1083,19 @@ export class VrApp {
     }
 
     if (this.player) {
-      this.hudPostureEl.textContent = this.player.crouching ? 'Accroupi (-40%)' : 'Debout';
-      this.hudPostureEl.className = this.player.crouching ? 'badge badge-ok' : 'badge';
+      if (this.lastHeadsetResting) {
+        this.hudPostureEl.textContent = 'Casque posé';
+        this.hudPostureEl.className = 'badge badge-warn';
+      } else if (this.player.crouching) {
+        this.hudPostureEl.textContent = 'Accroupi (-40%)';
+        this.hudPostureEl.className = 'badge badge-ok';
+      } else if (this.seatedMode) {
+        this.hudPostureEl.textContent = 'Assis';
+        this.hudPostureEl.className = 'badge';
+      } else {
+        this.hudPostureEl.textContent = 'Debout';
+        this.hudPostureEl.className = 'badge';
+      }
       this.vignetteEl.classList.toggle('crouching', this.player.crouching);
     }
 

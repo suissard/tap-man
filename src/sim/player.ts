@@ -1,20 +1,20 @@
 import {
-  CROUCH_HEIGHT_RATIO,
   CROUCH_SPEED_MULTIPLIER,
   FINGER_RADIUS,
   MAX_PHYSICAL_DELTA_PER_FRAME_M,
   PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
 } from './constants.ts';
+import {
+  canPassUnderFinger,
+  computeCrouchState,
+  type CrouchState,
+} from './crouch.ts';
 import { resolveCircleWallCollision } from './maze.ts';
 import { getForwardVector, getRightVector, normalizeAngle } from './vision.ts';
 import type { FingerState, MazeData, PlayerMoveInput, PlayerState, Vec2 } from './types.ts';
 
-/** Retourne vrai si la hauteur de tête passe sous 70 % de la taille debout calibrée. */
-export function computeCrouchState(headHeight: number, standingHeight: number): boolean {
-  const safeStanding = Math.max(0.5, standingHeight);
-  return headHeight <= safeStanding * CROUCH_HEIGHT_RATIO;
-}
+export { computeCrouchState };
 
 /**
  * Repousse un cercle hors du doigt actif.
@@ -84,10 +84,11 @@ export function stepPlayerKnockback(
 
 /**
  * Physique joueur UNIQUE utilisée côté WebXR, simulateur bureau (?mode=sim) et tests Vitest.
- * - Calcule l'accroupissement (seuil 70 %).
+ * - Calcule l'accroupissement avec hystérésis (±3 cm) et confirmation temporelle (80 ms).
  * - Réduit la vitesse de 40 % en posture accroupie.
  * - Empêche la traversée des murs.
- * - Bloque le joueur DEBOUT face au doigt actif, laisse le joueur ACCROUPI passer dessous.
+ * - Bloque le passage sous le doigt actif selon la hauteur réelle (`canPassUnderFinger`),
+ *   et non d'après le simple booléen `crouching`.
  */
 export function stepPlayerMovement(
   player: PlayerState,
@@ -98,7 +99,19 @@ export function stepPlayerMovement(
 ): PlayerState {
   const safeDt = Math.max(0, dt);
   const yaw = normalizeAngle(input.yaw);
-  const crouching = computeCrouchState(input.headHeight, player.standingHeight);
+  const prevCrouch: CrouchState = {
+    crouching: player.crouching,
+    pendingCrouching: player.crouchPendingTarget ?? null,
+    pendingElapsedMs: player.crouchPendingElapsedMs ?? 0,
+    threshold: 0,
+    headsetResting: false,
+  };
+  const crouchRes = computeCrouchState(input.headHeight, player.standingHeight, prevCrouch, {
+    dtMs: safeDt * 1000,
+    seated: input.seated,
+    seatedHeight: input.seatedHeight,
+  });
+  const crouching = crouchRes.crouching;
 
   let resolved: Vec2;
   let invincibleRemaining = Math.max(0, player.invincibleRemaining - safeDt);
@@ -141,8 +154,8 @@ export function stepPlayerMovement(
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
 
-  // Un joueur accroupi passe sous le doigt géant ; un joueur debout est bloqué.
-  if (!crouching && finger.phase === 'active') {
+  // Décision basée sur la hauteur réelle de la tête face à FINGER_CLEARANCE_Y (avec marge).
+  if (finger.phase === 'active' && !canPassUnderFinger(input.headHeight)) {
     const fingerRes = resolveCircleFingerCollision(resolved.x, resolved.z, PLAYER_RADIUS, finger);
     if (fingerRes.blocked) {
       resolved = resolveCircleWallCollision(fingerRes.x, fingerRes.z, PLAYER_RADIUS, maze);
@@ -156,6 +169,8 @@ export function stepPlayerMovement(
     y: input.headHeight,
     yaw,
     crouching,
+    crouchPendingTarget: crouchRes.pendingCrouching,
+    crouchPendingElapsedMs: crouchRes.pendingElapsedMs,
     invincibleRemaining,
     knockbackRemaining,
     knockbackVx,
