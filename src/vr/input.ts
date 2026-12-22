@@ -6,6 +6,14 @@ export interface VrInputFrame {
   moveForward: number;
   moveRight: number;
   yaw: number;
+  /** Orientation locale horizontale de la tête dans le repère du rig (rad). */
+  headLocalYaw: number;
+  /** Position locale X de la caméra dans le repère du rig (m). */
+  camLocalX: number;
+  /** Position locale Z de la caméra dans le repère du rig (m). */
+  camLocalZ: number;
+  /** Vrai si `XRViewerPose` a été lue sur la frame XR courante. */
+  hasValidXrPose: boolean;
   pitch: number;
   headHeight: number;
   calibratePressed: boolean;
@@ -21,7 +29,12 @@ export interface VrInputFrame {
 
 export interface VrInputSource {
   readonly mode: 'vr' | 'sim';
-  sample(dt: number, standingHeight: number): VrInputFrame;
+  sample(
+    dt: number,
+    standingHeight: number,
+    xrFrame?: XRFrame | null,
+    rigYawOffset?: number,
+  ): VrInputFrame;
   setStandingHeight(height: number): void;
   dispose(): void;
 }
@@ -77,7 +90,12 @@ export class SimInputAdapter implements VrInputSource {
     this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
-  sample(dt: number, standingHeight: number): VrInputFrame {
+  sample(
+    dt: number,
+    standingHeight: number,
+    _xrFrame?: XRFrame | null,
+    _rigYawOffset = 0,
+  ): VrInputFrame {
     this.standingHeight = standingHeight;
 
     let moveForward = 0;
@@ -107,6 +125,10 @@ export class SimInputAdapter implements VrInputSource {
       moveForward,
       moveRight,
       yaw: this.yaw,
+      headLocalYaw: this.yaw,
+      camLocalX: 0,
+      camLocalZ: 0,
+      hasValidXrPose: false,
       pitch: this.pitch,
       headHeight,
       calibratePressed,
@@ -204,6 +226,7 @@ export class WebXrInputAdapter implements VrInputSource {
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
+  private readonly quatScratch = new THREE.Quaternion();
   private lastTriggerDown = false;
   private lastComfortDown = false;
   private snapTurnArmed = true;
@@ -218,7 +241,12 @@ export class WebXrInputAdapter implements VrInputSource {
     this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
-  sample(_dt: number, standingHeight: number): VrInputFrame {
+  sample(
+    _dt: number,
+    standingHeight: number,
+    xrFrame?: XRFrame | null,
+    rigYawOffset = 0,
+  ): VrInputFrame {
     this.standingHeight = standingHeight;
     const session = this.renderer.xr.getSession();
     if (!session) {
@@ -226,6 +254,10 @@ export class WebXrInputAdapter implements VrInputSource {
         moveForward: 0,
         moveRight: 0,
         yaw: this.fallbackYaw,
+        headLocalYaw: normalizeAngle(this.fallbackYaw - rigYawOffset),
+        camLocalX: 0,
+        camLocalZ: 0,
+        hasValidXrPose: false,
         pitch: 0,
         headHeight: this.standingHeight,
         calibratePressed: false,
@@ -235,11 +267,39 @@ export class WebXrInputAdapter implements VrInputSource {
       };
     }
 
-    const xrCam = this.renderer.xr.getCamera();
-    xrCam.getWorldDirection(this.dirScratch);
-    const yaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
-    this.fallbackYaw = yaw;
-    const headHeight = xrCam.position.y > 0.25 ? xrCam.position.y : this.standingHeight;
+    const frame = xrFrame ?? (this.renderer.xr.getFrame?.() as XRFrame | null) ?? null;
+    const refSpace = this.renderer.xr.getReferenceSpace();
+    const viewerPose = frame && refSpace ? frame.getViewerPose(refSpace) : null;
+
+    let camLocalX: number;
+    let camLocalZ: number;
+    let headLocalYaw: number;
+    let yaw: number;
+    let headHeight: number;
+    let hasValidXrPose = false;
+
+    if (viewerPose) {
+      const pos = viewerPose.transform.position;
+      const ori = viewerPose.transform.orientation;
+      camLocalX = pos.x;
+      camLocalZ = pos.z;
+      this.quatScratch.set(ori.x, ori.y, ori.z, ori.w);
+      this.dirScratch.set(0, 0, -1).applyQuaternion(this.quatScratch);
+      headLocalYaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+      yaw = normalizeAngle(headLocalYaw + rigYawOffset);
+      this.fallbackYaw = yaw;
+      headHeight = pos.y > 0.25 ? pos.y : this.standingHeight;
+      hasValidXrPose = true;
+    } else {
+      const xrCam = this.renderer.xr.getCamera();
+      xrCam.getWorldDirection(this.dirScratch);
+      yaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+      headLocalYaw = normalizeAngle(yaw - rigYawOffset);
+      this.fallbackYaw = yaw;
+      camLocalX = xrCam.position.x;
+      camLocalZ = xrCam.position.z;
+      headHeight = xrCam.position.y > 0.25 ? xrCam.position.y : this.standingHeight;
+    }
 
     let moveRight = 0;
     let moveForward = 0;
@@ -302,6 +362,10 @@ export class WebXrInputAdapter implements VrInputSource {
       moveForward,
       moveRight,
       yaw,
+      headLocalYaw,
+      camLocalX,
+      camLocalZ,
+      hasValidXrPose,
       pitch: 0,
       headHeight,
       calibratePressed,

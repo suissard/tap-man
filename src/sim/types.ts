@@ -73,6 +73,9 @@ export interface PlayerMoveInput {
   moveRight: number;
   yaw: number;
   headHeight: number;
+  /** Déplacement physique room-scale en repère monde sur la frame (m). */
+  physicalDeltaX?: number;
+  physicalDeltaZ?: number;
 }
 
 export interface RemotePlayerPose {

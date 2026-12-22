@@ -9,8 +9,12 @@ import {
   type VrReadyTrigger,
 } from '../net/protocol.ts';
 import {
+  CROUCH_SPEED_MULTIPLIER,
   NETWORK_SYNC_INTERVAL,
+  PLAYER_WALK_SPEED,
   generateMaze,
+  getForwardVector,
+  getRightVector,
   normalizeAngle,
   normalizeRoomCode,
   stepPlayerMovement,
@@ -53,6 +57,16 @@ import {
   VrActivityGuard,
 } from '../sessionPolicy.ts';
 import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
+import {
+  applySnapTurn,
+  computePlayAreaRadius,
+  computeRoomScaleDelta,
+  createRoomScaleState,
+  resetRoomScaleReference,
+  syncRoomScaleIdle,
+  updateRoomScaleRig,
+  type RoomScaleState,
+} from './locomotion.ts';
 import { VrScene } from './VrScene.ts';
 import { computeFingerAlert, deriveXrHudRenderData } from './xrHudModel.ts';
 
@@ -100,7 +114,7 @@ export class VrApp {
   private networkLabel = 'Déconnecté';
   private comfortLevel: ComfortLevel;
   private simHud3dPreview = false;
-  private snapYawOffset = 0;
+  private roomScale: RoomScaleState = createRoomScaleState();
   private hasPrevPlayerPose = false;
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
@@ -151,6 +165,7 @@ export class VrApp {
   private readonly onXrSessionEndBound = () => {
     this.shellEl.classList.remove('xr-active');
     this.sceneView.setXrHudVisible(this.simHud3dPreview);
+    this.roomScale = resetRoomScaleReference(this.roomScale);
     if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     const reason = this.activityGuard.onXrSessionEnd();
@@ -320,7 +335,7 @@ export class VrApp {
 
     this.updateHud();
     this.lastFrameMs = performance.now();
-    this.sceneView.renderer.setAnimationLoop((nowMs) => this.frame(nowMs));
+    this.sceneView.renderer.setAnimationLoop((nowMs, xrFrame) => this.frame(nowMs, xrFrame));
 
     if (normalizeRoomCode(prefilledCode).length === 4) {
       this.connectWithCode();
@@ -376,6 +391,10 @@ export class VrApp {
       await this.sceneView.renderer.xr.setSession(xrSession);
       this.detachXrSessionListeners();
       this.activeXrSession = xrSession;
+      const refSpace = this.sceneView.renderer.xr.getReferenceSpace();
+      const boundsGeometry = (refSpace as XRBoundedReferenceSpace | null)?.boundsGeometry;
+      this.roomScale = resetRoomScaleReference(this.roomScale);
+      this.roomScale.playAreaRadius = computePlayAreaRadius(boundsGeometry);
       this.activityGuard.onXrSessionStart(xrSession.visibilityState);
       this.stopBackgroundKeepalive();
       this.shellEl.classList.add('xr-active');
@@ -596,6 +615,7 @@ export class VrApp {
     this.hudState = applyAuthoritativeWelcome(this.hudState, roundId, applied);
     this.hostPaused = paused;
     this.syncAccumulator = 0;
+    this.roomScale = resetRoomScaleReference(this.roomScale);
     this.snapSeqGuard.reset();
     this.snapSeqGuard.accept(snapshot.seq);
     this.lastSnapshotAtMs = performance.now();
@@ -662,7 +682,7 @@ export class VrApp {
     }
   }
 
-  private frame(nowMs: number): void {
+  private frame(nowMs: number, xrFrame?: XRFrame): void {
     const safeNowMs = Number.isFinite(nowMs) ? nowMs : performance.now();
     const dt = Math.max(0.001, Math.min(0.08, (safeNowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = safeNowMs;
@@ -672,7 +692,12 @@ export class VrApp {
     }
 
     if (this.maze && this.player) {
-      const inputFrame = this.input.sample(dt, this.player.standingHeight);
+      const inputFrame = this.input.sample(
+        dt,
+        this.player.standingHeight,
+        xrFrame,
+        this.roomScale.rigYawOffset,
+      );
       if (inputFrame.calibratePressed) {
         this.calibrateStandingHeight();
       }
@@ -687,41 +712,117 @@ export class VrApp {
       const synced = this.hudState.snapshot;
       const isPlaying = !this.hostPaused && synced?.status === 'playing';
 
+      let effectiveYaw = inputFrame.yaw;
       if (inputFrame.xrActive && inputFrame.snapTurnDelta !== 0) {
-        this.snapYawOffset = normalizeAngle(this.snapYawOffset + inputFrame.snapTurnDelta);
+        this.roomScale = applySnapTurn(this.roomScale, inputFrame.snapTurnDelta);
+        effectiveYaw = normalizeAngle(inputFrame.headLocalYaw + this.roomScale.rigYawOffset);
       }
+
+      const playerBeforeX = this.player.x;
+      const playerBeforeZ = this.player.z;
+      let appliedPhysDx = 0;
+      let appliedPhysDz = 0;
+      let rigPosX: number | undefined;
+      let rigPosZ: number | undefined;
 
       // Déplacement local zéro latence : uniquement quand la partie est en cours.
       if (isPlaying) {
+        let deltaClamped = false;
+        if (inputFrame.xrActive) {
+          const deltaRes = computeRoomScaleDelta(
+            this.roomScale,
+            inputFrame.camLocalX,
+            inputFrame.camLocalZ,
+          );
+          this.roomScale = deltaRes.state;
+          appliedPhysDx = deltaRes.worldDx;
+          appliedPhysDz = deltaRes.worldDz;
+          deltaClamped = deltaRes.clamped;
+        }
+
+        const wasKnockedBack = this.player.knockbackRemaining > 0;
         this.player = stepPlayerMovement(
           this.player,
           {
             moveForward: inputFrame.moveForward,
             moveRight: inputFrame.moveRight,
-            yaw: inputFrame.yaw,
+            yaw: effectiveYaw,
             headHeight: inputFrame.headHeight,
+            physicalDeltaX: appliedPhysDx,
+            physicalDeltaZ: appliedPhysDz,
           },
           this.maze,
           this.finger,
           dt,
         );
+
+        if (inputFrame.xrActive) {
+          let joystickDx = 0;
+          let joystickDz = 0;
+          if (!wasKnockedBack) {
+            let fwd = Math.max(-1, Math.min(1, inputFrame.moveForward));
+            let rightAmt = Math.max(-1, Math.min(1, inputFrame.moveRight));
+            const mag = Math.hypot(fwd, rightAmt);
+            if (mag > 1) {
+              fwd /= mag;
+              rightAmt /= mag;
+            }
+            const speed =
+              PLAYER_WALK_SPEED * (this.player.crouching ? CROUCH_SPEED_MULTIPLIER : 1);
+            const forward = getForwardVector(effectiveYaw);
+            const right = getRightVector(effectiveYaw);
+            joystickDx = (forward.x * fwd + right.x * rightAmt) * speed * dt;
+            joystickDz = (forward.z * fwd + right.z * rightAmt) * speed * dt;
+          } else {
+            appliedPhysDx = 0;
+            appliedPhysDz = 0;
+          }
+
+          const rigPose = updateRoomScaleRig(this.roomScale, {
+            playerBeforeX,
+            playerBeforeZ,
+            playerAfterX: this.player.x,
+            playerAfterZ: this.player.z,
+            joystickDx,
+            joystickDz,
+            appliedPhysDx,
+            appliedPhysDz,
+            wasClamped: deltaClamped,
+            camLocalX: inputFrame.camLocalX,
+            camLocalZ: inputFrame.camLocalZ,
+            dt,
+          });
+          this.roomScale = rigPose.state;
+          rigPosX = rigPose.rigX;
+          rigPosZ = rigPose.rigZ;
+        }
+      } else if (inputFrame.xrActive) {
+        const idlePose = syncRoomScaleIdle(
+          this.roomScale,
+          inputFrame.camLocalX,
+          inputFrame.camLocalZ,
+          this.player.x,
+          this.player.z,
+        );
+        this.roomScale = idlePose.state;
+        rigPosX = idlePose.rigX;
+        rigPosZ = idlePose.rigZ;
       }
 
       let horizontalSpeed = 0;
       let angularSpeed = 0;
       if (this.hasPrevPlayerPose) {
-        horizontalSpeed = Math.hypot(
-          this.player.x - this.prevPlayerX,
-          this.player.z - this.prevPlayerZ,
-        ) / dt;
+        const moveDx = this.player.x - this.prevPlayerX - (inputFrame.xrActive ? appliedPhysDx : 0);
+        const moveDz = this.player.z - this.prevPlayerZ - (inputFrame.xrActive ? appliedPhysDz : 0);
+        horizontalSpeed = Math.hypot(moveDx, moveDz) / dt;
         angularSpeed = inputFrame.xrActive
           ? Math.abs(inputFrame.snapTurnDelta) / dt
-          : Math.abs(normalizeAngle(inputFrame.yaw - this.prevSimYaw)) / dt;
+          : Math.abs(normalizeAngle(effectiveYaw - this.prevSimYaw)) / dt;
       }
       this.hasPrevPlayerPose = true;
       this.prevPlayerX = this.player.x;
       this.prevPlayerZ = this.player.z;
-      this.prevSimYaw = inputFrame.yaw;
+      this.prevSimYaw = effectiveYaw;
 
       this.sceneView.updateCameraPose(
         this.player.x,
@@ -730,7 +831,9 @@ export class VrApp {
         this.player.yaw,
         inputFrame.pitch,
         inputFrame.xrActive,
-        this.snapYawOffset,
+        this.roomScale.rigYawOffset,
+        rigPosX,
+        rigPosZ,
       );
 
       if (synced) {

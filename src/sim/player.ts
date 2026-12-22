@@ -2,6 +2,7 @@ import {
   CROUCH_HEIGHT_RATIO,
   CROUCH_SPEED_MULTIPLIER,
   FINGER_RADIUS,
+  MAX_PHYSICAL_DELTA_PER_FRAME_M,
   PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
 } from './constants.ts';
@@ -125,8 +126,18 @@ export function stepPlayerMovement(
     const speed = PLAYER_WALK_SPEED * (crouching ? CROUCH_SPEED_MULTIPLIER : 1);
     const forward = getForwardVector(yaw);
     const right = getRightVector(yaw);
-    const nextX = player.x + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
-    const nextZ = player.z + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
+    let physDx = Number.isFinite(input.physicalDeltaX) ? (input.physicalDeltaX ?? 0) : 0;
+    let physDz = Number.isFinite(input.physicalDeltaZ) ? (input.physicalDeltaZ ?? 0) : 0;
+    const physMag = Math.hypot(physDx, physDz);
+    if (physMag > MAX_PHYSICAL_DELTA_PER_FRAME_M) {
+      const scale = MAX_PHYSICAL_DELTA_PER_FRAME_M / physMag;
+      physDx *= scale;
+      physDz *= scale;
+    }
+    const nextX =
+      player.x + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt + physDx;
+    const nextZ =
+      player.z + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt + physDz;
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
 
