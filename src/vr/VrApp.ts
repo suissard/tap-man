@@ -61,10 +61,12 @@ import {
 import { SimInputAdapter, WebXrInputAdapter, type VrInputFrame, type VrInputSource } from './input.ts';
 import {
   applySnapTurn,
+  computeInitialCorridorYaw,
   computePlayAreaRadius,
   computeRoomScaleDelta,
   createRoomScaleState,
   loadSeatedMode,
+  recenterRoomScale,
   resetRoomScaleReference,
   saveSeatedMode,
   syncRoomScaleIdle,
@@ -93,6 +95,7 @@ export class VrApp {
 
   private session: PeerSession | null = null;
   private activeXrSession: XRSession | null = null;
+  private activeReferenceSpace: XRReferenceSpace | null = null;
   private backgroundKeepaliveId: number | null = null;
   private hostStaleBannerShown = false;
   private maze: MazeData | null = null;
@@ -123,6 +126,7 @@ export class VrApp {
   private lastHeadsetResting = false;
   private simHud3dPreview = false;
   private roomScale: RoomScaleState = createRoomScaleState();
+  private initialCorridorYaw = 0;
   private hasPrevPlayerPose = false;
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
@@ -171,6 +175,12 @@ export class VrApp {
     const reason = this.activityGuard.onXrVisibilityChange(this.activeXrSession.visibilityState);
     if (reason) this.notifyVrInactive(reason);
   };
+  private readonly onXrReferenceSpaceResetBound = () => {
+    this.roomScale = resetRoomScaleReference(this.roomScale);
+    const boundsGeometry = (this.activeReferenceSpace as XRBoundedReferenceSpace | null)
+      ?.boundsGeometry;
+    this.roomScale.playAreaRadius = computePlayAreaRadius(boundsGeometry);
+  };
   private readonly onXrSessionEndBound = () => {
     this.shellEl.classList.remove('xr-active');
     this.sceneView.setXrHudVisible(this.simHud3dPreview);
@@ -198,8 +208,8 @@ export class VrApp {
 
     const hintText =
       mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · M : mode assis · V : confort · H : HUD 3D'
-        : 'Joystick : déplacer · Stick droit : snap-turn · Baissez la tête (≤ 70 %) : accroupir · Gâchette : calibrer · A/B ou Grip : confort';
+        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · R : recentrer · M : mode assis · V : confort · H : HUD 3D'
+        : 'Joystick : déplacer · Stick droit : snap-turn · Clic stick : recentrer · Baissez la tête (≤ 70 %) : accroupir · Gâchette : calibrer · A/B ou Grip : confort';
 
     this.root.innerHTML = `
       <div class="${shellClass}">
@@ -222,6 +232,7 @@ export class VrApp {
             </button>
             <button class="btn btn-small" id="btn-comfort" type="button">${formatComfortLabel(this.comfortLevel)}</button>
             <button class="btn btn-small" id="btn-seated" type="button">${this.seatedMode ? 'Mode : Assis' : 'Mode : Debout'}</button>
+            <button class="btn btn-small" id="btn-recenter" type="button">Recentrer</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
           </div>
@@ -326,6 +337,7 @@ export class VrApp {
     this.joinBtnEl.addEventListener('click', () => this.connectWithCode());
     this.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
     this.seatedBtnEl.addEventListener('click', () => this.toggleSeatedMode());
+    this.mustEl('btn-recenter').addEventListener('click', () => this.recenterView());
     this.mustEl('btn-calibrate').addEventListener('click', () => this.calibrateStandingHeight());
     this.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
     this.readyEnterBtnEl.addEventListener('click', () => {
@@ -408,6 +420,8 @@ export class VrApp {
       this.activeXrSession = xrSession;
       const refSpace = this.sceneView.renderer.xr.getReferenceSpace();
       const boundsGeometry = (refSpace as XRBoundedReferenceSpace | null)?.boundsGeometry;
+      this.activeReferenceSpace = refSpace;
+      this.activeReferenceSpace?.addEventListener('reset', this.onXrReferenceSpaceResetBound);
       this.roomScale = resetRoomScaleReference(this.roomScale);
       this.roomScale.playAreaRadius = computePlayAreaRadius(boundsGeometry);
       this.activityGuard.onXrSessionStart(xrSession.visibilityState);
@@ -428,6 +442,10 @@ export class VrApp {
   }
 
   private detachXrSessionListeners(): void {
+    if (this.activeReferenceSpace) {
+      this.activeReferenceSpace.removeEventListener('reset', this.onXrReferenceSpaceResetBound);
+      this.activeReferenceSpace = null;
+    }
     if (!this.activeXrSession) return;
     this.activeXrSession.removeEventListener('visibilitychange', this.onXrVisibilityChangeBound);
     this.activeXrSession.removeEventListener('end', this.onXrSessionEndBound);
@@ -632,6 +650,7 @@ export class VrApp {
     this.hudState = applyAuthoritativeWelcome(this.hudState, roundId, applied);
     this.hostPaused = paused;
     this.syncAccumulator = 0;
+    this.initialCorridorYaw = computeInitialCorridorYaw(maze);
     this.roomScale = resetRoomScaleReference(this.roomScale);
     this.snapSeqGuard.reset();
     this.snapSeqGuard.accept(snapshot.seq);
@@ -676,6 +695,21 @@ export class VrApp {
     this.comfortBtnEl.textContent = formatComfortLabel(this.comfortLevel);
     this.lastDomHudSignature = '';
     this.updateHud();
+  }
+
+  private recenterView(currentFrame?: VrInputFrame): void {
+    if (!this.player) return;
+    const sample = currentFrame ?? this.input.sample(0, this.player.standingHeight);
+    if (sample.xrActive) {
+      this.roomScale = recenterRoomScale(
+        this.roomScale,
+        sample.headLocalYaw,
+        this.initialCorridorYaw,
+      );
+    } else {
+      this.input.setYaw?.(this.initialCorridorYaw);
+    }
+    this.player.yaw = this.initialCorridorYaw;
   }
 
   private toggleSeatedMode(): void {
@@ -799,6 +833,10 @@ export class VrApp {
       const isPlaying = !this.hostPaused && synced?.status === 'playing';
 
       let effectiveYaw = inputFrame.yaw;
+      if (inputFrame.recenterPressed) {
+        this.recenterView(inputFrame);
+        effectiveYaw = this.initialCorridorYaw;
+      }
       if (inputFrame.xrActive && inputFrame.snapTurnDelta !== 0) {
         this.roomScale = applySnapTurn(this.roomScale, inputFrame.snapTurnDelta);
         effectiveYaw = normalizeAngle(inputFrame.headLocalYaw + this.roomScale.rigYawOffset);

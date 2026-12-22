@@ -1,5 +1,6 @@
 import { MAX_PHYSICAL_DELTA_PER_FRAME_M } from '../sim/constants.ts';
-import type { Vec2 } from '../sim/types.ts';
+import { isWallAtCell } from '../sim/maze.ts';
+import type { MazeData, Vec2 } from '../sim/types.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 import type { KeyValueStorage } from './comfort.ts';
 
@@ -364,5 +365,63 @@ export function syncRoomScaleIdle(
     residualX: 0,
     residualZ: 0,
     state: nextState,
+  };
+}
+
+const CORRIDOR_DIRECTIONS: ReadonlyArray<{ dc: number; dr: number; yaw: number }> = [
+  { dc: 0, dr: -1, yaw: 0 }, // Nord (-Z)
+  { dc: 1, dr: 0, yaw: -Math.PI / 2 }, // Est (+X)
+  { dc: -1, dr: 0, yaw: Math.PI / 2 }, // Ouest (-X)
+  { dc: 0, dr: 1, yaw: Math.PI }, // Sud (+Z)
+];
+
+/**
+ * Détermine l'axe du couloir de départ le plus ouvert depuis `maze.playerSpawn`.
+ * Ordre de priorité en cas d'égalité : Nord (0), Est (-π/2), Ouest (+π/2), Sud (π).
+ */
+export function computeInitialCorridorYaw(maze: MazeData): number {
+  const { col, row } = maze.playerSpawn;
+  let bestYaw = 0;
+  let bestDepth = -1;
+
+  for (const dir of CORRIDOR_DIRECTIONS) {
+    let depth = 0;
+    let c = col + dir.dc;
+    let r = row + dir.dr;
+    while (!isWallAtCell(maze, c, r)) {
+      depth += 1;
+      c += dir.dc;
+      r += dir.dr;
+    }
+    if (depth > bestDepth) {
+      bestDepth = depth;
+      bestYaw = dir.yaw;
+    }
+  }
+
+  return normalizeAngle(bestYaw);
+}
+
+/** Calcule le `rigYawOffset` réalignant l'orientation locale de la tête sur `targetYaw`. */
+export function computeRecenterRigYaw(headLocalYaw: number, targetYaw: number): number {
+  const safeHead = Number.isFinite(headLocalYaw) ? headLocalYaw : 0;
+  const safeTarget = Number.isFinite(targetYaw) ? targetYaw : 0;
+  return normalizeAngle(safeTarget - safeHead);
+}
+
+/**
+ * Recentre le rig room-scale sur `targetYaw` sans modifier `prevCamLocal`
+ * (aucun déplacement parasite dans le labyrinthe).
+ */
+export function recenterRoomScale(
+  state: RoomScaleState,
+  headLocalYaw: number,
+  targetYaw: number,
+): RoomScaleState {
+  return {
+    ...state,
+    rigYawOffset: computeRecenterRigYaw(headLocalYaw, targetYaw),
+    residualX: 0,
+    residualZ: 0,
   };
 }

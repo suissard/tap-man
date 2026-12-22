@@ -23,6 +23,8 @@ export interface VrInputFrame {
   calibratePressed: boolean;
   /** Front montant du geste de changement de réglage de confort anti-cinétose. */
   comfortCyclePressed: boolean;
+  /** Front montant de la commande de recentrage (clic stick en XR, touche `R` en sim). */
+  recenterPressed: boolean;
   /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
   toggleHud3dPressed?: boolean;
   /** Bascule du mode assis en simulateur bureau (`KeyM`). */
@@ -42,6 +44,7 @@ export interface VrInputSource {
     rigYawOffset?: number,
   ): VrInputFrame;
   setStandingHeight(height: number): void;
+  setYaw?(yaw: number): void;
   dispose(): void;
 }
 
@@ -64,6 +67,7 @@ export class SimInputAdapter implements VrInputSource {
   private crouched = false;
   private calibrateQueued = false;
   private comfortCycleQueued = false;
+  private recenterQueued = false;
   private toggleHud3dQueued = false;
   private toggleSeatedQueued = false;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
@@ -97,6 +101,11 @@ export class SimInputAdapter implements VrInputSource {
     this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
+  setYaw(yaw: number): void {
+    this.yaw = normalizeAngle(yaw);
+    this.pitch = 0;
+  }
+
   sample(
     dt: number,
     standingHeight: number,
@@ -121,6 +130,8 @@ export class SimInputAdapter implements VrInputSource {
     this.calibrateQueued = false;
     const comfortCyclePressed = this.comfortCycleQueued;
     this.comfortCycleQueued = false;
+    const recenterPressed = this.recenterQueued;
+    this.recenterQueued = false;
     const toggleHud3dPressed = this.toggleHud3dQueued;
     this.toggleHud3dQueued = false;
     const toggleSeatedPressed = this.toggleSeatedQueued;
@@ -143,6 +154,7 @@ export class SimInputAdapter implements VrInputSource {
       headsetResting: false,
       calibratePressed,
       comfortCyclePressed,
+      recenterPressed,
       toggleHud3dPressed,
       toggleSeatedPressed,
       snapTurnDelta: 0,
@@ -182,6 +194,10 @@ export class SimInputAdapter implements VrInputSource {
     }
     if (e.code === 'KeyM' && !e.repeat) {
       this.toggleSeatedQueued = true;
+      return;
+    }
+    if (e.code === 'KeyR' && !e.repeat) {
+      this.recenterQueued = true;
       return;
     }
     this.keys.add(e.code);
@@ -244,6 +260,7 @@ export class WebXrInputAdapter implements VrInputSource {
   private readonly quatScratch = new THREE.Quaternion();
   private lastTriggerDown = false;
   private lastComfortDown = false;
+  private lastRecenterDown = false;
   private snapTurnArmed = true;
   private fallbackYaw = 0;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
@@ -278,6 +295,7 @@ export class WebXrInputAdapter implements VrInputSource {
         headsetResting: false,
         calibratePressed: false,
         comfortCyclePressed: false,
+        recenterPressed: false,
         snapTurnDelta: 0,
         xrActive: false,
       };
@@ -325,6 +343,7 @@ export class WebXrInputAdapter implements VrInputSource {
     let hasLeftGamepad = false;
     let triggerDown = false;
     let comfortDown = false;
+    let recenterDown = false;
     const deadzone = 0.15;
 
     for (const source of session.inputSources) {
@@ -341,6 +360,7 @@ export class WebXrInputAdapter implements VrInputSource {
       if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed || gp.buttons[5]?.pressed) {
         comfortDown = true;
       }
+      if (gp.buttons[3]?.pressed) recenterDown = true;
 
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
       const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
@@ -374,6 +394,8 @@ export class WebXrInputAdapter implements VrInputSource {
     this.lastTriggerDown = triggerDown;
     const comfortCyclePressed = comfortDown && !this.lastComfortDown;
     this.lastComfortDown = comfortDown;
+    const recenterPressed = recenterDown && !this.lastRecenterDown;
+    this.lastRecenterDown = recenterDown;
 
     return {
       moveForward,
@@ -388,6 +410,7 @@ export class WebXrInputAdapter implements VrInputSource {
       headsetResting,
       calibratePressed,
       comfortCyclePressed,
+      recenterPressed,
       snapTurnDelta,
       xrActive: true,
     };
