@@ -1,20 +1,31 @@
 import {
-  FINGER_RADIUS,
   FINGER_TELEGRAPH_SECONDS,
   GHOST_RADIUS,
   PLAYER_RADIUS,
   VISION_FOV_RAD,
   VISION_RANGE,
 } from '../sim/constants.ts';
+import { getFingerRadius } from '../sim/finger.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import { computeVisionConePolygon, getForwardVector } from '../sim/vision.ts';
-import type { MazeData, SimState, Vec2 } from '../sim/types.ts';
+import type { BonusKind, GhostState, MazeData, SimState, Vec2 } from '../sim/types.ts';
 import {
   computeViewTransform,
   screenToWalkableWorld,
   worldToScreen as projectWorldToScreen,
   type ViewTransform,
 } from './viewTransform.ts';
+
+const BONUS_ICONS: Readonly<Record<BonusKind, { color: string; letter: string }>> = {
+  power: { color: '#3b82f6', letter: 'S' },
+  titan: { color: '#fb923c', letter: 'D' },
+  xray: { color: '#22d3ee', letter: 'X' },
+  decoy: { color: '#f472b6', letter: 'L' },
+  teleporter: { color: '#a3e635', letter: 'T' },
+};
+
+/** Côté (en cellules) de la zone floue trahissant la présence du Spectre. */
+const SPECTER_ZONE_CELLS = 3;
 
 interface TransformMetrics extends ViewTransform {
   cssWidth: number;
@@ -29,6 +40,10 @@ export class MobileRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private metrics: TransformMetrics = { scale: 1, offsetX: 0, offsetY: 0, cssWidth: 1, cssHeight: 1 };
+
+  /** Murs et sol pré-dessinés : ne changent qu'avec le labyrinthe ou la taille d'écran. */
+  private readonly background = document.createElement('canvas');
+  private backgroundKey = '';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -75,40 +90,127 @@ export class MobileRenderer {
     return screenToWalkableWorld(clientX - rect.left, clientY - rect.top, transform, maze);
   }
 
+  private drawBackground(maze: MazeData): void {
+    const { scale, offsetX, offsetY, cssWidth, cssHeight } = this.metrics;
+    const { width, height } = this.canvas;
+    const key = [maze.seed, width, height, scale, offsetX, offsetY].join('|');
+    if (key !== this.backgroundKey) {
+      const ctx = this.background.getContext('2d');
+      if (!ctx) return;
+      this.backgroundKey = key;
+      this.background.width = width;
+      this.background.height = height;
+      ctx.setTransform(width / cssWidth, 0, 0, height / cssHeight, 0, 0);
+
+      // Fond général.
+      ctx.fillStyle = '#070b16';
+      ctx.fillRect(0, 0, cssWidth, cssHeight);
+
+      const csPx = maze.cellSize * scale;
+
+      // Sol du labyrinthe.
+      ctx.fillStyle = '#111a30';
+      ctx.fillRect(offsetX, offsetY, maze.cols * csPx, maze.rows * csPx);
+
+      // Murs et quadrillage léger.
+      for (let r = 0; r < maze.rows; r += 1) {
+        for (let c = 0; c < maze.cols; c += 1) {
+          const px = offsetX + c * csPx;
+          const py = offsetY + r * csPx;
+          if (isWallAtCell(maze, c, r)) {
+            ctx.fillStyle = '#243563';
+            ctx.fillRect(px, py, csPx + 0.5, csPx + 0.5);
+            ctx.strokeStyle = '#364f91';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px + 0.5, py + 0.5, Math.max(0, csPx - 1), Math.max(0, csPx - 1));
+          } else {
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px, py, csPx, csPx);
+          }
+        }
+      }
+    }
+    this.ctx.drawImage(this.background, 0, 0, cssWidth, cssHeight);
+  }
+
+  /** Le Spectre n'est jamais montré : seul un grésillement couvre approximativement sa zone. */
+  private drawSpecterStatic(ghost: GhostState, maze: MazeData, nowMs: number): void {
+    const zone = maze.cellSize * SPECTER_ZONE_CELLS;
+    const origin = this.worldToScreen(
+      Math.floor(ghost.x / zone) * zone,
+      Math.floor(ghost.z / zone) * zone,
+    );
+    const size = zone * this.metrics.scale;
+    const frame = Math.floor(nowMs / 90);
+    this.ctx.fillStyle = 'rgba(216, 180, 254, 0.3)';
+    for (let i = 0; i < 26; i += 1) {
+      const u = Math.abs(Math.sin((frame + 1) * 12.9898 + i * 78.233) * 43758.5453) % 1;
+      const v = Math.abs(Math.sin((frame + 1) * 39.3461 + i * 11.135) * 24634.6345) % 1;
+      this.ctx.fillRect(origin.sx + u * size, origin.sy + v * size, 3, 1.5);
+    }
+  }
+
+  private drawExtras(state: SimState, nowMs: number): void {
+    const { beacon, bonus, decoy } = state.extras;
+    const ctx = this.ctx;
+    const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+    const cellPx = state.maze.cellSize * this.metrics.scale;
+    if (bonus) {
+      const pt = this.worldToScreen(bonus.x, bonus.z);
+      const icon = BONUS_ICONS[bonus.kind];
+      ctx.beginPath();
+      ctx.arc(pt.sx, pt.sy, cellPx * (0.3 + pulse * 0.06), 0, Math.PI * 2);
+      ctx.fillStyle = icon.color;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `800 ${Math.max(9, Math.floor(cellPx * 0.36))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(icon.letter, pt.sx, pt.sy);
+    }
+    for (const [marker, color] of [[decoy, '#f472b6'], [beacon, '#38bdf8']] as const) {
+      if (!marker) continue;
+      const pt = this.worldToScreen(marker.x, marker.z);
+      ctx.beginPath();
+      ctx.arc(pt.sx, pt.sy, cellPx * (0.2 + pulse * 0.35), 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  }
+
+  private ghostColors(ghost: GhostState, powered: boolean): { fill: string; stroke: string } {
+    if (powered) return { fill: '#2563eb', stroke: '#bfdbfe' };
+    switch (ghost.kind) {
+      case 'stalker':
+        return ghost.pinned
+          ? { fill: '#991b1b', stroke: '#fca5a5' }
+          : { fill: '#ef4444', stroke: '#fecaca' };
+      case 'shy':
+        return ghost.frozen
+          ? { fill: '#93c5fd', stroke: '#38bdf8' }
+          : { fill: '#f8fafc', stroke: '#cbd5e1' };
+      case 'crawler':
+        return { fill: '#22c55e', stroke: '#bbf7d0' };
+      case 'electric':
+        return { fill: '#facc15', stroke: '#fef9c3' };
+      case 'specter':
+        return { fill: '#a855f7', stroke: '#e9d5ff' };
+    }
+  }
+
   render(state: SimState, nowMs: number): void {
     const { maze, player, finger, ghosts, pellets, exitUnlocked } = state;
     this.updateCanvasSize(maze);
     const ctx = this.ctx;
-    const { scale, offsetX, offsetY, cssWidth, cssHeight } = this.metrics;
+    const { scale } = this.metrics;
 
-    // Fond général.
-    ctx.fillStyle = '#070b16';
-    ctx.fillRect(0, 0, cssWidth, cssHeight);
-
+    this.drawBackground(maze);
     const csPx = maze.cellSize * scale;
-
-    // Sol du labyrinthe.
-    ctx.fillStyle = '#111a30';
-    ctx.fillRect(offsetX, offsetY, maze.cols * csPx, maze.rows * csPx);
-
-    // Murs et quadrillage léger.
-    for (let r = 0; r < maze.rows; r += 1) {
-      for (let c = 0; c < maze.cols; c += 1) {
-        const px = offsetX + c * csPx;
-        const py = offsetY + r * csPx;
-        if (isWallAtCell(maze, c, r)) {
-          ctx.fillStyle = '#243563';
-          ctx.fillRect(px, py, csPx + 0.5, csPx + 0.5);
-          ctx.strokeStyle = '#364f91';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + 0.5, py + 0.5, Math.max(0, csPx - 1), Math.max(0, csPx - 1));
-        } else {
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px, py, csPx, csPx);
-        }
-      }
-    }
 
     // Portail de sortie.
     const exitWorld = gridToWorld(maze.exitCell.col, maze.exitCell.row, maze.cellSize);
@@ -164,31 +266,34 @@ export class MobileRenderer {
       ctx.fill();
     }
 
+    this.drawExtras(state, nowMs);
+
     // Fantômes.
     for (const ghost of ghosts) {
+      if (ghost.kind === 'specter') {
+        this.drawSpecterStatic(ghost, maze, nowMs);
+        continue;
+      }
+      const stunned = (ghost.stunRemaining ?? 0) > 0;
       const pt = this.worldToScreen(ghost.x, ghost.z);
       const r = GHOST_RADIUS * scale;
 
       ctx.beginPath();
       ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);
-      if (ghost.kind === 'stalker') {
-        ctx.fillStyle = ghost.pinned ? '#991b1b' : '#ef4444';
-        ctx.strokeStyle = ghost.pinned ? '#fca5a5' : '#fecaca';
-      } else {
-        ctx.fillStyle = ghost.frozen ? '#93c5fd' : '#f8fafc';
-        ctx.strokeStyle = ghost.frozen ? '#38bdf8' : '#cbd5e1';
-      }
-      ctx.lineWidth = ghost.pinned || ghost.frozen ? 2.8 : 1.5;
+      const colors = this.ghostColors(ghost, state.extras.power > 0);
+      ctx.fillStyle = colors.fill;
+      ctx.strokeStyle = colors.stroke;
+      ctx.lineWidth = ghost.pinned || ghost.frozen || stunned ? 2.8 : 1.5;
       ctx.fill();
       ctx.stroke();
 
       // Indicateur compact d'état.
-      if (ghost.frozen || ghost.pinned) {
-        ctx.fillStyle = ghost.frozen ? '#082f49' : '#fef2f2';
+      if (ghost.frozen || ghost.pinned || stunned) {
+        ctx.fillStyle = ghost.kind === 'stalker' ? '#fef2f2' : '#082f49';
         ctx.font = `800 ${Math.max(8, Math.floor(r * 0.95))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ghost.frozen ? '❄' : '!', pt.sx, pt.sy);
+        ctx.fillText(ghost.frozen ? '❄' : stunned ? '✶' : '!', pt.sx, pt.sy);
       }
     }
 
@@ -231,7 +336,7 @@ export class MobileRenderer {
     // Doigt géant (préavis grandissant 0,4 s ou appui actif).
     if (finger.phase === 'telegraph' || finger.phase === 'active') {
       const fPt = this.worldToScreen(finger.x, finger.z);
-      const maxR = FINGER_RADIUS * scale;
+      const maxR = getFingerRadius(finger) * scale;
 
       if (finger.phase === 'telegraph') {
         const progress = Math.min(1, finger.telegraphElapsed / FINGER_TELEGRAPH_SECONDS);

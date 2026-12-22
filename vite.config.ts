@@ -7,6 +7,8 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: false,
+    // Three.js seul dépasse 500 ko ; il n'est chargé que par le client VR.
+    chunkSizeWarningLimit: 700,
   },
   test: {
     environment: 'node',
@@ -16,7 +18,7 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       reporter: ['text', 'html', 'lcov'],
       thresholds: {
-        lines: 40,
+        lines: 70,
       },
     },
   },

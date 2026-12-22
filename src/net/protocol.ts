@@ -1,12 +1,16 @@
 import type {
+  BonusKind,
   FingerCommandType,
   FingerPhase,
   GameStatus,
   GhostKind,
+  HeldItemKind,
   SimState,
+  TimedMarker,
 } from '../sim/types.ts';
+import { getFingerRadius } from '../sim/finger.ts';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /**
  * Événements hôte retirés de l'émission (conservés au décodeur pour compatibilité filaire) :
@@ -25,6 +29,8 @@ export interface VrPosePacket {
   yaw: number;
   standingHeight: number;
   crouching: boolean;
+  /** Dernière époque de position reçue de l'hôte (voir `SimState.poseEpoch`). */
+  epoch: number;
 }
 
 export interface SnapshotGhost {
@@ -34,6 +40,18 @@ export interface SnapshotGhost {
   z: number;
   pinned: boolean;
   frozen: boolean;
+  stunned: boolean;
+}
+
+/** Bonus, balise et effets actifs transmis au casque. */
+export interface SnapshotExtras {
+  beacon: TimedMarker | null;
+  decoy: TimedMarker | null;
+  bonus: (TimedMarker & { kind: BonusKind }) | null;
+  heldItem: HeldItemKind | null;
+  power: number;
+  titan: number;
+  xray: number;
 }
 
 export interface SnapshotPlayer {
@@ -51,6 +69,8 @@ export interface HostSnapshotPacket {
   t: 's';
   seq: number;
   roundId: number;
+  level: number;
+  poseEpoch: number;
   tick: number;
   status: GameStatus;
   paused: boolean;
@@ -62,7 +82,9 @@ export interface HostSnapshotPacket {
     telegraphElapsed: number;
     overheatRemaining: number;
     energy: number;
+    radius: number;
   };
+  extras: SnapshotExtras;
   ghosts: SnapshotGhost[];
   /** Bitmask hexadécimal compact des pastilles collectées (bit i = 1 si collectée). */
   pelletsMask: string;
@@ -150,6 +172,7 @@ export type ReliableMessage =
   | WelcomeMessage
   | { v: typeof PROTOCOL_VERSION; t: 'vr_ready'; roundId: number; trigger: VrReadyTrigger }
   | { v: typeof PROTOCOL_VERSION; t: 'vr_inactive'; roundId: number; reason: VrInactiveReason }
+  | { v: typeof PROTOCOL_VERSION; t: 'use_item'; roundId: number; yaw: number }
   | FingerEventMessage
   | PelletEventMessage
   | DamageEventMessage
@@ -252,6 +275,12 @@ function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
+function roundMarker<T extends TimedMarker>(marker: T | null): T | null {
+  return marker
+    ? { ...marker, x: round3(marker.x), z: round3(marker.z), remaining: round3(marker.remaining) }
+    : null;
+}
+
 /** Construit un snapshot autoritaire compact à diffuser à 30 Hz. */
 export function buildHostSnapshot(
   state: SimState,
@@ -264,6 +293,8 @@ export function buildHostSnapshot(
     t: 's',
     seq,
     roundId: state.roundId,
+    level: state.level,
+    poseEpoch: state.poseEpoch,
     tick: state.tick,
     status: state.status,
     paused,
@@ -282,6 +313,16 @@ export function buildHostSnapshot(
       telegraphElapsed: round3(state.finger.telegraphElapsed),
       overheatRemaining: round3(state.finger.overheatRemaining),
       energy: round3(state.finger.energy),
+      radius: round3(getFingerRadius(state.finger)),
+    },
+    extras: {
+      beacon: roundMarker(state.extras.beacon),
+      decoy: roundMarker(state.extras.decoy),
+      bonus: roundMarker(state.extras.bonus),
+      heldItem: state.extras.heldItem,
+      power: round3(state.extras.power),
+      titan: round3(state.extras.titan),
+      xray: round3(state.extras.xray),
     },
     ghosts: state.ghosts.map((g) => ({
       id: g.id,
@@ -290,6 +331,7 @@ export function buildHostSnapshot(
       z: round3(g.z),
       pinned: g.pinned,
       frozen: g.frozen,
+      stunned: (g.stunRemaining ?? 0) > 0,
     })),
     pelletsMask: encodePelletsMask(state.pellets.map((p) => p.collected)),
     pelletsTotal: state.pellets.length,
@@ -302,11 +344,14 @@ export function buildHostSnapshot(
 
 export interface ClientSyncedState {
   roundId: number;
+  level: number;
+  poseEpoch: number;
   tick: number;
   status: GameStatus;
   paused: boolean;
   player: SnapshotPlayer;
   finger: HostSnapshotPacket['finger'];
+  extras: SnapshotExtras;
   ghosts: SnapshotGhost[];
   pelletsCollected: boolean[];
   exitUnlocked: boolean;
@@ -323,11 +368,14 @@ export function applyHostSnapshot(
   const safeTotal = Math.max(0, totalPellets);
   return {
     roundId: snapshot.roundId,
+    level: snapshot.level,
+    poseEpoch: snapshot.poseEpoch,
     tick: snapshot.tick,
     status: snapshot.status,
     paused: snapshot.paused,
     player: { ...snapshot.player },
     finger: { ...snapshot.finger },
+    extras: { ...snapshot.extras },
     ghosts: snapshot.ghosts.map((g) => ({ ...g })),
     pelletsCollected: decodePelletsMask(snapshot.pelletsMask, safeTotal),
     exitUnlocked: snapshot.exitUnlocked,
@@ -372,6 +420,26 @@ function isValidVrInactiveReason(v: unknown): v is VrInactiveReason {
   return v === 'hidden' || v === 'pagehide' || v === 'xr_ended' || v === 'xr_hidden';
 }
 
+const GHOST_KINDS: readonly unknown[] = ['stalker', 'shy', 'crawler', 'electric', 'specter'];
+const BONUS_KIND_VALUES: readonly unknown[] = ['power', 'titan', 'xray', 'decoy', 'teleporter'];
+
+function isValidMarker(v: unknown): v is Record<string, unknown> {
+  return isObjectRecord(v) && isFiniteNumber(v.x) && isFiniteNumber(v.z) && isFiniteNumber(v.remaining);
+}
+
+function isValidExtras(v: unknown): v is SnapshotExtras {
+  return (
+    isObjectRecord(v) &&
+    (v.beacon === null || isValidMarker(v.beacon)) &&
+    (v.decoy === null || isValidMarker(v.decoy)) &&
+    (v.bonus === null || (isValidMarker(v.bonus) && BONUS_KIND_VALUES.includes(v.bonus.kind))) &&
+    (v.heldItem === null || v.heldItem === 'decoy' || v.heldItem === 'teleporter') &&
+    isFiniteNumber(v.power) &&
+    isFiniteNumber(v.titan) &&
+    isFiniteNumber(v.xray)
+  );
+}
+
 function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
   if (!isObjectRecord(parsed)) return false;
   if (parsed.v !== PROTOCOL_VERSION || parsed.t !== 's') return false;
@@ -380,6 +448,8 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     !isFiniteNumber(parsed.roundId) ||
     !Number.isInteger(parsed.roundId) ||
     parsed.roundId < 1 ||
+    !isFiniteNumber(parsed.level) ||
+    !isFiniteNumber(parsed.poseEpoch) ||
     !isFiniteNumber(parsed.tick) ||
     !isValidGameStatus(parsed.status) ||
     typeof parsed.paused !== 'boolean' ||
@@ -397,6 +467,8 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     !isFiniteNumber(parsed.finger.telegraphElapsed) ||
     !isFiniteNumber(parsed.finger.overheatRemaining) ||
     !isFiniteNumber(parsed.finger.energy) ||
+    !isFiniteNumber(parsed.finger.radius) ||
+    !isValidExtras(parsed.extras) ||
     !Array.isArray(parsed.ghosts) ||
     typeof parsed.pelletsMask !== 'string' ||
     !isFiniteNumber(parsed.pelletsTotal) ||
@@ -411,11 +483,12 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     if (
       !isObjectRecord(g) ||
       typeof g.id !== 'string' ||
-      (g.kind !== 'stalker' && g.kind !== 'shy') ||
+      !GHOST_KINDS.includes(g.kind) ||
       !isFiniteNumber(g.x) ||
       !isFiniteNumber(g.z) ||
       typeof g.pinned !== 'boolean' ||
-      typeof g.frozen !== 'boolean'
+      typeof g.frozen !== 'boolean' ||
+      typeof g.stunned !== 'boolean'
     ) {
       return false;
     }
@@ -440,6 +513,7 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
           !isFiniteNumber(parsed.y) ||
           !isFiniteNumber(parsed.yaw) ||
           !isFiniteNumber(parsed.standingHeight) ||
+          !isFiniteNumber(parsed.epoch) ||
           typeof parsed.crouching !== 'boolean'
         ) {
           return null;
@@ -487,6 +561,16 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
           !Number.isInteger(parsed.roundId) ||
           parsed.roundId < 1 ||
           !isValidVrInactiveReason(parsed.reason)
+        ) {
+          return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'use_item': {
+        if (
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          !isFiniteNumber(parsed.yaw)
         ) {
           return null;
         }

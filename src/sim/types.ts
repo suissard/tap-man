@@ -40,9 +40,12 @@ export interface FingerState {
   overheatRemaining: number;
   /** Jauge d'énergie [0, MAX_ENERGY]. */
   energy: number;
+  /** Rayon effectif (doublé par le Doigt Titanesque) ; `FINGER_RADIUS` par défaut. */
+  radius?: number;
 }
 
-export type FingerCommandType = 'down' | 'move' | 'up';
+/** `cancel` relâche le doigt sans jamais poser de balise (pause, perte de capture…). */
+export type FingerCommandType = 'down' | 'move' | 'up' | 'cancel';
 
 export interface FingerCommand {
   type: FingerCommandType;
@@ -73,6 +76,9 @@ export interface PlayerMoveInput {
   moveRight: number;
   yaw: number;
   headHeight: number;
+  /** Déplacement physique du casque dans la pièce sur cette frame (m, repère monde). */
+  physicalDx?: number;
+  physicalDz?: number;
 }
 
 export interface RemotePlayerPose {
@@ -84,7 +90,7 @@ export interface RemotePlayerPose {
   crouching: boolean;
 }
 
-export type GhostKind = 'stalker' | 'shy';
+export type GhostKind = 'stalker' | 'shy' | 'crawler' | 'electric' | 'specter';
 
 export interface GhostState {
   id: string;
@@ -95,6 +101,40 @@ export interface GhostState {
   pinned: boolean;
   /** Vrai si le Timide est dans le cône de vision du joueur VR. */
   frozen: boolean;
+  /** Temps restant d'étourdissement (écrasé ou aveuglé) : immobile et inoffensif. */
+  stunRemaining?: number;
+  /** Point de départ où le fantôme est renvoyé quand il est mangé. */
+  homeX?: number;
+  homeZ?: number;
+  /** Cible de patrouille courante de l'Électrique. */
+  patrolX?: number;
+  patrolZ?: number;
+  patrolStep?: number;
+}
+
+export type BonusKind = 'power' | 'titan' | 'xray' | 'decoy' | 'teleporter';
+/** Bonus conservés en main par le joueur VR jusqu'à leur utilisation. */
+export type HeldItemKind = 'decoy' | 'teleporter';
+
+export interface TimedMarker {
+  x: number;
+  z: number;
+  remaining: number;
+}
+
+/** Bonus, balise et effets temporaires. Toutes les durées sont en secondes restantes. */
+export interface ExtrasState {
+  beacon: TimedMarker | null;
+  decoy: TimedMarker | null;
+  bonus: (TimedMarker & { kind: BonusKind }) | null;
+  bonusCooldown: number;
+  bonusSpawnCount: number;
+  heldItem: HeldItemKind | null;
+  power: number;
+  titan: number;
+  xray: number;
+  /** Tactile mobile désactivé par une décharge de l'Électrique. */
+  touchDisabled: number;
 }
 
 export interface PelletState {
@@ -108,6 +148,13 @@ export type GameStatus = 'waiting' | 'ready' | 'playing' | 'victory' | 'defeat';
 export interface SimState {
   seed: number;
   roundId: number;
+  /** Niveau de difficulté (1 à MAX_LEVEL) : détermine les fantômes présents. */
+  level: number;
+  /**
+   * Incrémenté chaque fois que l'hôte impose une position au joueur (resynchronisation,
+   * téléporteur). Les poses portant une époque antérieure sont ignorées.
+   */
+  poseEpoch: number;
   tick: number;
   elapsedTime: number;
   status: GameStatus;
@@ -117,6 +164,7 @@ export interface SimState {
   ghosts: GhostState[];
   pellets: PelletState[];
   exitUnlocked: boolean;
+  extras: ExtrasState;
 }
 
 export type SimEvent =
@@ -124,6 +172,9 @@ export type SimEvent =
   | { type: 'exit_unlocked' }
   | { type: 'player_damaged'; lives: number; knockbackVx: number; knockbackVz: number; duration: number; invincibleSeconds: number }
   | { type: 'finger_changed'; phase: FingerPhase; x: number; z: number }
+  | { type: 'finger_shock' }
+  | { type: 'bonus_collected'; kind: BonusKind }
+  | { type: 'ghost_eaten'; ghostId: string }
   | { type: 'game_over'; status: 'victory' | 'defeat' };
 
 export interface Rng {
@@ -135,37 +186,5 @@ export interface Rng {
   shuffle: <T>(items: T[]) => T[];
 }
 
-/* ============================================================================
- * Points d'extension réservés au Jalon 3 (non implémentés aux jalons 1 et 2).
- * ============================================================================ */
-
-export type FutureGhostKind = 'crawler' | 'electric' | 'specter';
-
-export interface GhostBehaviorExtension {
-  readonly kind: FutureGhostKind;
-  readonly ignoresBarrierFinger?: boolean;
-  readonly visibleOnMobileMap: boolean;
-  step: (ghost: GhostState, state: SimState, dt: number) => void;
-}
-
-export interface BonusEffectHook {
-  readonly id: string;
-  readonly kind: 'power_pellet' | 'titan_finger' | 'flash_grenade' | 'xray_vision' | 'emergency_teleport';
-  readonly durationSeconds: number;
-  onActivate?: (state: SimState) => void;
-  onExpire?: (state: SimState) => void;
-}
-
-export interface MalusEffectHook {
-  readonly id: string;
-  readonly kind: 'ink_splatter' | 'glue_puddle' | 'cone_jamming';
-  readonly durationSeconds: number;
-  onActivate?: (state: SimState) => void;
-  onExpire?: (state: SimState) => void;
-}
-
-export interface BeaconMarkerHook {
-  readonly x: number;
-  readonly z: number;
-  readonly remainingSeconds: number;
-}
+/** Malus restant à développer (voir cahier des charges §4.2). */
+export type FutureMalusKind = 'ink_splatter' | 'glue_puddle' | 'cone_jamming';

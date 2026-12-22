@@ -40,6 +40,7 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
       yaw: -1.25,
       standingHeight: 1.7,
       crouching: true,
+      epoch: 3,
     };
     expect(decodeProtocolMessage(encodeProtocolMessage(pose))).toEqual(pose);
 

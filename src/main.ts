@@ -1,7 +1,6 @@
 import './style.css';
-import { MobileApp } from './mobile/MobileApp.ts';
+import { clearSavedGame } from './mobile/hostPersistence.ts';
 import { buildModeUrl, parseDesktopSessionFlag } from './sessionPolicy.ts';
-import { VrApp } from './vr/VrApp.ts';
 
 function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   const mobileHref = buildModeUrl('mobile', { desktopSession });
@@ -88,7 +87,7 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   toggle?.addEventListener('change', syncLinks);
 }
 
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
   if (!root) throw new Error('Conteneur #app introuvable.');
 
@@ -97,20 +96,27 @@ function bootstrap(): void {
   const code = params.get('code') ?? '';
   const desktopSession = parseDesktopSessionFlag(params);
 
+  // Chargement à la demande : le téléphone ne télécharge jamais Three.js.
   if (mode === 'mobile') {
+    const { MobileApp } = await import('./mobile/MobileApp.ts');
     new MobileApp(root, desktopSession);
     return;
   }
-  if (mode === 'sim') {
-    new VrApp(root, 'sim', code, desktopSession);
-    return;
-  }
-  if (mode === 'vr') {
-    new VrApp(root, 'vr', code, desktopSession);
+  if (mode === 'sim' || mode === 'vr') {
+    const { VrApp } = await import('./vr/VrApp.ts');
+    new VrApp(root, mode, code, desktopSession);
     return;
   }
 
+  // Repasser par l'accueil signifie vouloir une nouvelle salle.
+  clearSavedGame();
   renderLanding(root, desktopSession);
 }
 
-bootstrap();
+bootstrap().catch((err: unknown) => {
+  console.error(err);
+  const root = document.getElementById('app');
+  if (root) {
+    root.textContent = 'Le chargement du jeu a échoué. Vérifiez la connexion puis rechargez la page.';
+  }
+});

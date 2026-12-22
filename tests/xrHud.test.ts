@@ -297,6 +297,9 @@ describe('Rendu texte/canvas du HUD 3D (sans WebGL)', () => {
       gameOverOverlay: null,
       showReadyOverlay: false,
       isResuming: false,
+      exitUnlocked: false,
+      level: 1,
+      heldItem: null,
     };
     const data = deriveXrHudRenderData(view, {
       hostPaused: false,

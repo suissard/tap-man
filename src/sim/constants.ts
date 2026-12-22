@@ -46,3 +46,42 @@ export const MIN_GHOST_SPAWN_BFS_DISTANCE = 8;
 /** Alphabet sans caractères ambigus (I, O, 0, 1 exclus) pour les codes de salle à 4 caractères. */
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
+
+/* --- Resynchronisation hôte / client VR --- */
+/** Distance (m) que le client peut rattraper d'un coup : recul, coin coupé, gigue réseau. */
+export const POSE_BURST_METERS = 3.5;
+/** Durée de rejets consécutifs au-delà de laquelle l'hôte impose sa position au client. */
+export const POSE_CORRECTION_AFTER_MS = 400;
+
+/* --- Balise de guidage (tap rapide) --- */
+export const BEACON_TAP_MAX_SECONDS = 0.25;
+export const BEACON_DURATION_SECONDS = 3.0;
+
+/* --- Fantômes des niveaux 2 et 3 --- */
+export const MAX_LEVEL = 3;
+export const CRAWLER_SPEED_STRAIGHT = 3.6;
+export const CRAWLER_SPEED_TURN = 1.9;
+export const CRAWLER_CRUSH_RATIO = 0.7;
+export const CRAWLER_STUN_SECONDS = 3.0;
+export const ELECTRIC_SPEED = 2.6;
+export const ELECTRIC_SHOCK_SECONDS = 3.0;
+export const SPECTER_SPEED = 1.3;
+
+/* --- Bonus --- */
+export const BONUS_FIRST_SPAWN_SECONDS = 12;
+export const BONUS_RESPAWN_SECONDS = 15;
+export const BONUS_LIFETIME_SECONDS = 25;
+export const BONUS_PICKUP_RADIUS = 0.9;
+export const BONUS_MIN_PLAYER_CELLS = 4;
+export const POWER_SECONDS = 10;
+export const POWER_GHOST_SPEED_MULTIPLIER = 0.7;
+export const POWER_EAT_ENERGY = 15;
+export const TITAN_SECONDS = 10;
+export const TITAN_RADIUS_MULTIPLIER = 2;
+export const XRAY_SECONDS = 8;
+export const DECOY_SECONDS = 5;
+export const DECOY_THROW_RANGE = 6;
+export const DECOY_ATTRACT_RANGE = 10;
+export const DECOY_BLIND_RANGE = 6;
+export const DECOY_BLIND_SECONDS = 2.5;
+export const TELEPORT_MAX_CELLS = 3;

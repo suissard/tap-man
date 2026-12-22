@@ -1,10 +1,10 @@
 import {
   CROUCH_HEIGHT_RATIO,
   CROUCH_SPEED_MULTIPLIER,
-  FINGER_RADIUS,
   PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
 } from './constants.ts';
+import { getFingerRadius } from './finger.ts';
 import { resolveCircleWallCollision } from './maze.ts';
 import { getForwardVector, getRightVector, normalizeAngle } from './vision.ts';
 import type { FingerState, MazeData, PlayerMoveInput, PlayerState, Vec2 } from './types.ts';
@@ -31,7 +31,7 @@ export function resolveCircleFingerCollision(
 
   const dx = x - finger.x;
   const dz = z - finger.z;
-  const minDist = FINGER_RADIUS + radius;
+  const minDist = getFingerRadius(finger) + radius;
   const distSq = dx * dx + dz * dz;
 
   if (distSq >= minDist * minDist) {
@@ -53,6 +53,16 @@ export function resolveCircleFingerCollision(
     z: finger.z,
     blocked: true,
   };
+}
+
+/** Marge évitant de considérer « sous le doigt » un joueur simplement au contact du bord. */
+const UNDER_FINGER_MARGIN = 0.02;
+
+/** Vrai si le doigt actif s'est posé sur le joueur (et non : le joueur s'est avancé vers lui). */
+export function isPlayerUnderFinger(player: Vec2, finger: FingerState): boolean {
+  if (finger.phase !== 'active') return false;
+  const dist = Math.hypot(player.x - finger.x, player.z - finger.z);
+  return dist < getFingerRadius(finger) + PLAYER_RADIUS - UNDER_FINGER_MARGIN;
 }
 
 /**
@@ -87,6 +97,9 @@ export function stepPlayerKnockback(
  * - Réduit la vitesse de 40 % en posture accroupie.
  * - Empêche la traversée des murs.
  * - Bloque le joueur DEBOUT face au doigt actif, laisse le joueur ACCROUPI passer dessous.
+ * - Doigt posé directement sur un joueur debout : ralenti comme accroupi, jamais éjecté
+ *   (un déplacement imposé de la caméra rend malade en VR).
+ * - Le déplacement physique dans la pièce s'ajoute au joystick, avec les mêmes collisions.
  */
 export function stepPlayerMovement(
   player: PlayerState,
@@ -99,6 +112,10 @@ export function stepPlayerMovement(
   const yaw = normalizeAngle(input.yaw);
   const crouching = computeCrouchState(input.headHeight, player.standingHeight);
 
+  const underFinger = isPlayerUnderFinger(player, finger);
+  const physicalDx = Number.isFinite(input.physicalDx) ? (input.physicalDx ?? 0) : 0;
+  const physicalDz = Number.isFinite(input.physicalDz) ? (input.physicalDz ?? 0) : 0;
+
   let resolved: Vec2;
   let invincibleRemaining = Math.max(0, player.invincibleRemaining - safeDt);
   let knockbackRemaining = player.knockbackRemaining;
@@ -106,7 +123,7 @@ export function stepPlayerMovement(
   let knockbackVz = player.knockbackVz;
 
   if (knockbackRemaining > 0) {
-    const temp: PlayerState = { ...player };
+    const temp: PlayerState = { ...player, x: player.x + physicalDx, z: player.z + physicalDz };
     stepPlayerKnockback(temp, maze, safeDt);
     resolved = { x: temp.x, z: temp.z };
     invincibleRemaining = temp.invincibleRemaining;
@@ -122,19 +139,25 @@ export function stepPlayerMovement(
       rightAmt /= mag;
     }
 
-    const speed = PLAYER_WALK_SPEED * (crouching ? CROUCH_SPEED_MULTIPLIER : 1);
+    const speed = PLAYER_WALK_SPEED * (crouching || underFinger ? CROUCH_SPEED_MULTIPLIER : 1);
     const forward = getForwardVector(yaw);
     const right = getRightVector(yaw);
-    const nextX = player.x + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
-    const nextZ = player.z + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
+    const nextX =
+      player.x + physicalDx + (forward.x * forwardAmt + right.x * rightAmt) * speed * safeDt;
+    const nextZ =
+      player.z + physicalDz + (forward.z * forwardAmt + right.z * rightAmt) * speed * safeDt;
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
 
   // Un joueur accroupi passe sous le doigt géant ; un joueur debout est bloqué.
-  if (!crouching && finger.phase === 'active') {
+  if (!crouching && !underFinger && finger.phase === 'active') {
     const fingerRes = resolveCircleFingerCollision(resolved.x, resolved.z, PLAYER_RADIUS, finger);
     if (fingerRes.blocked) {
       resolved = resolveCircleWallCollision(fingerRes.x, fingerRes.z, PLAYER_RADIUS, maze);
+      if (isPlayerUnderFinger(resolved, finger)) {
+        // Coincé entre un mur et le doigt : le barrage tient, on reste sur place.
+        resolved = { x: player.x, z: player.z };
+      }
     }
   }
 

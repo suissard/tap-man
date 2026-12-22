@@ -3,6 +3,7 @@ import {
   ENERGY_IDLE_RECHARGE_PER_SEC,
   ENERGY_PELLET_RECHARGE,
   FINGER_OVERHEAT_SECONDS,
+  FINGER_RADIUS,
   FINGER_TELEGRAPH_SECONDS,
   MAX_ENERGY,
 } from './constants.ts';
@@ -16,11 +17,17 @@ export function createInitialFingerState(): FingerState {
     telegraphElapsed: 0,
     overheatRemaining: 0,
     energy: MAX_ENERGY,
+    radius: FINGER_RADIUS,
   };
 }
 
+/** Rayon effectif du doigt (doublé par le Doigt Titanesque). */
+export function getFingerRadius(finger: FingerState): number {
+  return finger.radius ?? FINGER_RADIUS;
+}
+
 /**
- * Applique une commande tactile du mobile (`down`, `move`, `up`).
+ * Applique une commande tactile du mobile (`down`, `move`, `up`, `cancel`).
  * Retourne vrai si la phase du doigt a changé.
  */
 export function applyFingerCommand(state: FingerState, command: FingerCommand): boolean {
@@ -45,7 +52,7 @@ export function applyFingerCommand(state: FingerState, command: FingerCommand): 
     return false;
   }
 
-  // command.type === 'up'
+  // command.type === 'up' | 'cancel'
   if (state.phase === 'telegraph' || state.phase === 'active') {
     state.phase = 'idle';
     state.telegraphElapsed = 0;
@@ -58,14 +65,17 @@ export function applyFingerCommand(state: FingerState, command: FingerCommand): 
 /**
  * Fait avancer le préavis (0,4 s), la consommation d'énergie, la surchauffe (4 s)
  * et la recharge passive très lente au repos.
+ * `freeEnergy` (Doigt Titanesque) suspend la consommation.
  * Retourne vrai si la phase a changé pendant ce pas.
  */
-export function stepFingerAndEnergy(state: FingerState, dt: number): boolean {
+export function stepFingerAndEnergy(state: FingerState, dt: number, freeEnergy = false): boolean {
   const safeDt = Math.max(0, dt);
   const prevPhase = state.phase;
 
   if (state.phase === 'telegraph' || state.phase === 'active') {
-    state.energy = Math.max(0, state.energy - ENERGY_DRAIN_PER_SEC * safeDt);
+    if (!freeEnergy) {
+      state.energy = Math.max(0, state.energy - ENERGY_DRAIN_PER_SEC * safeDt);
+    }
 
     if (state.energy <= 0) {
       state.energy = 0;
@@ -102,5 +112,9 @@ export function stepFingerAndEnergy(state: FingerState, dt: number): boolean {
 
 /** Recharge la jauge mobile lorsque le joueur VR ramasse une pastille. */
 export function rechargeEnergyFromPellet(state: FingerState): void {
-  state.energy = Math.min(MAX_ENERGY, state.energy + ENERGY_PELLET_RECHARGE);
+  addFingerEnergy(state, ENERGY_PELLET_RECHARGE);
+}
+
+export function addFingerEnergy(state: FingerState, amount: number): void {
+  state.energy = Math.min(MAX_ENERGY, state.energy + Math.max(0, amount));
 }

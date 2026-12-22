@@ -99,6 +99,7 @@ function createCanvas2DStub(): CanvasRenderingContext2D {
     closePath: noop,
     fillText: noop,
     setLineDash: noop,
+    drawImage: noop,
   } as unknown as CanvasRenderingContext2D;
 }
 

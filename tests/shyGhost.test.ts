@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createExtrasState } from '../src/sim/extras.ts';
 import { createInitialFingerState } from '../src/sim/finger.ts';
 import { stepGhosts } from '../src/sim/ghosts.ts';
 import { gridToWorld } from '../src/sim/maze.ts';
@@ -33,6 +34,8 @@ function makeShyState(maze: MazeData): SimState {
   return {
     seed: 1,
     roundId: 1,
+    level: 1,
+    poseEpoch: 0,
     tick: 0,
     elapsedTime: 0,
     status: 'playing',
@@ -54,6 +57,7 @@ function makeShyState(maze: MazeData): SimState {
     ghosts: [{ id: 'shy', kind: 'shy', x: shyPos.x, z: shyPos.z, pinned: false, frozen: false }],
     pellets: [],
     exitUnlocked: false,
+    extras: createExtrasState(),
   };
 }
 

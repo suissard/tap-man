@@ -11,10 +11,15 @@ import {
   type HostSnapshotPacket,
 } from '../net/protocol.ts';
 import {
+  BONUS_LABELS,
   FixedStepRunner,
   MAX_ENERGY,
+  MAX_FRAME_DT,
+  MAX_LEVEL,
+  MAX_LIVES,
   NETWORK_SYNC_INTERVAL,
-  applyRemotePlayerPose,
+  RemotePoseGate,
+  consumeHeldItem,
   createSimState,
   generateRoomCodeFromSeed,
   handleFingerCommand,
@@ -26,15 +31,19 @@ import {
   type SimState,
 } from '../sim/index.ts';
 import {
-  DESKTOP_SESSION_BANNER_TEXT,
   HostBackgroundGuard,
   VrInactivityGuard,
   buildModeUrl,
 } from '../sessionPolicy.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 import { PointerGestureController } from './PointerGestureController.ts';
+import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
+import { MOBILE_HELP_TEXT, renderMobileTemplate } from './mobileTemplate.ts';
 
 const DESKTOP_BG_TICK_INTERVAL_MS = 33;
+/** Un onglet masqué peut n'être réveillé qu'une fois par seconde : la simulation rattrape. */
+const DESKTOP_MAX_FRAME_DT = 1.1;
+const SAVE_INTERVAL_MS = 1000;
 
 function generateCryptoSeed(): number {
   const buf = new Uint32Array(1);
@@ -54,7 +63,10 @@ export class MobileApp {
   private readonly roomCode: string;
   private roundId = 1;
   private simState: SimState;
-  private readonly runner = new FixedStepRunner();
+  private readonly runner: FixedStepRunner;
+  private readonly poseGate = new RemotePoseGate();
+  private lastSavedAtMs = 0;
+  private lastHudSignature = '';
   private readonly poseSeqGuard = new SequenceGuard();
   private snapshotSeq = 0;
   private syncAccumulator = 0;
@@ -62,7 +74,6 @@ export class MobileApp {
   private peerConnected = false;
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
-  private lastPoseAtMs: number | null = null;
   private readonly desktopSession: boolean;
   private readonly bgGuard: HostBackgroundGuard;
   private readonly inactivityGuard: VrInactivityGuard;
@@ -77,6 +88,8 @@ export class MobileApp {
   private readonly statusBannerEl: HTMLElement;
   private readonly statusBannerTextEl: HTMLElement;
   private readonly resumeBtnEl: HTMLButtonElement;
+  private readonly levelEl: HTMLElement;
+  private readonly effectsEl: HTMLElement;
   private readonly livesEl: HTMLElement;
   private readonly pelletsEl: HTMLElement;
   private readonly energyFillEl: HTMLElement;
@@ -97,77 +110,36 @@ export class MobileApp {
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
     this.inactivityGuard = new VrInactivityGuard(desktopSession);
-    const initialSeed = generateCryptoSeed();
-    this.roomCode = generateRoomCodeFromSeed(initialSeed);
-    this.simState = createSimState(initialSeed, this.roundId);
+    this.runner = new FixedStepRunner(undefined, desktopSession ? DESKTOP_MAX_FRAME_DT : MAX_FRAME_DT);
+    // Après un rechargement de l'onglet, reprend la même salle et la même partie.
+    const saved = loadSavedGame();
+    if (saved) {
+      this.roomCode = saved.roomCode;
+      this.simState = saved.state;
+      this.roundId = saved.state.roundId;
+    } else {
+      const initialSeed = generateCryptoSeed();
+      this.roomCode = generateRoomCodeFromSeed(initialSeed);
+      this.simState = createSimState(initialSeed, this.roundId);
+    }
 
     const simUrl = buildModeUrl('sim', {
       code: this.roomCode,
       desktopSession: this.desktopSession,
       basePath: `${window.location.origin}${window.location.pathname}`,
     });
-    const desktopStripHtml = this.desktopSession
-      ? `<div class="desktop-session-strip" id="desktop-session-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
-      : '';
-
-    this.root.innerHTML = `
-      <div class="mobile-shell">
-        ${desktopStripHtml}
-        <div class="hud-bar">
-          <div class="hud-group">
-            <span class="room-code-pill" title="Code de salle">${this.roomCode}</span>
-            <button class="btn btn-small" id="btn-copy-code" type="button">Copier</button>
-            <a class="btn btn-small btn-primary" href="${simUrl}" target="_blank" rel="noopener">
-              Ouvrir simulateur VR
-            </a>
-            <span class="badge badge-warn" id="net-badge">En attente</span>
-          </div>
-          <div class="hud-group">
-            <span class="lives" id="hud-lives">❤️❤️❤️</span>
-            <span id="hud-pellets">Pastilles : 0/0</span>
-            <div class="energy-wrap">
-              <div class="energy-track"><div class="energy-fill" id="energy-fill"></div></div>
-              <span id="energy-text">100%</span>
-            </div>
-            <button class="btn btn-small" id="btn-restart" type="button">Rejouer</button>
-          </div>
-        </div>
-
-        <div class="mobile-stage">
-          <canvas class="mobile-canvas" id="mobile-canvas"></canvas>
-
-          <div class="banner hidden" id="mobile-banner">
-            <span id="mobile-banner-text"></span>
-            <button class="btn btn-small btn-primary hidden" id="btn-resume" type="button">
-              Reprendre la partie
-            </button>
-          </div>
-
-          <div class="overlay hidden" id="gameover-overlay">
-            <div class="modal">
-              <h2 id="gameover-title">Partie terminée</h2>
-              <p id="gameover-desc"></p>
-              <div class="row">
-                <button class="btn btn-primary" id="btn-restart-modal" type="button">
-                  Nouvelle partie
-                </button>
-                <a class="btn" href="./">Accueil</a>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="mobile-footer">
-          <span id="footer-info">Maintenez appuyé sur la carte pour poser le doigt géant (0,4 s de préavis).</span>
-          <span id="footer-diag">Canal : en attente · RTT : —</span>
-        </div>
-      </div>
-    `;
+    this.root.innerHTML = renderMobileTemplate({
+      roomCode: this.roomCode,
+      simUrl,
+      desktopSession: this.desktopSession,
+    });
 
     this.statusBadgeEl = this.mustEl('net-badge');
     this.statusBannerEl = this.mustEl('mobile-banner');
     this.statusBannerTextEl = this.mustEl('mobile-banner-text');
     this.resumeBtnEl = this.mustEl('btn-resume') as HTMLButtonElement;
+    this.levelEl = this.mustEl('hud-level');
+    this.effectsEl = this.mustEl('hud-effects');
     this.livesEl = this.mustEl('hud-lives');
     this.pelletsEl = this.mustEl('hud-pellets');
     this.energyFillEl = this.mustEl('energy-fill');
@@ -203,7 +175,7 @@ export class MobileApp {
         },
         onFingerCancel: () => {
           handleFingerCommand(this.simState, {
-            type: 'up',
+            type: 'cancel',
             x: this.simState.finger.x,
             z: this.simState.finger.z,
           });
@@ -217,7 +189,13 @@ export class MobileApp {
       this.footerInfoEl.textContent = `Code ${this.roomCode} copié dans le presse-papiers.`;
     });
     this.mustEl('btn-restart').addEventListener('click', () => this.restartGame());
-    this.mustEl('btn-restart-modal').addEventListener('click', () => this.restartGame());
+    this.mustEl('btn-restart-modal').addEventListener('click', () =>
+      this.restartGame(this.simState.status === 'victory' ? 1 : 0),
+    );
+    this.mustEl('btn-qr').addEventListener('click', () => void this.showQrCode());
+    this.mustEl('btn-qr-close').addEventListener('click', () =>
+      this.mustEl('qr-overlay').classList.add('hidden'),
+    );
     this.resumeBtnEl.addEventListener('click', () => this.resumeFromBackground());
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
@@ -231,7 +209,7 @@ export class MobileApp {
         this.networkErrorText = null;
         this.poseSeqGuard.reset();
         this.inactivityGuard.reset();
-        this.lastPoseAtMs = null;
+        this.poseGate.reset();
         markVrConnected(this.simState);
         this.sendWelcomeBundle();
         void this.requestWakeLock();
@@ -244,16 +222,14 @@ export class MobileApp {
         if (msg.t !== 'p') return;
         if (!this.poseSeqGuard.accept(msg.seq)) return;
         const nowMs = performance.now();
-        const dtSeconds =
-          this.lastPoseAtMs === null
-            ? NETWORK_SYNC_INTERVAL
-            : Math.max(NETWORK_SYNC_INTERVAL, Math.min(0.25, (nowMs - this.lastPoseAtMs) / 1000));
-        this.lastPoseAtMs = nowMs;
         this.inactivityGuard.onPoseReceived(nowMs);
-        applyRemotePlayerPose(this.simState, msg, dtSeconds);
+        const verdict = this.poseGate.submit(this.simState, msg, msg.epoch, nowMs);
+        // La nouvelle époque voyage dans le snapshot : le casque se replace dès sa réception.
+        if (verdict === 'corrected') this.sendSnapshotNow();
       },
       onReliableMessage: (msg) => {
         if (msg.t === 'hello') {
+          if (msg.code !== this.roomCode) return;
           this.peerConnected = true;
           markVrConnected(this.simState);
           this.sendWelcomeBundle();
@@ -265,11 +241,19 @@ export class MobileApp {
             const nowMs = performance.now();
             this.runner.reset();
             this.lastFrameMs = nowMs;
-            this.lastPoseAtMs = null;
+            this.poseGate.reset();
             this.inactivityGuard.onPlayingStarted(nowMs);
           }
           this.sendSnapshotNow();
           this.updateHud();
+          return;
+        }
+        if (msg.t === 'use_item') {
+          if (msg.roundId !== this.simState.roundId || this.pausedForBackground) return;
+          if (consumeHeldItem(this.simState, msg.yaw)) {
+            this.poseGate.reset();
+            this.sendSnapshotNow();
+          }
           return;
         }
         if (msg.t === 'vr_inactive') {
@@ -306,6 +290,7 @@ export class MobileApp {
     window.removeEventListener('blur', this.onWindowBlurBound);
     void this.wakeLock?.release?.().catch(() => {});
     this.session.leave();
+    clearSavedGame();
   }
 
   private mustEl(id: string): HTMLElement {
@@ -345,8 +330,24 @@ export class MobileApp {
     this.advanceSimulationAndSync(nowMs);
     this.renderer.render(this.simState, nowMs);
     this.updateHud();
+    if (nowMs - this.lastSavedAtMs >= SAVE_INTERVAL_MS) this.saveNow();
 
     this.rafId = requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private saveNow(): void {
+    this.lastSavedAtMs = performance.now();
+    saveGame(this.roomCode, this.simState);
+  }
+
+  private async showQrCode(): Promise<void> {
+    const url = buildModeUrl('vr', {
+      code: this.roomCode,
+      basePath: `${window.location.origin}${window.location.pathname}`,
+    });
+    const { renderSVG } = await import('uqr');
+    this.mustEl('qr-box').innerHTML = renderSVG(url, { border: 2 });
+    this.mustEl('qr-overlay').classList.remove('hidden');
   }
 
   private startBackgroundTicker(): void {
@@ -405,7 +406,7 @@ export class MobileApp {
   private resetGestureState(): void {
     this.gestureController.reset();
     handleFingerCommand(this.simState, {
-      type: 'up',
+      type: 'cancel',
       x: this.simState.finger.x,
       z: this.simState.finger.z,
     });
@@ -414,7 +415,7 @@ export class MobileApp {
   private handleVrPaused(): void {
     pauseSimForVrDisconnect(this.simState);
     this.resetGestureState();
-    this.lastPoseAtMs = null;
+    this.poseGate.reset();
     this.runner.reset();
     this.inactivityGuard.reset();
     this.updateStatusBanner();
@@ -456,6 +457,18 @@ export class MobileApp {
             navigator.vibrate?.([150, 60, 150]);
           }
           break;
+        case 'finger_shock':
+          // Le geste en cours est perdu : il faut reposer le doigt après la décharge.
+          this.gestureController.reset();
+          navigator.vibrate?.(600);
+          this.sendSnapshotNow();
+          break;
+        case 'bonus_collected':
+          navigator.vibrate?.(60);
+          break;
+        case 'ghost_eaten':
+          navigator.vibrate?.([40, 30, 40]);
+          break;
         case 'game_over':
           this.session.sendReliable(
             createGameOverEvent({
@@ -491,6 +504,7 @@ export class MobileApp {
   }
 
   private handlePageHide(): void {
+    this.saveNow();
     const transition = this.bgGuard.onPageHide();
     if (transition.shouldPauseNow) {
       this.applyBackgroundPauseEffects();
@@ -529,18 +543,20 @@ export class MobileApp {
     void this.requestWakeLock();
   }
 
-  private restartGame(): void {
+  /** Nouvelle manche ; `levelStep` vaut 1 pour passer au niveau suivant après une victoire. */
+  private restartGame(levelStep = 0): void {
     this.resetGestureState();
     const newSeed = generateCryptoSeed();
     this.roundId += 1;
-    this.simState = createSimState(newSeed, this.roundId);
+    const level = Math.min(MAX_LEVEL, this.simState.level + levelStep);
+    this.simState = createSimState(newSeed, this.roundId, level);
     if (this.peerConnected) {
       markVrConnected(this.simState);
     }
     this.bgGuard.resume();
     this.networkErrorText = null;
     this.inactivityGuard.reset();
-    this.lastPoseAtMs = null;
+    this.poseGate.reset();
     this.runner.reset();
     this.syncAccumulator = 0;
     this.poseSeqGuard.reset();
@@ -559,22 +575,34 @@ export class MobileApp {
   private updateHud(): void {
     const { player, pellets, finger, status } = this.simState;
     const collected = pellets.filter((p) => p.collected).length;
+    this.updateStatusBadge();
+    this.updateStatusBanner();
+
+    // Appelé à chaque image : n'écrit dans le DOM que si une valeur affichée a changé.
+    const effects = this.describeEffects();
+    const pct = Math.max(0, Math.min(100, Math.round((finger.energy / MAX_ENERGY) * 100)));
+    const signature = [
+      this.simState.level, player.lives, collected, this.simState.exitUnlocked, pct,
+      finger.phase, finger.overheatRemaining.toFixed(1), effects, status,
+    ].join('|');
+    if (signature === this.lastHudSignature) return;
+    this.lastHudSignature = signature;
+
+    this.levelEl.textContent = `Niveau ${this.simState.level}`;
+    this.effectsEl.textContent = effects;
+    this.effectsEl.classList.toggle('hidden', effects === '');
     this.livesEl.textContent =
-      '❤️'.repeat(Math.max(0, player.lives)) + '🖤'.repeat(Math.max(0, 3 - player.lives));
+      '❤️'.repeat(Math.max(0, player.lives)) + '🖤'.repeat(Math.max(0, MAX_LIVES - player.lives));
     this.pelletsEl.textContent = this.simState.exitUnlocked
       ? `Sortie ouverte ! (${collected}/${pellets.length})`
       : `Pastilles : ${collected}/${pellets.length}`;
 
-    const pct = Math.max(0, Math.min(100, Math.round((finger.energy / MAX_ENERGY) * 100)));
     this.energyFillEl.style.width = `${pct}%`;
     this.energyFillEl.classList.toggle('overheated', finger.phase === 'overheated');
     this.energyTextEl.textContent =
       finger.phase === 'overheated'
         ? `Surchauffe ${finger.overheatRemaining.toFixed(1)}s`
         : `${pct}%`;
-
-    this.updateStatusBadge();
-    this.updateStatusBanner();
 
     if (status === 'victory' || status === 'defeat') {
       this.gameOverOverlayEl.classList.remove('hidden');
@@ -583,9 +611,27 @@ export class MobileApp {
         status === 'victory'
           ? 'Le joueur VR a ramassé toutes les pastilles et atteint la sortie !'
           : 'Le joueur VR a perdu ses 3 vies face aux fantômes.';
+      this.mustEl('btn-restart-modal').textContent =
+        status === 'victory' && this.simState.level < MAX_LEVEL
+          ? `Niveau ${this.simState.level + 1}`
+          : 'Rejouer ce niveau';
     } else {
       this.gameOverOverlayEl.classList.add('hidden');
     }
+  }
+
+  private describeEffects(): string {
+    const { extras } = this.simState;
+    const parts: string[] = [];
+    if (extras.touchDisabled > 0) {
+      parts.push(`⚡ Tactile coupé ${Math.ceil(extras.touchDisabled)} s`);
+    }
+    for (const kind of ['power', 'titan', 'xray'] as const) {
+      if (extras[kind] > 0) parts.push(`${BONUS_LABELS[kind]} ${Math.ceil(extras[kind])} s`);
+    }
+    if (extras.heldItem) parts.push(`Coureur : ${BONUS_LABELS[extras.heldItem]}`);
+    if (extras.bonus) parts.push(`Bonus : ${BONUS_LABELS[extras.bonus.kind]}`);
+    return parts.join(' · ');
   }
 
   private updateStatusBadge(): void {
@@ -645,6 +691,8 @@ export class MobileApp {
   }
 
   private updateDiagnostics(diag: PeerDiagnostics): void {
+    // Un relais qui finit par répondre efface l'erreur affichée pendant l'attente.
+    if (diag.status !== 'error') this.networkErrorText = null;
     this.updateStatusBadge();
 
     const rttLabel = diag.rttMs !== null ? `${diag.rttMs} ms` : '—';
@@ -658,8 +706,7 @@ export class MobileApp {
     if (diag.status !== 'connected' && !this.pausedForBackground) {
       this.footerInfoEl.textContent = diag.detail;
     } else if (!this.pausedForBackground) {
-      this.footerInfoEl.textContent =
-        'Maintenez appuyé sur la carte pour poser le doigt géant (0,4 s de préavis).';
+      this.footerInfoEl.textContent = MOBILE_HELP_TEXT;
     }
   }
 

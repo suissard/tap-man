@@ -1,5 +1,6 @@
 import { PLAYER_RADIUS, PLAYER_WALK_SPEED } from './constants.ts';
-import { clampToPlayableArea, isWallAtWorld, resolveCircleWallCollision } from './maze.ts';
+import { clampToPlayableArea, isWallAtWorld, resolveCircleWallCollision, worldToGrid } from './maze.ts';
+import { findShortestPath } from './pathfinding.ts';
 import { computeCrouchState } from './player.ts';
 import { normalizeAngle } from './vision.ts';
 import type { MazeData, PlayerState, RemotePlayerPose } from './types.ts';
@@ -68,11 +69,33 @@ export function segmentCrossesWall(
 }
 
 /**
+ * Longueur minimale du trajet praticable entre deux points séparés par un mur,
+ * ou `Infinity` si la destination est inaccessible.
+ */
+function minimumWalkDistance(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  maze: MazeData,
+): number {
+  const path = findShortestPath(
+    maze,
+    worldToGrid(fromX, fromZ, maze.cellSize),
+    worldToGrid(toX, toZ, maze.cellSize),
+  );
+  if (path.length === 0) return Number.POSITIVE_INFINITY;
+  return Math.max(Math.hypot(toX - fromX, toZ - fromZ), (path.length - 2) * maze.cellSize);
+}
+
+/**
  * Valide côté hôte une pose transmise par le client VR :
  * 1. Rejette toute valeur non finie ou `dtSeconds < 0`.
  * 2. Clamp la position dans la zone jouable (`clampToPlayableArea`).
  * 3. Applique le plafond de vitesse `PLAYER_WALK_SPEED * 1.5 * dt`.
  * 4. Vérifie que le segment ne traverse aucun mur puis résout les contacts locaux.
+ *    Avec `maxDistance` (voir `RemotePoseGate`), un détour praticable assez court est accepté :
+ *    après une coupure réseau, le joueur a pu légitimement tourner un coin.
  * 5. Recalcule `crouching` avec `computeCrouchState` au lieu de faire confiance au booléen reçu.
  */
 export function acceptRemotePose(
@@ -80,6 +103,7 @@ export function acceptRemotePose(
   pose: RemotePlayerPose,
   dtSeconds: number,
   maze: MazeData,
+  maxDistance?: number,
 ): AcceptedPoseResult {
   const reject = (): AcceptedPoseResult => ({
     accepted: false,
@@ -104,14 +128,19 @@ export function acceptRemotePose(
   }
 
   const clamped = clampToPlayableArea(pose.x, pose.z, PLAYER_RADIUS, maze);
-  const maxDist = PLAYER_WALK_SPEED * REMOTE_POSE_SPEED_TOLERANCE * dtSeconds;
+  const maxDist = maxDistance ?? PLAYER_WALK_SPEED * REMOTE_POSE_SPEED_TOLERANCE * dtSeconds;
   const dist = Math.hypot(clamped.x - previous.x, clamped.z - previous.z);
   if (dist > maxDist + 1e-6) {
     return reject();
   }
 
   if (segmentCrossesWall(previous.x, previous.z, clamped.x, clamped.z, maze)) {
-    return reject();
+    if (
+      maxDistance === undefined ||
+      minimumWalkDistance(previous.x, previous.z, clamped.x, clamped.z, maze) > maxDistance
+    ) {
+      return reject();
+    }
   }
 
   const resolved = resolveCircleWallCollision(clamped.x, clamped.z, PLAYER_RADIUS, maze);

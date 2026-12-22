@@ -300,7 +300,7 @@ export function deriveXrHudRenderData(
     maxLives: opts.maxLives ?? 3,
     pelletsCollected: view.pelletsCollected,
     pelletsTotal: view.pelletsTotal,
-    exitUnlocked: view.pelletsText.startsWith('Sortie ouverte'),
+    exitUnlocked: view.exitUnlocked,
     statusLabel: view.statusLabel,
     statusTone,
     crouching: opts.crouching,

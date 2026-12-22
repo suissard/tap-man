@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createExtrasState } from '../src/sim/extras.ts';
 import { DEFAULT_STANDING_HEIGHT, INVINCIBILITY_SECONDS, MAX_LIVES } from '../src/sim/constants.ts';
 import { createSimState, markVrConnected, markVrReady, stepSimulation } from '../src/sim/engine.ts';
 import { createInitialFingerState } from '../src/sim/finger.ts';
@@ -31,6 +32,8 @@ function makeOpenArenaState(): SimState {
   return {
     seed: 1,
     roundId: 1,
+    level: 1,
+    poseEpoch: 0,
     tick: 0,
     elapsedTime: 0,
     status: 'playing',
@@ -55,6 +58,7 @@ function makeOpenArenaState(): SimState {
     ],
     pellets: [],
     exitUnlocked: false,
+    extras: createExtrasState(),
   };
 }
 

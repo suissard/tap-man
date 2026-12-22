@@ -27,10 +27,10 @@ Ce document recense la **source de vérité unique** pour chaque mécanique part
   - Valide chaque pose entrante par `acceptRemotePose` dans cet ordre strict :
     1. Rejet des coordonnées non finies (`NaN`, `±Infinity`) ou `dtSeconds < 0`.
     2. Clamp dans la zone jouable (`clampToPlayableArea`, exception explicite si une cellule de sortie praticable se trouve sur une bordure).
-    3. Plafond de vitesse `PLAYER_WALK_SPEED * 1.5 * dt` (`REMOTE_POSE_SPEED_TOLERANCE = 1.5` pour absorber la gigue réseau).
+    3. Plafond de distance fourni par `RemotePoseGate` (vitesse de marche × `1.5`, avec rattrapage limité à `3,5 m` après une coupure ; voir `docs/architecture.md` §7).
     4. Balayage anti-téléportation `segmentCrossesWall` (pas de `PLAYER_RADIUS * 0.5 = 0,175 m` s'appuyant sur `isWallAtWorld`) suivi de `resolveCircleWallCollision`.
     5. Recalcul serveur de `crouching` par `computeCrouchState(clampedY, clampedStandingHeight)` avec `y ∈ [0.2, 2.6]` et `standingHeight ∈ [0.8, 2.4]`.
-  - En cas de refus, conserve la dernière position valide sans figer la simulation.
+  - En cas de refus, conserve la dernière position valide ; après `400 ms` de refus continus, impose sa position au client via `poseEpoch`.
   - Fait avancer la minuterie d'invincibilité et le recul post-impact via `stepPlayerKnockback` (source unique partagée avec `stepPlayerMovement`), sans dupliquer l'intégration de déplacement joueur.
 
 ---

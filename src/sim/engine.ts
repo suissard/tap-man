@@ -1,5 +1,7 @@
 import {
+  BEACON_TAP_MAX_SECONDS,
   DEFAULT_STANDING_HEIGHT,
+  ENERGY_DRAIN_PER_SEC,
   EXIT_TRIGGER_RADIUS,
   FIXED_DT,
   GHOST_RADIUS,
@@ -7,34 +9,66 @@ import {
   KNOCKBACK_DURATION,
   KNOCKBACK_SPEED,
   MAX_FRAME_DT,
+  MAX_LEVEL,
   MAX_LIVES,
   NETWORK_SYNC_INTERVAL,
   PELLET_PICKUP_RADIUS,
   PLAYER_RADIUS,
+  POWER_EAT_ENERGY,
 } from './constants.ts';
-import { applyFingerCommand, createInitialFingerState, rechargeEnergyFromPellet, stepFingerAndEnergy } from './finger.ts';
-import { stepGhosts } from './ghosts.ts';
-import { generateMaze, gridToWorld, isWallAtCell, worldToGrid } from './maze.ts';
+import { createExtrasState, placeBeacon, stepExtras } from './extras.ts';
+import {
+  addFingerEnergy,
+  applyFingerCommand,
+  createInitialFingerState,
+  rechargeEnergyFromPellet,
+  stepFingerAndEnergy,
+} from './finger.ts';
+import { LEVEL_GHOSTS, applyElectricShock, applyFingerImpact, stepGhosts } from './ghosts.ts';
+import {
+  generateMaze,
+  gridToWorld,
+  isWallAtCell,
+  pickExtraGhostSpawns,
+  worldToGrid,
+} from './maze.ts';
 import { stepPlayerKnockback, stepPlayerMovement } from './player.ts';
 import { acceptRemotePose } from './poseValidation.ts';
 import type {
   FingerCommand,
+  GhostState,
+  MazeData,
   PlayerMoveInput,
   RemotePlayerPose,
   SimEvent,
   SimState,
 } from './types.ts';
+import { hasLineOfSight } from './vision.ts';
+
+function createGhosts(maze: MazeData, level: number): GhostState[] {
+  const kinds = LEVEL_GHOSTS[level - 1] ?? [];
+  const extraCells = pickExtraGhostSpawns(maze, Math.max(0, kinds.length - 2));
+  return kinds.map((kind) => {
+    const cell =
+      kind === 'stalker' || kind === 'shy'
+        ? maze.ghostSpawns[kind]
+        : (extraCells.shift() ?? maze.ghostSpawns.stalker);
+    const { x, z } = gridToWorld(cell.col, cell.row, maze.cellSize);
+    return { id: kind, kind, x, z, pinned: false, frozen: false, homeX: x, homeZ: z };
+  });
+}
 
 /** Crée un état de simulation initial déterministe en attente du joueur VR. */
-export function createSimState(seed: number, roundId = 1): SimState {
+export function createSimState(seed: number, roundId = 1, level = 1): SimState {
   const maze = generateMaze(seed);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
-  const stalkerPos = gridToWorld(maze.ghostSpawns.stalker.col, maze.ghostSpawns.stalker.row, maze.cellSize);
-  const shyPos = gridToWorld(maze.ghostSpawns.shy.col, maze.ghostSpawns.shy.row, maze.cellSize);
+  const safeLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
 
   return {
     seed: maze.seed,
     roundId: Math.max(1, Math.floor(roundId)),
+    level: safeLevel,
+    poseEpoch: 0,
     tick: 0,
     elapsedTime: 0,
     status: 'waiting',
@@ -53,15 +87,13 @@ export function createSimState(seed: number, roundId = 1): SimState {
       knockbackVz: 0,
     },
     finger: createInitialFingerState(),
-    ghosts: [
-      { id: 'stalker', kind: 'stalker', x: stalkerPos.x, z: stalkerPos.z, pinned: false, frozen: false },
-      { id: 'shy', kind: 'shy', x: shyPos.x, z: shyPos.z, pinned: false, frozen: false },
-    ],
+    ghosts: createGhosts(maze, safeLevel),
     pellets: maze.pelletCells.map((cell) => {
       const pos = gridToWorld(cell.col, cell.row, maze.cellSize);
       return { x: pos.x, z: pos.z, collected: false };
     }),
     exitUnlocked: false,
+    extras: createExtrasState(),
   };
 }
 
@@ -93,22 +125,47 @@ export function pauseSimForVrDisconnect(state: SimState): boolean {
   return true;
 }
 
-/** Applique une commande du doigt géant dans l'état hôte (rejette les murs sur down/move). */
+/**
+ * Applique une commande du doigt géant dans l'état hôte (rejette les murs sur down/move).
+ * - Relâcher pendant un préavis très court (`up`) pose une balise et rembourse l'énergie.
+ * - Glisser un doigt actif par-dessus un mur relance le préavis : pas d'apparition surprise.
+ */
 export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEvent | null {
   if (state.status !== 'playing') return null;
+  const { finger } = state;
+  const changedEvent = (): SimEvent => ({
+    type: 'finger_changed',
+    phase: finger.phase,
+    x: finger.x,
+    z: finger.z,
+  });
+
   if (cmd.type === 'down' || cmd.type === 'move') {
     if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.z)) return null;
     const cell = worldToGrid(cmd.x, cmd.z, state.maze.cellSize);
     if (isWallAtCell(state.maze, cell.col, cell.row)) return null;
   }
-  const changed = applyFingerCommand(state.finger, cmd);
-  if (!changed) return null;
-  return {
-    type: 'finger_changed',
-    phase: state.finger.phase,
-    x: state.finger.x,
-    z: state.finger.z,
-  };
+  if (cmd.type === 'down' && state.extras.touchDisabled > 0) return null;
+
+  if (cmd.type === 'move' && finger.phase === 'active' && !hasLineOfSight(state.maze, finger, cmd)) {
+    applyFingerCommand(finger, cmd);
+    finger.phase = 'telegraph';
+    finger.telegraphElapsed = 0;
+    return changedEvent();
+  }
+
+  const isTap =
+    cmd.type === 'up' &&
+    finger.phase === 'telegraph' &&
+    finger.telegraphElapsed <= BEACON_TAP_MAX_SECONDS;
+  if (isTap) {
+    if (state.extras.titan <= 0) {
+      addFingerEnergy(finger, finger.telegraphElapsed * ENERGY_DRAIN_PER_SEC);
+    }
+    placeBeacon(state, finger.x, finger.z);
+  }
+
+  return applyFingerCommand(finger, cmd) ? changedEvent() : null;
 }
 
 /** Valide et applique la pose joueur transmise par le client VR. */
@@ -152,8 +209,11 @@ export function stepSimulation(
     stepPlayerKnockback(state.player, state.maze, safeDt);
   }
 
-  const fingerChanged = stepFingerAndEnergy(state.finger, safeDt);
+  events.push(...stepExtras(state, safeDt));
+
+  const fingerChanged = stepFingerAndEnergy(state.finger, safeDt, state.extras.titan > 0);
   if (fingerChanged) {
+    if (state.finger.phase === 'active') applyFingerImpact(state);
     events.push({
       type: 'finger_changed',
       phase: state.finger.phase,
@@ -163,15 +223,14 @@ export function stepSimulation(
   }
 
   stepGhosts(state, safeDt);
+  const shock = applyElectricShock(state);
+  if (shock) events.push(shock);
 
   // Ramassage des pastilles.
-  let collectedCount = 0;
+  let collectedCount = state.pellets.filter((p) => p.collected).length;
   for (let i = 0; i < state.pellets.length; i += 1) {
     const pellet = state.pellets[i] as { x: number; z: number; collected: boolean };
-    if (pellet.collected) {
-      collectedCount += 1;
-      continue;
-    }
+    if (pellet.collected) continue;
     const dist = Math.hypot(state.player.x - pellet.x, state.player.z - pellet.z);
     if (dist <= PELLET_PICKUP_RADIUS) {
       pellet.collected = true;
@@ -203,9 +262,23 @@ export function stepSimulation(
     }
   }
 
-  // Collision fantômes ↔ joueur : -1 vie, invincibilité 2 s, recul.
+  // Super-Gomme : un fantôme touché retourne à son point de départ et recharge le mobile.
+  if (state.extras.power > 0) {
+    for (const ghost of state.ghosts) {
+      const dist = Math.hypot(state.player.x - ghost.x, state.player.z - ghost.z);
+      if (dist >= PLAYER_RADIUS + GHOST_RADIUS) continue;
+      ghost.x = ghost.homeX ?? ghost.x;
+      ghost.z = ghost.homeZ ?? ghost.z;
+      addFingerEnergy(state.finger, POWER_EAT_ENERGY);
+      events.push({ type: 'ghost_eaten', ghostId: ghost.id });
+    }
+    return events;
+  }
+
+  // Collision fantômes ↔ joueur : -1 vie, invincibilité 2 s, recul (sauf fantôme étourdi).
   if (state.player.invincibleRemaining <= 0) {
     for (const ghost of state.ghosts) {
+      if ((ghost.stunRemaining ?? 0) > 0) continue;
       const dx = state.player.x - ghost.x;
       const dz = state.player.z - ghost.z;
       const dist = Math.hypot(dx, dz);

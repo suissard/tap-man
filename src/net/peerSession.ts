@@ -35,18 +35,42 @@ export interface PeerSessionCallbacks {
   onError?: (message: string) => void;
 }
 
-const APP_ID = 'tap-man.finger-maze.v1';
+const APP_ID = 'tap-man.finger-maze.v2';
 const UNRELIABLE_DC_ID = 100;
 const UNRELIABLE_DC_LABEL = 'tapman-realtime';
 const RELAY_TIMEOUT_MS = 10000;
 const PEER_TIMEOUT_MS = 18000;
 
-const ICE_CONFIG: RTCConfiguration = {
-  iceServers: [
+export interface TurnEnv {
+  VITE_TURN_URL?: string;
+  VITE_TURN_USERNAME?: string;
+  VITE_TURN_CREDENTIAL?: string;
+}
+
+/**
+ * STUN publics, plus un serveur TURN facultatif fourni au build (`VITE_TURN_*`) pour les
+ * réseaux où la connexion directe est impossible (NAT strict, certains réseaux 4G/5G).
+ * Ces valeurs finissent dans le JavaScript public : utiliser des identifiants limités.
+ */
+export function buildIceConfig(env: TurnEnv): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+  ];
+  const urls = (env.VITE_TURN_URL ?? '').split(',').map((u) => u.trim()).filter(Boolean);
+  if (urls.length > 0) {
+    iceServers.push({
+      urls,
+      username: env.VITE_TURN_USERNAME ?? '',
+      credential: env.VITE_TURN_CREDENTIAL ?? '',
+    });
+  }
+  return { iceServers };
+}
+
+const ICE_CONFIG = buildIceConfig(
+  (import.meta as unknown as { env?: TurnEnv }).env ?? {},
+);
 
 /**
  * Session P2P WebRTC sans backend basée sur Trystero (relais Nostr publics).
@@ -70,6 +94,7 @@ export class PeerSession {
   private rttMs: number | null = null;
   private pingSeq = 0;
   private disposed = false;
+  private relayTimedOut = false;
 
   private relayPollTimer: number | null = null;
   private relayTimeoutTimer: number | null = null;
@@ -145,6 +170,7 @@ export class PeerSession {
       room.onPeerJoin(({ peerId }) => {
         if (this.disposed) return;
         this.clearPeerTimeout();
+        this.relayTimedOut = false;
         this.activePeerId = peerId;
         this.setStatus('handshaking', 'Pair détecté, ouverture des canaux P2P…');
         this.setupUnreliableChannel(peerId);
@@ -331,7 +357,8 @@ export class PeerSession {
     this.relayPollTimer = window.setInterval(() => {
       if (this.disposed || this.activePeerId) return;
       const { open, total } = this.countRelays();
-      if (open > 0 && this.status === 'connecting_relay') {
+      if (open > 0 && (this.status === 'connecting_relay' || this.relayTimedOut)) {
+        this.relayTimedOut = false;
         this.clearRelayTimeout();
         this.setStatus(
           'waiting_peer',
@@ -349,6 +376,7 @@ export class PeerSession {
       if (this.disposed || this.activePeerId) return;
       const { open } = this.countRelays();
       if (open === 0 && this.status === 'connecting_relay') {
+        this.relayTimedOut = true;
         this.reportError(
           'Aucun relais public de signalisation ne répond après 10 s. Vérifiez votre accès réseau ou réessayez.',
         );

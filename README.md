@@ -12,8 +12,12 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-21-fix-demarrage.md`](docs/comptes-rendus/2026-12-21-fix-demarrage.md)
 - [`docs/comptes-rendus/2026-12-21-test-deux-onglets.md`](docs/comptes-rendus/2026-12-21-test-deux-onglets.md)
 - [`docs/comptes-rendus/2026-12-21-fix-inactivite.md`](docs/comptes-rendus/2026-12-21-fix-inactivite.md)
+- [`docs/comptes-rendus/2026-12-21-mecaniques-communes.md`](docs/comptes-rendus/2026-12-21-mecaniques-communes.md)
+- [`docs/comptes-rendus/2026-12-22-testabilite.md`](docs/comptes-rendus/2026-12-22-testabilite.md)
+- [`docs/comptes-rendus/2026-12-22-hud-immersif.md`](docs/comptes-rendus/2026-12-22-hud-immersif.md)
+- [`docs/comptes-rendus/2026-12-22-audit-corrections.md`](docs/comptes-rendus/2026-12-22-audit-corrections.md)
 
-## État (Jalons 1 et 2)
+## État
 
 Fonctionnalités implémentées dans ce périmètre :
 - Appairage P2P sans backend via **Trystero** (relais Nostr publics) avec **code de salle à 4 caractères**.
@@ -25,9 +29,17 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Pastilles** synchronisées + déblocage de la sortie après collecte complète.
 - **Jauge d'énergie mobile** (consommation au maintien, recharge par pastille + recharge très lente au repos, surchauffe de `4 s`).
 - **Vies** (`3` vies, invincibilité `2 s` et recul au contact d'un fantôme).
-- **Deux fantômes** : **Le Traqueur** (poursuite par plus court chemin BFS, bloqué par le doigt) et **Le Timide** (très rapide hors cône, figé dès qu'il est observé, insensible au doigt tant qu'il est figé).
+- **Trois niveaux** (« Niveau suivant » après une victoire) et **cinq fantômes** :
+  - niveau 1 : **Traqueur** (plus court chemin, bloqué par le doigt) et **Timide** (rapide hors du regard, figé dès qu'il est observé) ;
+  - niveau 2 : **Rampant** (passe sous le barrage, un appui direct l'écrase) et **Électrique** (le toucher coupe le tactile `3 s`) ;
+  - niveau 3 : **Spectre** (traverse les murs, simple grésillement sur la carte mobile).
+- **Balise de guidage** : un tap bref sur la carte, visible et audible `3 s` en VR.
+- **Bonus** : Super-Gomme, Doigt Titanesque, Vision Rayon-X, Grenade leurre, Téléporteur d'urgence.
+- **Audio spatialisé** synthétisé (aucun fichier son) et vibrations des manettes.
+- **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
+- **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
 
-Hors périmètre (réservés au jalon 3, points d'extension préparés dans `src/sim/types.ts`) : Rampant, Électrique, Spectre, bonus, malus (encre, glu, brouillage), audio spatialisé, chat vocal, niveaux multiples.
+Non implémenté : malus (encre, glu, brouillage) et chat vocal.
 
 ## Prérequis et commandes
 
@@ -37,7 +49,7 @@ Hors périmètre (réservés au jalon 3, points d'extension préparés dans `src
 npm install      # Installer les dépendances
 npm run dev      # Lancer le serveur de développement Vite
 npm run lint     # Vérifier le code avec ESLint (règles strictes + interdiction Math.random/Three.js dans src/sim)
-npm test         # Exécuter la suite Vitest (10 fichiers, 34 tests unitaires)
+npm test         # Exécuter la suite Vitest (unitaires et intégration hôte ↔ client)
 npm run build    # Vérifier les types (tsc --noEmit) et générer le build 100 % statique dans dist/
 npm run preview  # Prévisualiser le build statique dist/
 ```
@@ -86,7 +98,9 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
 - **Regarder** : cliquer dans la scène (verrouillage souris / PointerLock) ou cliquer-glisser. Les flèches `←` / `→` pivotent également la vue en secours.
 - **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, permet de passer sous le doigt géant avec vitesse `-40 %`).
 - **Recalibrer** : touche `K`.
-- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant.
+- **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
+- **Couper / remettre le son** : touche `M`.
+- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; un clic bref pose une balise.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
 
@@ -102,8 +116,13 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
 4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=vr` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
-5. Se tenir droit et appuyer sur la **gâchette** (ou le bouton **Calibrer**) pour enregistrer la taille de référence debout.
+5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la gâchette utilise l'objet tenu et le **clic du joystick** recalibre.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.
    - Verrouiller brièvement l'écran du smartphone ⇒ la partie se met bien en pause sur les deux appareils.
    - En session WebXR active, une perte de focus de l'onglet navigateur ne met **pas** la partie en pause ; le retrait/mise en veille du casque (`xrSession.visibilityState === 'hidden'`) ou la sortie de la session VR (`end`) met bien la partie en pause.
+
+## Déploiement et réseau
+
+- **GitHub Pages** : le workflow `deploy.yml` est inactif par défaut. Pour l'activer : **Settings → Pages → Source : GitHub Actions**, puis créer la variable de dépôt `DEPLOY_PAGES` = `true`.
+- **TURN (facultatif)** : sans lui, la connexion échoue derrière certains réseaux (NAT strict, 4G/5G). Renseigner au build `VITE_TURN_URL` (plusieurs URL séparées par des virgules), `VITE_TURN_USERNAME` et `VITE_TURN_CREDENTIAL`. **Ces valeurs sont lisibles dans le JavaScript public** : n'utiliser que des identifiants limités et révocables.

@@ -37,6 +37,11 @@ input {
   font: inherit;
 }
 
+/* Doit l'emporter sur tout `display` défini par un composant (.btn, .overlay, .banner…). */
+.hidden {
+  display: none !important;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -475,10 +480,6 @@ input {
   z-index: 20;
 }
 
-.overlay.hidden {
-  display: none;
-}
-
 .modal {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -561,10 +562,6 @@ input {
   color: #ffe4e6;
 }
 
-.banner.hidden {
-  display: none;
-}
-
 .row {
   display: flex;
   gap: 0.6rem;
@@ -592,4 +589,18 @@ input {
   height: 1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+}
+
+.qr-box {
+  align-self: center;
+  width: min(240px, 60vw);
+  background: #fff;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.qr-box svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }

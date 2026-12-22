@@ -277,6 +277,43 @@ export function generateMaze(
 }
 
 /**
+ * Choisit de façon déterministe `count` cellules de départ pour les fantômes des niveaux
+ * supérieurs : loin du joueur (BFS), puis les plus éloignées possible des autres fantômes.
+ */
+export function pickExtraGhostSpawns(maze: MazeData, count: number): GridCell[] {
+  const dist = computeDistanceMap(maze.cells, maze.cols, maze.rows, maze.playerSpawn);
+  const taken: GridCell[] = [maze.ghostSpawns.stalker, maze.ghostSpawns.shy, maze.exitCell];
+  const far: GridCell[] = [];
+  const any: GridCell[] = [];
+  for (let row = 1; row < maze.rows - 1; row += 1) {
+    for (let col = 1; col < maze.cols - 1; col += 1) {
+      const d = dist[cellIndex(col, row, maze.cols)] ?? -1;
+      if (d <= 0) continue;
+      any.push({ col, row });
+      if (d >= MIN_GHOST_SPAWN_BFS_DISTANCE) far.push({ col, row });
+    }
+  }
+  const pool = far.length > 0 ? far : any;
+  const picked: GridCell[] = [];
+  for (let i = 0; i < count; i += 1) {
+    let best = pool[0] ?? maze.ghostSpawns.stalker;
+    let bestScore = -1;
+    for (const cell of pool) {
+      const score = Math.min(
+        ...taken.map((t) => Math.abs(t.col - cell.col) + Math.abs(t.row - cell.row)),
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        best = cell;
+      }
+    }
+    picked.push(best);
+    taken.push(best);
+  }
+  return picked;
+}
+
+/**
  * Borne une position monde dans la zone jouable intérieure du labyrinthe.
  * Si le labyrinthe est plus étroit que `2 * radius` (ou si les coordonnées sont non finies),
  * retourne le centre de la cellule de départ.

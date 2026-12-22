@@ -2,11 +2,14 @@ import { VISION_FOV_RAD, VISION_RANGE } from './constants.ts';
 import { isWallAtWorld } from './maze.ts';
 import type { MazeData, Vec2 } from './types.ts';
 
-/** Ramène un angle en radians dans [-PI, PI]. */
+/** Ramène un angle en radians dans [-PI, PI], en temps constant (0 si non fini). */
 export function normalizeAngle(rad: number): number {
-  let a = rad;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
+  if (rad >= -Math.PI && rad <= Math.PI) return rad;
+  if (!Number.isFinite(rad)) return 0;
+  const turn = Math.PI * 2;
+  const a = rad % turn;
+  if (a > Math.PI) return a - turn;
+  if (a < -Math.PI) return a + turn;
   return a;
 }
 

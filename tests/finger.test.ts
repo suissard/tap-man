@@ -8,6 +8,7 @@ import {
 import { applyFingerCommand, createInitialFingerState, stepFingerAndEnergy } from '../src/sim/finger.ts';
 import { stepGhosts } from '../src/sim/ghosts.ts';
 import { gridToWorld } from '../src/sim/maze.ts';
+import { createExtrasState } from '../src/sim/extras.ts';
 import { stepPlayerMovement } from '../src/sim/player.ts';
 import type { MazeData, SimState } from '../src/sim/types.ts';
 
@@ -56,6 +57,8 @@ describe('Doigt géant et accroupissement', () => {
     const state: SimState = {
       seed: 1,
       roundId: 1,
+      level: 1,
+      poseEpoch: 0,
       tick: 0,
       elapsedTime: 0,
       status: 'playing',
@@ -87,6 +90,7 @@ describe('Doigt géant et accroupissement', () => {
       ],
       pellets: [],
       exitUnlocked: false,
+      extras: createExtrasState(),
     };
 
     // Place le doigt directement sur le Timide : comme il est observé (figé), il reste insensible.

@@ -1,4 +1,4 @@
-# Architecture technique — Tap-Man (Jalons 1 et 2)
+# Architecture technique — Tap-Man
 
 ## 1. Vue d'ensemble & séparation des responsabilités
 
@@ -22,7 +22,7 @@ Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.rando
 | Responsabilité | Appareil | Justification |
 | :--- | :--- | :--- |
 | Boucle de simulation à pas fixe (`60 Hz`) | **Mobile (Hôte)** | Rendu 2D léger ; centralise la vérité de jeu sans serveur |
-| IA des fantômes (`Le Traqueur`, `Le Timide`) | **Mobile (Hôte)** | Cohérence unique entre la vue 2D et la vue VR |
+| IA des cinq fantômes, balise, bonus | **Mobile (Hôte)** | Cohérence unique entre la vue 2D et la vue VR |
 | Doigt géant, énergie, surchauffe (`4 s`) | **Mobile (Hôte)** | Réactivité tactile et autorité anti-désync |
 | Ramassage pastilles, déblocage sortie, vies, fin de partie | **Mobile (Hôte)** | Arbitrage autoritaire des événements critiques |
 | Déplacement joueur + état d'accroupissement | **Casque VR / Sim (Client)** | **Zéro latence locale** (indispensable contre la cinétose) |
@@ -69,14 +69,14 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 
 - **Simulation hôte** : pas fixe `FIXED_DT = 1/60 s` (60 Hz), clamp `MAX_FRAME_DT = 0.1 s` via `FixedStepRunner`.
 - **Synchronisation réseau** : `NETWORK_SYNC_HZ = 30 Hz` (`1/30 s`) dans les deux sens.
-- **Version de protocole** : `PROTOCOL_VERSION = 1` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
+- **Version de protocole** : `PROTOCOL_VERSION = 2` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
 - **Encodage** : JSON compact sérialisé en UTF-8 (`Uint8Array`).
 
 ### Canal non fiable (30 Hz)
 - **`VrPosePacket` (`t: 'p'`) — VR → Hôte** :
-  `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching }`
+  `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching, epoch }`
 - **`HostSnapshotPacket` (`t: 's'`) — Hôte → VR** :
-  `{ v, t: 's', seq, roundId, tick, status, paused, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen }], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen }], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
   - `status` vaut `'waiting' | 'ready' | 'playing' | 'victory' | 'defeat'` (détails dans `docs/demarrage-partie.md`).
   - `pelletsMask` est un **bitmask hexadécimal** compact (`1` bit par pastille).
   - Un snapshot complet étant envoyé à chaque cycle, la perte d'un paquet ne crée aucune dérive durable : le snapshot suivant resynchronise l'intégralité de l'état.
@@ -93,6 +93,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `gameover_evt` (`roundId`, `status: 'victory' | 'defeat'`, `lives`)
 - `host_status` (`paused`, `reason?: 'background' | 'manual'`)
 - `restart_evt` (`seed`, `roundId`, `snapshot`)
+- `use_item` (`roundId`, `yaw`) — VR → Hôte : objet tenu (leurre, téléporteur)
 - `ping` / `pong` (mesure du RTT toutes les `2 s`)
 
 ---
@@ -116,11 +117,22 @@ Sur smartphone, si l'onglet mobile est masqué ou l'écran verrouillé, le navig
 
 ---
 
-## 7. Points d'extension (Jalon 3)
+## 7. Resynchronisation de la position (`poseEpoch`)
 
-Déclarés sans implémentation dans `src/sim/types.ts` :
-- `FutureGhostKind` (`'crawler' | 'electric' | 'specter'`)
-- `GhostBehaviorExtension` (hook d'IA avec indicateurs `ignoresBarrierFinger` et `visibleOnMobileMap`)
-- `BonusEffectHook` (`power_pellet`, `titan_finger`, `flash_grenade`, `xray_vision`, `emergency_teleport`)
-- `MalusEffectHook` (`ink_splatter`, `glue_puddle`, `cone_jamming`)
-- `BeaconMarkerHook` (balise de guidage temporaire)
+Le client est maître de son mouvement ; l'hôte valide. `RemotePoseGate` (`src/sim/poseGate.ts`) garantit que les deux finissent toujours d'accord :
+
+1. **Budget de distance** : il se recharge à la vitesse de marche tolérée, dans la limite de `POSE_BURST_METERS` (`3,5 m`). Une coupure ou un paquet perdu est donc rattrapé sans correction, virages compris.
+2. **Correction** : après `POSE_CORRECTION_AFTER_MS` (`400 ms`) de refus continus, l'hôte incrémente `poseEpoch`. Le client recopie alors la position de l'hôte et renvoie l'époque dans ses poses ; les poses d'une ancienne époque sont ignorées.
+3. L'époque voyage dans **chaque snapshot** : la perte d'un paquet est sans effet. Le téléporteur utilise le même mécanisme.
+
+## 8. Repères VR
+
+- Le yaw transmis est l'orientation physique du casque **plus** le décalage des rotations par paliers.
+- Un pas réel déplace le joueur dans le labyrinthe, collisions comprises (`RoomScaleTracker`) ; le rig est recalé à chaque image pour que la caméra soit exactement sur le joueur.
+- La posture (taille calibrée, accroupissement) appartient au client et n'est jamais écrasée par un snapshot.
+- `deriveXrPrompt` choisit l'unique message affiché dans le casque (connexion, pause, calibrage, fin de partie, bonus).
+
+## 9. Reste à faire
+
+- Malus (encre, glu, brouillage) : seul le type `FutureMalusKind` est déclaré dans `src/sim/types.ts`.
+- Chat vocal.

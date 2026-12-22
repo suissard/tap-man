@@ -1,0 +1,237 @@
+import type { ClientSyncedState } from '../net/protocol.ts';
+import type { GhostKind, Vec2 } from '../sim/types.ts';
+import type { KeyValueStorage } from './comfort.ts';
+
+export const AUDIO_STORAGE_KEY = 'tapman.audio';
+
+export interface GhostVoice {
+  wave: OscillatorType;
+  frequency: number;
+  /** Modulation d'amplitude (Hz) : rend chaque fantôme reconnaissable à l'oreille. */
+  pulseHz: number;
+  gain: number;
+}
+
+export const GHOST_VOICES: Readonly<Record<GhostKind, GhostVoice>> = {
+  stalker: { wave: 'sawtooth', frequency: 78, pulseHz: 2.2, gain: 0.22 },
+  shy: { wave: 'sine', frequency: 520, pulseHz: 6.5, gain: 0.16 },
+  crawler: { wave: 'triangle', frequency: 165, pulseHz: 11, gain: 0.24 },
+  electric: { wave: 'square', frequency: 230, pulseHz: 27, gain: 0.09 },
+  specter: { wave: 'sine', frequency: 196, pulseHz: 0.6, gain: 0.26 },
+};
+
+export type SoundCue = 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat';
+
+/** Notes jouées pour chaque signal : [fréquence Hz, départ s, durée s]. */
+const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number])[]>> = {
+  pellet: [[880, 0, 0.07]],
+  damage: [[140, 0, 0.18], [90, 0.12, 0.3]],
+  bonus: [[523, 0, 0.1], [659, 0.09, 0.1], [784, 0.18, 0.18]],
+  beacon: [[1046, 0, 0.12], [1318, 0.12, 0.2]],
+  exit: [[392, 0, 0.2], [523, 0.18, 0.3]],
+  victory: [[523, 0, 0.15], [659, 0.14, 0.15], [784, 0.28, 0.15], [1046, 0.42, 0.4]],
+  defeat: [[330, 0, 0.25], [262, 0.22, 0.25], [196, 0.44, 0.5]],
+};
+
+export function loadAudioEnabled(storage: KeyValueStorage | null): boolean {
+  try {
+    return storage?.getItem(AUDIO_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function saveAudioEnabled(enabled: boolean, storage: KeyValueStorage | null): void {
+  try {
+    storage?.setItem(AUDIO_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Stockage indisponible : préférence valable pour cette session seulement.
+  }
+}
+
+interface SpatialVoice {
+  panner: PannerNode;
+  gain: GainNode;
+  sources: OscillatorNode[];
+}
+
+/**
+ * Audio 3D entièrement synthétisé (aucun fichier à charger) :
+ * une voix HRTF par fantôme, le grondement du doigt géant et de courts signaux.
+ * Rien n'est créé avant `unlock()`, à appeler depuis un geste utilisateur.
+ */
+export class SpatialAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private readonly ghosts = new Map<string, SpatialVoice>();
+  private finger: SpatialVoice | null = null;
+  private enabled: boolean;
+
+  constructor(enabled: boolean) {
+    this.enabled = enabled;
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (this.ctx && this.master) {
+      this.master.gain.setTargetAtTime(enabled ? 0.8 : 0, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  unlock(): void {
+    if (!this.ctx) {
+      if (typeof AudioContext === 'undefined') return;
+      this.ctx = new AudioContext();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.enabled ? 0.8 : 0;
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
+  }
+
+  play(cue: SoundCue): void {
+    const { ctx, master } = this;
+    if (!ctx || !master || !this.enabled) return;
+    for (const [frequency, start, duration] of CUES[cue]) {
+      const at = ctx.currentTime + start;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = cue === 'damage' ? 'sawtooth' : 'triangle';
+      osc.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.25, at + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+      osc.connect(gain).connect(master);
+      osc.start(at);
+      osc.stop(at + duration + 0.02);
+      osc.onended = () => gain.disconnect();
+    }
+  }
+
+  /** Place l'auditeur sur la tête et chaque voix sur sa source. */
+  update(state: ClientSyncedState | null, listener: Vec2 & { y: number; yaw: number }, playing: boolean): void {
+    const { ctx } = this;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.placeListener(ctx, listener, now);
+
+    const seen = new Set<string>();
+    for (const ghost of state?.ghosts ?? []) {
+      seen.add(ghost.id);
+      let voice = this.ghosts.get(ghost.id);
+      if (!voice) {
+        voice = this.createVoice(ctx, GHOST_VOICES[ghost.kind]);
+        this.ghosts.set(ghost.id, voice);
+      }
+      const quiet = !playing || ghost.stunned;
+      const level = quiet ? 0 : GHOST_VOICES[ghost.kind].gain * (ghost.frozen ? 0.35 : 1);
+      this.placeVoice(voice, ghost.x, 1, ghost.z, level, now);
+    }
+    for (const [id, voice] of this.ghosts) {
+      if (seen.has(id)) continue;
+      this.stopVoice(voice);
+      this.ghosts.delete(id);
+    }
+
+    this.finger ??= this.createVoice(ctx, {
+      wave: 'sawtooth',
+      frequency: 38,
+      pulseHz: 5,
+      gain: 0.5,
+    });
+    const finger = state?.finger;
+    const level =
+      !playing || !finger ? 0 : finger.phase === 'telegraph' ? 0.3 : finger.phase === 'active' ? 0.5 : 0;
+    this.placeVoice(this.finger, finger?.x ?? 0, 2, finger?.z ?? 0, level, now);
+  }
+
+  dispose(): void {
+    for (const voice of this.ghosts.values()) this.stopVoice(voice);
+    this.ghosts.clear();
+    if (this.finger) this.stopVoice(this.finger);
+    this.finger = null;
+    void this.ctx?.close().catch(() => {});
+    this.ctx = null;
+    this.master = null;
+  }
+
+  private placeListener(
+    ctx: AudioContext,
+    listener: Vec2 & { y: number; yaw: number },
+    now: number,
+  ): void {
+    const l = ctx.listener;
+    const fx = -Math.sin(listener.yaw);
+    const fz = -Math.cos(listener.yaw);
+    // `positionX` & co. n'existent pas encore partout (Firefox) : repli sur l'ancienne API.
+    if ('positionX' in l) {
+      l.positionX.setTargetAtTime(listener.x, now, 0.02);
+      l.positionY.setTargetAtTime(listener.y, now, 0.02);
+      l.positionZ.setTargetAtTime(listener.z, now, 0.02);
+      l.forwardX.setTargetAtTime(fx, now, 0.02);
+      l.forwardZ.setTargetAtTime(fz, now, 0.02);
+    } else {
+      const legacy = l as unknown as {
+        setPosition(x: number, y: number, z: number): void;
+        setOrientation(...v: number[]): void;
+      };
+      legacy.setPosition(listener.x, listener.y, listener.z);
+      legacy.setOrientation(fx, 0, fz, 0, 1, 0);
+    }
+  }
+
+  private createVoice(ctx: AudioContext, config: GhostVoice): SpatialVoice {
+    const osc = ctx.createOscillator();
+    osc.type = config.wave;
+    osc.frequency.value = config.frequency;
+
+    const pulse = ctx.createGain();
+    pulse.gain.value = 0.6;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = config.pulseHz;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 0.4;
+    lfo.connect(lfoDepth).connect(pulse.gain);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = Math.max(400, config.frequency * 5);
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 1.5;
+    panner.rolloffFactor = 1.7;
+
+    osc.connect(filter).connect(pulse).connect(gain).connect(panner);
+    if (this.master) panner.connect(this.master);
+    osc.start();
+    lfo.start();
+    return { panner, gain, sources: [osc, lfo] };
+  }
+
+  private placeVoice(
+    voice: SpatialVoice,
+    x: number,
+    y: number,
+    z: number,
+    level: number,
+    now: number,
+  ): void {
+    voice.panner.positionX.setTargetAtTime(x, now, 0.03);
+    voice.panner.positionY.setTargetAtTime(y, now, 0.03);
+    voice.panner.positionZ.setTargetAtTime(z, now, 0.03);
+    voice.gain.gain.setTargetAtTime(level, now, 0.08);
+  }
+
+  private stopVoice(voice: SpatialVoice): void {
+    for (const source of voice.sources) source.stop();
+    voice.panner.disconnect();
+  }
+}

@@ -1,6 +1,6 @@
 import type { ClientSyncedState } from '../net/protocol.ts';
 import { MAX_LIVES } from '../sim/constants.ts';
-import type { GameStatus } from '../sim/types.ts';
+import type { GameStatus, HeldItemKind } from '../sim/types.ts';
 
 export interface ConfirmedGameOver {
   roundId: number;
@@ -28,6 +28,9 @@ export interface VrHudView {
   gameOverOverlay: 'victory' | 'defeat' | null;
   showReadyOverlay: boolean;
   isResuming: boolean;
+  exitUnlocked: boolean;
+  level: number;
+  heldItem: HeldItemKind | null;
 }
 
 export function createInitialVrHudState(): VrHudState {
@@ -208,6 +211,9 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
       gameOverOverlay: null,
       showReadyOverlay: false,
       isResuming: false,
+      exitUnlocked: false,
+      level: 1,
+      heldItem: null,
     };
   }
 
@@ -267,5 +273,8 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
     gameOverOverlay,
     showReadyOverlay,
     isResuming,
+    exitUnlocked: snap.exitUnlocked,
+    level: snap.level,
+    heldItem: snap.extras.heldItem,
   };
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
+import type { Vec2 } from '../sim/types.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 
 export interface VrInputFrame {
@@ -8,7 +9,14 @@ export interface VrInputFrame {
   yaw: number;
   pitch: number;
   headHeight: number;
+  /** Position physique de la tête dans la pièce (repère du rig), `null` si non suivie. */
+  headLocal: Vec2 | null;
+  /** Gâchette / touche E : confirme le démarrage, ou utilise l'objet tenu pendant la partie. */
+  triggerPressed: boolean;
+  /** Clic de joystick / touche K : recalibrage de la taille debout. */
   calibratePressed: boolean;
+  /** Touche M (simulateur) : active ou coupe le son. */
+  toggleAudioPressed?: boolean;
   /** Front montant du geste de changement de réglage de confort anti-cinétose. */
   comfortCyclePressed: boolean;
   /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
@@ -23,6 +31,8 @@ export interface VrInputSource {
   readonly mode: 'vr' | 'sim';
   sample(dt: number, standingHeight: number): VrInputFrame;
   setStandingHeight(height: number): void;
+  /** Retour haptique (sans effet hors manettes VR). */
+  pulse(intensity: number, durationMs: number): void;
   dispose(): void;
 }
 
@@ -33,7 +43,7 @@ export interface VrInputSource {
  * - Flèches haut/bas pour avancer/reculer, gauche/droite pour pivoter (secours sans souris).
  * - Souris (PointerLock au clic sur la scène ou glisser-cliquer) pour regarder.
  * - `C` pour basculer debout / accroupi.
- * - `K` pour recalibrer la hauteur debout.
+ * - `K` pour recalibrer la hauteur debout, `E` pour utiliser l'objet tenu, `M` pour le son.
  */
 export class SimInputAdapter implements VrInputSource {
   readonly mode = 'sim' as const;
@@ -44,6 +54,8 @@ export class SimInputAdapter implements VrInputSource {
   private pitch = 0;
   private crouched = false;
   private calibrateQueued = false;
+  private triggerQueued = false;
+  private toggleAudioQueued = false;
   private comfortCycleQueued = false;
   private toggleHud3dQueued = false;
   private standingHeight = DEFAULT_STANDING_HEIGHT;
@@ -94,6 +106,10 @@ export class SimInputAdapter implements VrInputSource {
 
     const calibratePressed = this.calibrateQueued;
     this.calibrateQueued = false;
+    const triggerPressed = this.triggerQueued;
+    this.triggerQueued = false;
+    const toggleAudioPressed = this.toggleAudioQueued;
+    this.toggleAudioQueued = false;
     const comfortCyclePressed = this.comfortCycleQueued;
     this.comfortCycleQueued = false;
     const toggleHud3dPressed = this.toggleHud3dQueued;
@@ -109,12 +125,19 @@ export class SimInputAdapter implements VrInputSource {
       yaw: this.yaw,
       pitch: this.pitch,
       headHeight,
+      headLocal: null,
+      triggerPressed,
       calibratePressed,
+      toggleAudioPressed,
       comfortCyclePressed,
       toggleHud3dPressed,
       snapTurnDelta: 0,
       xrActive: false,
     };
+  }
+
+  pulse(): void {
+    // Pas de manette en simulateur.
   }
 
   dispose(): void {
@@ -137,6 +160,14 @@ export class SimInputAdapter implements VrInputSource {
     }
     if (e.code === 'KeyK' && !e.repeat) {
       this.calibrateQueued = true;
+      return;
+    }
+    if (e.code === 'KeyE' && !e.repeat) {
+      this.triggerQueued = true;
+      return;
+    }
+    if (e.code === 'KeyM' && !e.repeat) {
+      this.toggleAudioQueued = true;
       return;
     }
     if (e.code === 'KeyV' && !e.repeat) {
@@ -194,40 +225,46 @@ const SNAP_TURN_RAD = Math.PI / 6; // ±30°
 const SNAP_TURN_ACTIVATE = 0.7;
 const SNAP_TURN_RELEASE = 0.3;
 
+/** Sous cette hauteur, le casque n'est pas encore suivi (ou est posé au sol). */
+const MIN_TRACKED_HEAD_HEIGHT = 0.25;
+
 /**
  * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
- * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
- * (translation + snap-turn ±30° sur manette droite si présente) et la gâchette pour le calibrage.
+ * Lit la pose physique du casque dans le repère du rig : hauteur, position et yaw. La
+ * rotation par paliers n'y est PAS incluse ; `VrApp` l'ajoute pour obtenir le yaw monde.
  */
 export class WebXrInputAdapter implements VrInputSource {
   readonly mode = 'vr' as const;
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly camera: THREE.Camera;
   private readonly dirScratch = new THREE.Vector3();
   private lastTriggerDown = false;
+  private lastCalibrateDown = false;
   private lastComfortDown = false;
   private snapTurnArmed = true;
-  private fallbackYaw = 0;
-  private standingHeight = DEFAULT_STANDING_HEIGHT;
+  private lastYaw = 0;
 
-  constructor(renderer: THREE.WebGLRenderer) {
+  constructor(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
     this.renderer = renderer;
+    this.camera = camera;
   }
 
-  setStandingHeight(height: number): void {
-    this.standingHeight = Math.max(0.8, Math.min(2.4, height));
+  setStandingHeight(): void {
+    // La hauteur vient toujours du casque.
   }
 
   sample(_dt: number, standingHeight: number): VrInputFrame {
-    this.standingHeight = standingHeight;
     const session = this.renderer.xr.getSession();
     if (!session) {
       return {
         moveForward: 0,
         moveRight: 0,
-        yaw: this.fallbackYaw,
+        yaw: this.lastYaw,
         pitch: 0,
-        headHeight: this.standingHeight,
+        headHeight: standingHeight,
+        headLocal: null,
+        triggerPressed: false,
         calibratePressed: false,
         comfortCyclePressed: false,
         snapTurnDelta: 0,
@@ -235,11 +272,13 @@ export class WebXrInputAdapter implements VrInputSource {
       };
     }
 
-    const xrCam = this.renderer.xr.getCamera();
-    xrCam.getWorldDirection(this.dirScratch);
-    const yaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
-    this.fallbackYaw = yaw;
-    const headHeight = xrCam.position.y > 0.25 ? xrCam.position.y : this.standingHeight;
+    // La caméra est enfant du rig : sa pose locale est la pose physique dans la pièce.
+    const head = this.camera.position;
+    const tracked = head.y > MIN_TRACKED_HEAD_HEIGHT;
+    this.dirScratch.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    if (Math.hypot(this.dirScratch.x, this.dirScratch.z) > 0.05) {
+      this.lastYaw = normalizeAngle(Math.atan2(-this.dirScratch.x, -this.dirScratch.z));
+    }
 
     let moveRight = 0;
     let moveForward = 0;
@@ -247,6 +286,7 @@ export class WebXrInputAdapter implements VrInputSource {
     let rightStickX = 0;
     let hasLeftGamepad = false;
     let triggerDown = false;
+    let calibrateDown = false;
     let comfortDown = false;
     const deadzone = 0.15;
 
@@ -261,6 +301,7 @@ export class WebXrInputAdapter implements VrInputSource {
       const gp = source.gamepad;
       if (!gp) continue;
       if (gp.buttons[0]?.pressed) triggerDown = true;
+      if (gp.buttons[3]?.pressed) calibrateDown = true;
       if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed || gp.buttons[5]?.pressed) {
         comfortDown = true;
       }
@@ -293,22 +334,37 @@ export class WebXrInputAdapter implements VrInputSource {
       this.snapTurnArmed = true;
     }
 
-    const calibratePressed = triggerDown && !this.lastTriggerDown;
+    const triggerPressed = triggerDown && !this.lastTriggerDown;
     this.lastTriggerDown = triggerDown;
+    const calibratePressed = calibrateDown && !this.lastCalibrateDown;
+    this.lastCalibrateDown = calibrateDown;
     const comfortCyclePressed = comfortDown && !this.lastComfortDown;
     this.lastComfortDown = comfortDown;
 
     return {
       moveForward,
       moveRight,
-      yaw,
+      yaw: this.lastYaw,
       pitch: 0,
-      headHeight,
+      headHeight: tracked ? head.y : standingHeight,
+      headLocal: tracked ? { x: head.x, z: head.z } : null,
+      triggerPressed,
       calibratePressed,
       comfortCyclePressed,
       snapTurnDelta,
       xrActive: true,
     };
+  }
+
+  pulse(intensity: number, durationMs: number): void {
+    for (const source of this.renderer.xr.getSession()?.inputSources ?? []) {
+      const actuators = (
+        source.gamepad as unknown as {
+          hapticActuators?: { pulse?: (value: number, ms: number) => Promise<unknown> }[];
+        } | null
+      )?.hapticActuators;
+      void actuators?.[0]?.pulse?.(Math.max(0, Math.min(1, intensity)), durationMs)?.catch(() => {});
+    }
   }
 
   dispose(): void {

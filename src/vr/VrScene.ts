@@ -7,19 +7,49 @@ import {
   WALL_HEIGHT,
 } from '../sim/constants.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
-import type { MazeData } from '../sim/types.ts';
+import type { BonusKind, GhostKind, MazeData, Vec2 } from '../sim/types.ts';
 import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
-import type { ClientSyncedState } from '../net/protocol.ts';
+import { XrPromptPanel } from './XrPromptPanel.ts';
+import { computeRigPosition } from './roomScale.ts';
+import type { XrPrompt } from './xrPrompt.ts';
+import type { ClientSyncedState, SnapshotGhost } from '../net/protocol.ts';
 
 interface GhostVisual {
   group: THREE.Group;
   body: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
-  targetX: number;
-  targetZ: number;
+}
+
+const GHOST_COLORS: Readonly<Record<GhostKind, string>> = {
+  stalker: '#ef4444',
+  shy: '#f8fafc',
+  crawler: '#22c55e',
+  electric: '#facc15',
+  specter: '#a855f7',
+};
+
+export const BONUS_COLORS: Readonly<Record<BonusKind, string>> = {
+  power: '#3b82f6',
+  titan: '#fb923c',
+  xray: '#22d3ee',
+  decoy: '#f472b6',
+  teleporter: '#a3e635',
+};
+
+/** Au-delà, un fantôme a été déplacé d'un bloc (renvoyé au départ) : pas d'interpolation. */
+const GHOST_SNAP_DISTANCE = 3;
+
+/** Libère géométries, matériaux et tampons d'instances d'un sous-arbre retiré de la scène. */
+export function disposeObjectTree(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh) object.dispose();
+    const { geometry, material } = object as Partial<THREE.Mesh>;
+    geometry?.dispose();
+    for (const mat of Array.isArray(material) ? material : [material]) mat?.dispose();
+  });
 }
 
 /**
@@ -35,7 +65,9 @@ export class VrScene {
   readonly rig: THREE.Group;
 
   private mazeGroup: THREE.Group | null = null;
-  private pelletMeshes: THREE.Mesh[] = [];
+  private pelletMesh: THREE.InstancedMesh | null = null;
+  private pelletPositions: Vec2[] = [];
+  private readonly instanceDummy = new THREE.Object3D();
   private exitRingMesh: THREE.Mesh | null = null;
   private exitMat: THREE.MeshStandardMaterial | null = null;
   private readonly ghostVisuals = new Map<string, GhostVisual>();
@@ -45,6 +77,11 @@ export class VrScene {
   private readonly fingerShadowMat: THREE.MeshBasicMaterial;
   private readonly fingerMeshGroup: THREE.Group;
   private readonly xrHud: XrHudOverlay;
+  private readonly promptPanel: XrPromptPanel;
+  private readonly beaconMesh: THREE.Mesh;
+  private readonly bonusMesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+  private readonly decoyMesh: THREE.Mesh;
+  private xrayActive = false;
   private readonly comfortVignette: ComfortVignette;
   private readonly statusTintMesh: THREE.Mesh;
   private readonly statusTintGeo: THREE.PlaneGeometry;
@@ -79,6 +116,7 @@ export class VrScene {
     this.scene.add(this.rig);
 
     this.xrHud = new XrHudOverlay(this.rig);
+    this.promptPanel = new XrPromptPanel(this.rig);
     this.comfortVignette = new ComfortVignette(this.camera);
 
     // Quad de retour d'état (accroupissement / dégâts) attaché à la caméra,
@@ -114,7 +152,7 @@ export class VrScene {
     this.camera.add(this.statusTintMesh);
 
     // Éclairage léger compatible WebXR mobile.
-    const hemi = new THREE.HemisphereLight('#c7d2fe', '#1e293b', 0.9);
+    const hemi = new THREE.HemisphereLight('#c7d2fe', '#334155', 1.8);
     this.scene.add(hemi);
 
     const dir = new THREE.DirectionalLight('#fef9c3', 1.1);
@@ -170,15 +208,39 @@ export class VrScene {
     this.fingerGroup.add(this.fingerMeshGroup);
     this.scene.add(this.fingerGroup);
 
+    // Balise de guidage : colonne lumineuse dépassant largement des murs.
+    this.beaconMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.3, 0.3, 16, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.5,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.beaconMesh.position.y = 8;
+    this.beaconMesh.visible = false;
+
+    this.bonusMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32),
+      new THREE.MeshStandardMaterial({ emissiveIntensity: 0.8, roughness: 0.3 }),
+    );
+    this.bonusMesh.visible = false;
+
+    this.decoyMesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.24),
+      new THREE.MeshBasicMaterial({ color: BONUS_COLORS.decoy }),
+    );
+    this.decoyMesh.visible = false;
+    this.scene.add(this.beaconMesh, this.bonusMesh, this.decoyMesh);
+
     window.addEventListener('resize', this.onResizeBound);
   }
 
-  buildMaze(maze: MazeData): void {
-    if (this.mazeGroup) {
-      this.scene.remove(this.mazeGroup);
-    }
-    this.pelletMeshes = [];
-    this.ghostVisuals.clear();
+  buildMaze(maze: MazeData, ghosts: readonly SnapshotGhost[]): void {
+    this.clearMaze();
 
     const group = new THREE.Group();
     const cs = maze.cellSize;
@@ -235,13 +297,10 @@ export class VrScene {
       emissiveIntensity: 0.75,
       roughness: 0.3,
     });
-    for (const cell of maze.pelletCells) {
-      const pos = gridToWorld(cell.col, cell.row, cs);
-      const mesh = new THREE.Mesh(pelletGeo, pelletMat);
-      mesh.position.set(pos.x, 0.85, pos.z);
-      group.add(mesh);
-      this.pelletMeshes.push(mesh);
-    }
+    this.pelletPositions = maze.pelletCells.map((cell) => gridToWorld(cell.col, cell.row, cs));
+    this.pelletMesh = new THREE.InstancedMesh(pelletGeo, pelletMat, this.pelletPositions.length);
+    this.pelletMesh.frustumCulled = false;
+    group.add(this.pelletMesh);
 
     // Portail de sortie.
     const exitWorld = gridToWorld(maze.exitCell.col, maze.exitCell.row, cs);
@@ -257,29 +316,34 @@ export class VrScene {
     group.add(torus);
     this.exitRingMesh = torus;
 
-    // Fantômes (Traqueur rouge, Timide blanc/glacé).
-    const stalkerPos = gridToWorld(maze.ghostSpawns.stalker.col, maze.ghostSpawns.stalker.row, cs);
-    const shyPos = gridToWorld(maze.ghostSpawns.shy.col, maze.ghostSpawns.shy.row, cs);
-    this.createGhostVisual(group, 'stalker', '#ef4444', stalkerPos.x, stalkerPos.z);
-    this.createGhostVisual(group, 'shy', '#f8fafc', shyPos.x, shyPos.z);
+    for (const ghost of ghosts) this.createGhostVisual(group, ghost);
 
     this.mazeGroup = group;
     this.scene.add(group);
   }
 
-  private createGhostVisual(
-    parent: THREE.Group,
-    id: string,
-    colorHex: string,
-    x: number,
-    z: number,
-  ): void {
+  private clearMaze(): void {
+    if (this.mazeGroup) {
+      this.scene.remove(this.mazeGroup);
+      disposeObjectTree(this.mazeGroup);
+    }
+    this.mazeGroup = null;
+    this.pelletMesh = null;
+    this.pelletPositions = [];
+    this.ghostVisuals.clear();
+    this.xrayActive = false;
+  }
+
+  private createGhostVisual(parent: THREE.Group, ghost: SnapshotGhost): void {
     const group = new THREE.Group();
+    const color = GHOST_COLORS[ghost.kind];
     const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      emissive: colorHex,
+      color,
+      emissive: color,
       emissiveIntensity: 0.25,
       roughness: 0.4,
+      transparent: ghost.kind === 'specter',
+      opacity: ghost.kind === 'specter' ? 0.55 : 1,
     });
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(GHOST_RADIUS * 0.9, 0.65, 8, 16), mat);
     body.position.y = 0.95;
@@ -293,21 +357,73 @@ export class VrScene {
     rightEye.position.set(0.14, 1.22, -GHOST_RADIUS * 0.8);
     group.add(leftEye, rightEye);
 
-    group.position.set(x, 0, z);
+    if (ghost.kind === 'electric') {
+      const arc = new THREE.Mesh(
+        new THREE.TorusGeometry(0.62, 0.035, 6, 9),
+        new THREE.MeshBasicMaterial({ color: '#fef08a' }),
+      );
+      arc.position.y = 1;
+      arc.rotation.x = Math.PI / 2;
+      group.add(arc);
+    }
+    // Le Rampant glisse au ras du sol, sous le doigt géant.
+    if (ghost.kind === 'crawler') group.scale.set(1.1, 0.5, 1.1);
+
+    group.position.set(ghost.x, 0, ghost.z);
     parent.add(group);
-    this.ghostVisuals.set(id, { group, body, material: mat, targetX: x, targetZ: z });
+    this.ghostVisuals.set(ghost.id, { group, body, material: mat });
+  }
+
+  /** Vision Rayon-X : fantômes et bonus dessinés par-dessus les murs et sans brouillard. */
+  private setXray(active: boolean): void {
+    if (active === this.xrayActive) return;
+    this.xrayActive = active;
+    const apply = (object: THREE.Object3D, material: THREE.Material & { fog: boolean }): void => {
+      material.depthTest = !active;
+      material.fog = !active;
+      material.needsUpdate = true;
+      object.renderOrder = active ? 500 : 0;
+    };
+    for (const vis of this.ghostVisuals.values()) apply(vis.body, vis.material);
+    apply(this.bonusMesh, this.bonusMesh.material);
+  }
+
+  private updateExtras(synced: ClientSyncedState, dt: number, nowMs: number): void {
+    const { beacon, bonus, decoy, xray } = synced.extras;
+    this.beaconMesh.visible = beacon !== null;
+    if (beacon) {
+      this.beaconMesh.position.set(beacon.x, 8, beacon.z);
+      const pulse = 1 + Math.sin(nowMs * 0.01) * 0.15;
+      this.beaconMesh.scale.set(pulse, 1, pulse);
+    }
+    this.bonusMesh.visible = bonus !== null;
+    if (bonus) {
+      this.bonusMesh.position.set(bonus.x, 1.05 + Math.sin(nowMs * 0.003) * 0.1, bonus.z);
+      this.bonusMesh.rotation.y += dt * 2;
+      this.bonusMesh.material.color.set(BONUS_COLORS[bonus.kind]);
+      this.bonusMesh.material.emissive.set(BONUS_COLORS[bonus.kind]);
+    }
+    this.decoyMesh.visible = decoy !== null;
+    if (decoy) {
+      this.decoyMesh.position.set(decoy.x, 0.4, decoy.z);
+      this.decoyMesh.scale.setScalar(1 + Math.abs(Math.sin(nowMs * 0.012)) * 0.6);
+    }
+    this.setXray(xray > 0);
   }
 
   applySyncedState(synced: ClientSyncedState, dt: number, nowMs: number): void {
-    // Pastilles.
-    for (let i = 0; i < this.pelletMeshes.length; i += 1) {
-      const mesh = this.pelletMeshes[i];
-      if (!mesh) continue;
-      mesh.visible = !synced.pelletsCollected[i];
-      if (mesh.visible) {
-        mesh.position.y = 0.82 + Math.sin(nowMs * 0.004 + i) * 0.09;
-      }
+    // Pastilles : un seul appel de dessin, les collectées sont réduites à zéro.
+    if (this.pelletMesh) {
+      const dummy = this.instanceDummy;
+      this.pelletPositions.forEach((pos, i) => {
+        dummy.position.set(pos.x, 0.82 + Math.sin(nowMs * 0.004 + i) * 0.09, pos.z);
+        dummy.scale.setScalar(synced.pelletsCollected[i] ? 0 : 1);
+        dummy.updateMatrix();
+        this.pelletMesh?.setMatrixAt(i, dummy.matrix);
+      });
+      this.pelletMesh.instanceMatrix.needsUpdate = true;
     }
+    this.updateExtras(synced, dt, nowMs);
 
     // Sortie.
     if (this.exitMat && this.exitRingMesh) {
@@ -328,20 +444,28 @@ export class VrScene {
     for (const g of synced.ghosts) {
       const vis = this.ghostVisuals.get(g.id);
       if (!vis) continue;
-      vis.targetX = g.x;
-      vis.targetZ = g.z;
-      vis.group.position.x += (vis.targetX - vis.group.position.x) * lerpAlpha;
-      vis.group.position.z += (vis.targetZ - vis.group.position.z) * lerpAlpha;
+      const dx = g.x - vis.group.position.x;
+      const dz = g.z - vis.group.position.z;
+      const alpha = Math.hypot(dx, dz) > GHOST_SNAP_DISTANCE ? 1 : lerpAlpha;
+      vis.group.position.x += dx * alpha;
+      vis.group.position.z += dz * alpha;
 
-      if (g.kind === 'stalker') {
-        vis.body.scale.y = g.pinned ? 0.48 : 1.0;
-        vis.material.color.set(g.pinned ? '#991b1b' : '#ef4444');
-      } else {
-        vis.body.scale.y = 1.0;
-        vis.material.color.set(g.frozen ? '#93c5fd' : '#f8fafc');
-        vis.material.emissive.set(g.frozen ? '#38bdf8' : '#cbd5e1');
-        vis.material.emissiveIntensity = g.frozen ? 0.65 : 0.25;
+      const flattened = g.pinned || g.stunned;
+      vis.body.scale.y = flattened ? 0.48 : 1;
+      let color = GHOST_COLORS[g.kind];
+      let glow = 0.25;
+      if (synced.extras.power > 0) {
+        color = '#2563eb';
+        glow = 0.7;
+      } else if (g.frozen) {
+        color = '#93c5fd';
+        glow = 0.65;
+      } else if (flattened) {
+        glow = 0.05;
       }
+      vis.material.color.set(color);
+      vis.material.emissive.set(color);
+      vis.material.emissiveIntensity = glow;
     }
 
     // Doigt géant.
@@ -349,6 +473,8 @@ export class VrScene {
     if (f.phase === 'telegraph' || f.phase === 'active') {
       this.fingerGroup.visible = true;
       this.fingerGroup.position.set(f.x, 0, f.z);
+      const widen = f.radius / FINGER_RADIUS;
+      this.fingerGroup.scale.set(widen, 1, widen);
       if (f.phase === 'telegraph') {
         const progress = Math.min(1, f.telegraphElapsed / FINGER_TELEGRAPH_SECONDS);
         const s = Math.max(0.15, progress);
@@ -368,6 +494,10 @@ export class VrScene {
     }
   }
 
+  /**
+   * Place la vue sur `(x, z)`. En WebXR la caméra porte déjà la pose physique du casque :
+   * seul le rig bouge, de façon que la tête se trouve exactement sur la position demandée.
+   */
   updateCameraPose(
     x: number,
     z: number,
@@ -378,20 +508,24 @@ export class VrScene {
     snapYawOffset = 0,
   ): void {
     if (xrActive) {
-      // En WebXR, la caméra porte le tracking physique local : on pivote et décale le rig.
+      const rig = computeRigPosition({ x, z }, this.camera.position, snapYawOffset);
       this.rig.rotation.y = snapYawOffset;
-      const camPos = this.camera.position;
-      const cos = Math.cos(snapYawOffset);
-      const sin = Math.sin(snapYawOffset);
-      const rotatedX = camPos.x * cos + camPos.z * sin;
-      const rotatedZ = -camPos.x * sin + camPos.z * cos;
-      this.rig.position.set(x - rotatedX, 0, z - rotatedZ);
+      this.rig.position.set(rig.x, 0, rig.z);
       return;
     }
     this.rig.rotation.y = 0;
     this.rig.position.set(0, 0, 0);
     this.camera.position.set(x, y, z);
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
+
+  /** Rafraîchit la pose locale du casque pour la frame courante (sinon en retard d'une frame). */
+  refreshXrCamera(): void {
+    if (this.renderer.xr.isPresenting) this.renderer.xr.updateCamera(this.camera);
+  }
+
+  updateXrPrompt(prompt: XrPrompt | null, dt: number): void {
+    this.promptPanel.update(prompt, this.camera, dt);
   }
 
   updateComfortVignette(
@@ -459,6 +593,10 @@ export class VrScene {
 
   dispose(): void {
     window.removeEventListener('resize', this.onResizeBound);
+    this.clearMaze();
+    disposeObjectTree(this.fingerGroup);
+    for (const mesh of [this.beaconMesh, this.bonusMesh, this.decoyMesh]) disposeObjectTree(mesh);
+    this.promptPanel.dispose();
     this.xrHud.dispose();
     this.comfortVignette.dispose();
     this.statusTintMesh.removeFromParent();

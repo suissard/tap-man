@@ -1,15 +1,21 @@
-import { PeerSession, type PeerDiagnostics } from '../net/peerSession.ts';
+import { PeerSession } from '../net/peerSession.ts';
 import {
   PROTOCOL_VERSION,
   SequenceGuard,
   applyHostSnapshot,
   type HostSnapshotPacket,
   type ReliableMessage,
+  type SnapshotExtras,
   type VrInactiveReason,
   type VrReadyTrigger,
 } from '../net/protocol.ts';
+import { VrActivityGuard } from '../sessionPolicy.ts';
 import {
+  BONUS_LABELS,
+  DEFAULT_STANDING_HEIGHT,
   NETWORK_SYNC_INTERVAL,
+  computeCrouchState,
+  createInitialFingerState,
   generateMaze,
   normalizeAngle,
   normalizeRoomCode,
@@ -17,7 +23,13 @@ import {
   type FingerState,
   type MazeData,
   type PlayerState,
+  type Vec2,
 } from '../sim/index.ts';
+import {
+  CalibrationCountdown,
+  canRecalibrateInGame,
+  isPlausibleStandingHeight,
+} from './calibration.ts';
 import {
   formatComfortLabel,
   loadComfortLevel,
@@ -26,14 +38,6 @@ import {
   type ComfortLevel,
   type KeyValueStorage,
 } from './comfort.ts';
-
-function safeGetLocalStorage(): KeyValueStorage | null {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
-    return null;
-  }
-}
 import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
@@ -49,87 +53,100 @@ import {
   type VrHudState,
 } from './hudState.ts';
 import {
-  DESKTOP_SESSION_BANNER_TEXT,
-  VrActivityGuard,
-} from '../sessionPolicy.ts';
-import { SimInputAdapter, WebXrInputAdapter, type VrInputSource } from './input.ts';
+  SimInputAdapter,
+  WebXrInputAdapter,
+  type VrInputFrame,
+  type VrInputSource,
+} from './input.ts';
+import { RoomScaleTracker } from './roomScale.ts';
+import { SpatialAudio, loadAudioEnabled, saveAudioEnabled } from './SpatialAudio.ts';
+import { VrDom } from './VrDom.ts';
 import { VrScene } from './VrScene.ts';
 import { computeFingerAlert, deriveXrHudRenderData } from './xrHudModel.ts';
+import { deriveXrPrompt } from './xrPrompt.ts';
 
 const HOST_STALE_TIMEOUT_MS = 1600;
 const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
 const DESKTOP_BG_KEEPALIVE_MS = 400;
+const TOAST_SECONDS = 2.5;
+const DAMAGE_FLASH_SECONDS = 0.55;
+/** Distance (m) sous laquelle les manettes vibrent à l'approche d'un fantôme. */
+const HAPTIC_GHOST_RANGE = 4;
+
+function safeGetLocalStorage(): KeyValueStorage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatAudioLabel(enabled: boolean): string {
+  return enabled ? 'Son : activé' : 'Son : coupé';
+}
+
+/** Résumé « objet tenu · effets actifs » du HUD, à la seconde près. */
+export function describeExtras(extras: SnapshotExtras): string {
+  const parts: string[] = [];
+  if (extras.heldItem) parts.push(`${BONUS_LABELS[extras.heldItem]} (E / gâchette)`);
+  for (const kind of ['power', 'titan', 'xray'] as const) {
+    if (extras[kind] > 0) parts.push(`${BONUS_LABELS[kind]} ${Math.ceil(extras[kind])} s`);
+  }
+  return parts.join(' · ');
+}
 
 /**
  * Client VR unifié : fonctionne à l'identique en mode WebXR (défaut sur casque)
  * et en mode simulateur bureau (`?mode=sim`). Seul `VrInputSource` change.
+ *
+ * Répartition : la posture (hauteur, taille debout, orientation) appartient toujours au
+ * client ; la position lui appartient pendant la partie, sauf quand l'hôte impose la
+ * sienne en changeant `poseEpoch`.
  */
 export class VrApp {
-  private readonly root: HTMLElement;
   private readonly mode: 'vr' | 'sim';
   private readonly desktopSession: boolean;
   private readonly activityGuard: VrActivityGuard;
+  private readonly dom: VrDom;
   private readonly sceneView: VrScene;
   private readonly input: VrInputSource;
+  private readonly audio: SpatialAudio;
   private readonly snapSeqGuard = new SequenceGuard();
+  private readonly roomScale = new RoomScaleTracker();
 
   private session: PeerSession | null = null;
   private activeXrSession: XRSession | null = null;
   private backgroundKeepaliveId: number | null = null;
-  private hostStaleBannerShown = false;
   private maze: MazeData | null = null;
   private player: PlayerState | null = null;
-  private finger: FingerState = {
-    phase: 'idle',
-    x: 0,
-    z: 0,
-    telegraphElapsed: 0,
-    overheatRemaining: 0,
-    energy: 100,
-  };
+  private finger: FingerState = createInitialFingerState();
   private hudState: VrHudState = createInitialVrHudState();
 
   private poseSeq = 0;
+  private poseEpoch = 0;
   private syncAccumulator = 0;
   private lastFrameMs = 0;
   private lastSnapshotAtMs = 0;
   private damageFlashRemaining = 0;
   private hostPaused = false;
+  private hostStale = false;
   private xrSupported = false;
   private connectedCode = '';
   private networkLabel = 'Déconnecté';
   private comfortLevel: ComfortLevel;
   private simHud3dPreview = false;
-  private snapYawOffset = 0;
-  private hasPrevPlayerPose = false;
-  private prevPlayerX = 0;
-  private prevPlayerZ = 0;
-  private prevSimYaw = 0;
-  private lastDomHudSignature = '';
-  private readonly shellEl: HTMLElement;
 
-  private readonly joinOverlayEl: HTMLElement;
-  private readonly codeInputEl: HTMLInputElement;
-  private readonly joinStatusEl: HTMLElement;
-  private readonly joinBtnEl: HTMLButtonElement;
-  private readonly enterVrBtnEl: HTMLButtonElement;
-  private readonly hudLivesEl: HTMLElement;
-  private readonly hudPelletsEl: HTMLElement;
-  private readonly hudPostureEl: HTMLElement;
-  private readonly hudGameStatusEl: HTMLElement;
-  private readonly hudNetEl: HTMLElement;
-  private readonly comfortBtnEl: HTMLButtonElement;
-  private readonly vignetteEl: HTMLElement;
-  private readonly bannerEl: HTMLElement;
-  private readonly bannerTextEl: HTMLElement;
-  private readonly readyOverlayEl: HTMLElement;
-  private readonly readyTitleEl: HTMLElement;
-  private readonly readyDescEl: HTMLElement;
-  private readonly readyEnterBtnEl: HTMLButtonElement;
-  private readonly readyCalibrateBtnEl: HTMLButtonElement;
-  private readonly gameoverOverlayEl: HTMLElement;
-  private readonly gameoverTitleEl: HTMLElement;
-  private readonly gameoverDescEl: HTMLElement;
+  /** Taille debout mesurée par le joueur ; conservée d'une manche et d'une connexion à l'autre. */
+  private calibratedHeight: number | null = null;
+  private calibration: CalibrationCountdown | null = null;
+  private lastInput: VrInputFrame | null = null;
+  private snapYawOffset = 0;
+  /** Position monde de la tête affichée ; confondue avec le joueur pendant la partie. */
+  private viewPos: Vec2 = { x: 0, z: 0 };
+  private wasPlaying = false;
+  private prevYaw: number | null = null;
+  private toast: { text: string; remaining: number } | null = null;
+  private hapticCooldown = 0;
 
   private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
   private readonly onWindowBlurBound = () => {
@@ -149,167 +166,52 @@ export class VrApp {
     if (reason) this.notifyVrInactive(reason);
   };
   private readonly onXrSessionEndBound = () => {
-    this.shellEl.classList.remove('xr-active');
+    this.dom.shellEl.classList.remove('xr-active');
     this.sceneView.setXrHudVisible(this.simHud3dPreview);
-    if (this.xrSupported) this.enterVrBtnEl.classList.remove('hidden');
+    if (this.xrSupported) this.dom.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
+    this.calibration = null;
+    this.roomScale.reset();
     const reason = this.activityGuard.onXrSessionEnd();
     if (reason) this.notifyVrInactive(reason);
   };
 
   constructor(root: HTMLElement, mode: 'vr' | 'sim', prefilledCode = '', desktopSession = false) {
-    this.root = root;
     this.mode = mode;
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
     this.comfortLevel = loadComfortLevel(safeGetLocalStorage());
+    this.audio = new SpatialAudio(loadAudioEnabled(safeGetLocalStorage()));
 
-    const desktopStripHtml = this.desktopSession
-      ? `<div class="desktop-session-strip vr-desktop-strip" id="vr-desktop-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
-      : '';
-    const shellClass = this.desktopSession ? 'vr-shell desktop-session' : 'vr-shell';
-
-    const hintText =
-      mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Clic + souris (ou ←/→) : regarder · C : accroupir · K : calibrer · V : confort · H : HUD 3D'
-        : 'Joystick : déplacer · Stick droit : snap-turn · Baissez la tête (≤ 70 %) : accroupir · Gâchette : calibrer · A/B ou Grip : confort';
-
-    this.root.innerHTML = `
-      <div class="${shellClass}">
-        ${desktopStripHtml}
-        <div class="vr-canvas-host" id="vr-canvas-host"></div>
-        <div class="vr-vignette" id="vr-vignette"></div>
-        <div class="vr-crosshair"></div>
-
-        <div class="vr-hud">
-          <div class="vr-hud-box">
-            <span class="lives" id="vr-lives">—</span>
-            <span id="vr-pellets">Pastilles : —</span>
-            <span class="badge" id="vr-posture">Debout</span>
-            <span class="badge badge-warn" id="vr-game-status">En attente</span>
-          </div>
-          <div class="vr-hud-box">
-            <span class="badge badge-warn" id="vr-net">Déconnecté</span>
-            <button class="btn btn-small btn-success hidden" id="btn-enter-vr" type="button">
-              Entrer en VR
-            </button>
-            <button class="btn btn-small" id="btn-comfort" type="button">${formatComfortLabel(this.comfortLevel)}</button>
-            <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
-            <a class="btn btn-small" href="./">Accueil</a>
-          </div>
-        </div>
-
-        <div class="banner hidden" id="vr-banner">
-          <span id="vr-banner-text"></span>
-        </div>
-
-        <div class="vr-controls-hint">${hintText}</div>
-
-        <div class="overlay" id="join-overlay">
-          <div class="modal">
-            <h2>${mode === 'sim' ? 'Simulateur VR (Bureau)' : 'Client Casque VR (WebXR)'}</h2>
-            <p>
-              Saisissez le code à 4 caractères affiché sur l’écran mobile hôte pour vous connecter en P2P.
-            </p>
-            <input
-              id="code-input"
-              class="code-input"
-              type="text"
-              maxlength="4"
-              autocomplete="off"
-              autocapitalize="characters"
-              placeholder="F8K2"
-              value="${normalizeRoomCode(prefilledCode)}"
-            />
-            <div class="row">
-              <button class="btn btn-primary" id="btn-join" type="button">Rejoindre la partie</button>
-              <a class="btn" href="./">Accueil</a>
-            </div>
-            <p class="status-text" id="join-status">En attente de la saisie du code…</p>
-          </div>
-        </div>
-
-        <div class="overlay hidden" id="vr-ready-overlay">
-          <div class="modal">
-            <h2 id="vr-ready-title">Prêt à démarrer</h2>
-            <p id="vr-ready-desc">
-              La partie est en attente : aucun fantôme ne bouge tant que vous n’avez pas confirmé votre entrée.
-            </p>
-            <div class="row">
-              <button class="btn btn-success" id="btn-ready-enter" type="button">
-                Entrer en VR / Démarrer
-              </button>
-              <button class="btn" id="btn-ready-calibrate" type="button">
-                Calibrer et démarrer
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="overlay hidden" id="vr-gameover-overlay">
-          <div class="modal">
-            <h2 id="vr-gameover-title">Partie terminée</h2>
-            <p id="vr-gameover-desc"></p>
-            <p class="status-text">Le joueur mobile peut lancer une nouvelle partie.</p>
-            <a class="btn" href="./">Accueil</a>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const canvasHost = this.mustEl('vr-canvas-host');
-    this.shellEl = this.mustSelector('.vr-shell');
-    this.sceneView = new VrScene(canvasHost);
+    this.dom = new VrDom(root, {
+      mode,
+      desktopSession,
+      prefilledCode,
+      comfortLabel: formatComfortLabel(this.comfortLevel),
+      audioLabel: formatAudioLabel(this.audio.isEnabled()),
+    });
+    this.sceneView = new VrScene(this.dom.canvasHostEl);
     this.input =
       mode === 'sim'
         ? new SimInputAdapter(this.sceneView.renderer.domElement)
-        : new WebXrInputAdapter(this.sceneView.renderer);
+        : new WebXrInputAdapter(this.sceneView.renderer, this.sceneView.camera);
 
-    this.joinOverlayEl = this.mustEl('join-overlay');
-    this.codeInputEl = this.mustEl('code-input') as HTMLInputElement;
-    this.joinStatusEl = this.mustEl('join-status');
-    this.joinBtnEl = this.mustEl('btn-join') as HTMLButtonElement;
-    this.enterVrBtnEl = this.mustEl('btn-enter-vr') as HTMLButtonElement;
-    this.hudLivesEl = this.mustEl('vr-lives');
-    this.hudPelletsEl = this.mustEl('vr-pellets');
-    this.hudPostureEl = this.mustEl('vr-posture');
-    this.hudGameStatusEl = this.mustEl('vr-game-status');
-    this.hudNetEl = this.mustEl('vr-net');
-    this.comfortBtnEl = this.mustEl('btn-comfort') as HTMLButtonElement;
-    this.vignetteEl = this.mustEl('vr-vignette');
-    this.bannerEl = this.mustEl('vr-banner');
-    this.bannerTextEl = this.mustEl('vr-banner-text');
-    this.readyOverlayEl = this.mustEl('vr-ready-overlay');
-    this.readyTitleEl = this.mustEl('vr-ready-title');
-    this.readyDescEl = this.mustEl('vr-ready-desc');
-    this.readyEnterBtnEl = this.mustEl('btn-ready-enter') as HTMLButtonElement;
-    this.readyCalibrateBtnEl = this.mustEl('btn-ready-calibrate') as HTMLButtonElement;
-    this.gameoverOverlayEl = this.mustEl('vr-gameover-overlay');
-    this.gameoverTitleEl = this.mustEl('vr-gameover-title');
-    this.gameoverDescEl = this.mustEl('vr-gameover-desc');
-
-    this.codeInputEl.addEventListener('input', () => {
-      this.codeInputEl.value = normalizeRoomCode(this.codeInputEl.value);
+    const { dom } = this;
+    // Les navigateurs n'autorisent le son qu'après un geste de l'utilisateur.
+    dom.shellEl.addEventListener('pointerdown', () => this.audio.unlock());
+    dom.codeInputEl.addEventListener('input', () => {
+      dom.codeInputEl.value = normalizeRoomCode(dom.codeInputEl.value);
     });
-    this.codeInputEl.addEventListener('keydown', (e) => {
+    dom.codeInputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.connectWithCode();
     });
-    this.joinBtnEl.addEventListener('click', () => this.connectWithCode());
-    this.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
-    this.mustEl('btn-calibrate').addEventListener('click', () => this.calibrateStandingHeight());
-    this.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
-    this.readyEnterBtnEl.addEventListener('click', () => {
-      if (this.mode === 'vr' && this.xrSupported) {
-        void this.enterWebXr();
-      } else {
-        this.calibrateStandingHeight(false, false);
-        this.confirmVrReady('enter_vr');
-      }
-    });
-    this.readyCalibrateBtnEl.addEventListener('click', () => {
-      this.calibrateStandingHeight(false, false);
-      this.confirmVrReady('calibrate');
-    });
+    dom.joinBtnEl.addEventListener('click', () => this.connectWithCode());
+    dom.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
+    dom.audioBtnEl.addEventListener('click', () => this.toggleAudio());
+    dom.calibrateBtnEl.addEventListener('click', () => this.recalibrateInGame());
+    dom.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
+    dom.readyEnterBtnEl.addEventListener('click', () => this.startFromOverlay('enter_vr'));
+    dom.readyCalibrateBtnEl.addEventListener('click', () => this.startFromOverlay('calibrate'));
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('blur', this.onWindowBlurBound);
@@ -336,31 +238,23 @@ export class VrApp {
     window.removeEventListener('pagehide', this.onPageHideBound);
     this.session?.leave();
     this.input.dispose();
+    this.audio.dispose();
     this.sceneView.dispose();
   }
 
-  private mustEl(id: string): HTMLElement {
-    const el = this.root.querySelector<HTMLElement>(`#${id}`);
-    if (!el) throw new Error(`Élément DOM introuvable : #${id}`);
-    return el;
-  }
-
-  private mustSelector(selector: string): HTMLElement {
-    const el = this.root.querySelector<HTMLElement>(selector);
-    if (!el) throw new Error(`Élément DOM introuvable : ${selector}`);
-    return el;
-  }
+  /* ---------------------------------------------------------------- Session WebXR */
 
   private async detectWebXrSupport(): Promise<void> {
     if (this.mode !== 'vr') return;
     try {
-      const supported = (await navigator.xr?.isSessionSupported('immersive-vr')) ?? false;
-      this.xrSupported = supported;
-      if (supported) {
-        this.enterVrBtnEl.classList.remove('hidden');
+      this.xrSupported = (await navigator.xr?.isSessionSupported('immersive-vr')) ?? false;
+      if (this.xrSupported) {
+        this.dom.enterVrBtnEl.classList.remove('hidden');
+        this.updateHud();
       } else {
-        this.joinStatusEl.textContent =
-          'WebXR immersif non détecté sur ce navigateur. Vous pouvez tout de même rejoindre ou utiliser ?mode=sim.';
+        this.dom.setJoinStatus(
+          'WebXR immersif non détecté sur ce navigateur. Vous pouvez tout de même rejoindre ou utiliser ?mode=sim.',
+        );
       }
     } catch {
       this.xrSupported = false;
@@ -369,25 +263,30 @@ export class VrApp {
 
   private async enterWebXr(): Promise<void> {
     if (!this.xrSupported || !navigator.xr) return;
+    this.audio.unlock();
     try {
       const xrSession = await navigator.xr.requestSession('immersive-vr', {
-        optionalFeatures: ['local-floor', 'bounded-floor'],
+        // Indispensable : sans elle, la hauteur du casque (accroupissement) est inconnue.
+        requiredFeatures: ['local-floor'],
+        optionalFeatures: ['bounded-floor'],
       });
       await this.sceneView.renderer.xr.setSession(xrSession);
       this.detachXrSessionListeners();
       this.activeXrSession = xrSession;
       this.activityGuard.onXrSessionStart(xrSession.visibilityState);
       this.stopBackgroundKeepalive();
-      this.shellEl.classList.add('xr-active');
+      this.dom.shellEl.classList.add('xr-active');
       this.sceneView.setXrHudVisible(true);
       xrSession.addEventListener('visibilitychange', this.onXrVisibilityChangeBound);
       xrSession.addEventListener('end', this.onXrSessionEndBound);
-      this.enterVrBtnEl.classList.add('hidden');
-      this.calibrateStandingHeight(false, false);
-      this.confirmVrReady('enter_vr');
+      this.dom.enterVrBtnEl.classList.add('hidden');
+      // Remise à zéro : la caméra porte encore la pose hors VR jusqu'au premier suivi.
+      this.sceneView.camera.position.set(0, 0, 0);
+      this.roomScale.reset();
+      this.calibration = new CalibrationCountdown();
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      this.showBanner(`Impossible de démarrer WebXR : ${reason}`, true);
+      this.dom.showBanner(`Impossible de démarrer WebXR : ${reason}`, true);
     }
   }
 
@@ -413,14 +312,7 @@ export class VrApp {
   private startBackgroundKeepalive(): void {
     if (this.backgroundKeepaliveId !== null) return;
     this.backgroundKeepaliveId = window.setInterval(() => {
-      if (
-        !this.hostPaused &&
-        this.hudState.snapshot?.status === 'playing' &&
-        this.player !== null &&
-        this.activityGuard.canEmitPose()
-      ) {
-        this.sendPoseNow();
-      }
+      if (this.isPlaying() && this.activityGuard.canEmitPose()) this.sendPoseNow();
     }, DESKTOP_BG_KEEPALIVE_MS);
   }
 
@@ -431,22 +323,34 @@ export class VrApp {
     }
   }
 
+  /* ---------------------------------------------------------------- Réseau */
+
+  private isPlaying(): boolean {
+    return (
+      this.player !== null &&
+      this.hudState.connected &&
+      !this.hostPaused &&
+      this.hudState.snapshot?.status === 'playing'
+    );
+  }
+
   private connectWithCode(): void {
-    const code = normalizeRoomCode(this.codeInputEl.value);
+    const { dom } = this;
+    const code = normalizeRoomCode(dom.codeInputEl.value);
     if (code.length !== 4) {
-      this.joinStatusEl.className = 'status-text error';
-      this.joinStatusEl.textContent = 'Veuillez saisir un code valide de 4 caractères.';
+      dom.setJoinStatus('Veuillez saisir un code valide de 4 caractères.', true);
       return;
     }
 
     this.session?.leave();
     this.connectedCode = code;
-    this.joinBtnEl.disabled = true;
-    this.joinStatusEl.className = 'status-text';
-    this.joinStatusEl.textContent = `Connexion à la salle ${code}…`;
+    dom.joinBtnEl.disabled = true;
+    dom.setJoinStatus(`Connexion à la salle ${code}…`);
 
     const session = new PeerSession('client', code, {
-      onStatusChange: (diag) => this.updateDiagnostics(diag),
+      onStatusChange: (diag) => {
+        this.networkLabel = dom.updateNetwork(diag);
+      },
       onPeerConnected: () => {
         this.hudState = applyPeerConnected(this.hudState);
         this.snapSeqGuard.reset();
@@ -461,46 +365,18 @@ export class VrApp {
       },
       onPeerDisconnected: () => {
         this.hudState = applyPeerDisconnected(this.hudState);
-        this.showBanner('Connexion perdue avec l’hôte mobile — partie mise en pause.', true);
+        dom.showBanner('Connexion perdue avec l’hôte mobile — partie mise en pause.', true);
         this.updateHud();
       },
       onRealtimeMessage: (msg) => {
         if (msg.t !== 's') return;
-        if (!this.maze || this.hudState.roundId === null || msg.roundId !== this.hudState.roundId) {
-          return;
-        }
-        if (!this.snapSeqGuard.accept(msg.seq)) return;
-        this.lastSnapshotAtMs = performance.now();
-        const applied = applyHostSnapshot(msg, this.maze.pelletCells.length);
-        this.hudState = applySnapshotUpdate(this.hudState, applied);
-        if (this.hudState.snapshot) {
-          this.finger = { ...this.hudState.snapshot.finger };
-          this.hostPaused = this.hudState.snapshot.paused;
-          if (this.hostStaleBannerShown && !this.hostPaused) {
-            this.hostStaleBannerShown = false;
-            this.hideBanner();
-          }
-          if (this.player) {
-            this.player.lives = this.hudState.snapshot.lives;
-            if (this.hudState.snapshot.status !== 'playing') {
-              this.player.x = this.hudState.snapshot.player.x;
-              this.player.z = this.hudState.snapshot.player.z;
-              this.player.y = this.hudState.snapshot.player.y;
-              this.player.yaw = this.hudState.snapshot.player.yaw;
-              this.player.standingHeight = this.hudState.snapshot.player.standingHeight;
-              this.player.crouching = this.hudState.snapshot.player.crouching;
-              this.player.invincibleRemaining = this.hudState.snapshot.invincibleRemaining;
-            }
-          }
-        }
-        this.updateHud();
+        this.handleSnapshot(msg);
       },
       onReliableMessage: (msg) => this.handleReliableMessage(msg),
       onError: (message) => {
-        this.joinBtnEl.disabled = false;
-        this.joinStatusEl.className = 'status-text error';
-        this.joinStatusEl.textContent = message;
-        this.showBanner(message, true);
+        dom.joinBtnEl.disabled = false;
+        dom.setJoinStatus(message, true);
+        dom.showBanner(message, true);
       },
     });
 
@@ -508,32 +384,93 @@ export class VrApp {
     session.connect();
   }
 
+  private handleSnapshot(msg: HostSnapshotPacket): void {
+    if (!this.maze || this.hudState.roundId === null || msg.roundId !== this.hudState.roundId) {
+      return;
+    }
+    if (!this.snapSeqGuard.accept(msg.seq)) return;
+    this.lastSnapshotAtMs = performance.now();
+    if (this.hostStale) {
+      this.hostStale = false;
+      this.dom.hideBanner();
+    }
+
+    const previousExtras = this.hudState.snapshot?.extras ?? null;
+    const wasUnlocked = this.hudState.snapshot?.exitUnlocked ?? false;
+    this.hudState = applySnapshotUpdate(
+      this.hudState,
+      applyHostSnapshot(msg, this.maze.pelletCells.length),
+    );
+    const snapshot = this.hudState.snapshot;
+    if (!snapshot) return;
+
+    this.finger = { ...snapshot.finger };
+    this.hostPaused = snapshot.paused;
+    this.announceExtras(previousExtras, snapshot.extras);
+    if (snapshot.exitUnlocked && !wasUnlocked) this.audio.play('exit');
+
+    if (this.player) {
+      this.player.lives = snapshot.lives;
+      if (snapshot.poseEpoch !== this.poseEpoch) {
+        this.poseEpoch = snapshot.poseEpoch;
+        this.moveToHostPosition(snapshot.player);
+      } else if (snapshot.status !== 'playing') {
+        this.player.x = snapshot.player.x;
+        this.player.z = snapshot.player.z;
+        this.player.invincibleRemaining = snapshot.invincibleRemaining;
+      }
+    }
+    this.updateHud();
+  }
+
+  /** L'hôte impose une position (resynchronisation, téléporteur) : on s'y place d'un coup. */
+  private moveToHostPosition(pos: Vec2): void {
+    if (!this.player) return;
+    this.player.x = pos.x;
+    this.player.z = pos.z;
+    this.player.knockbackRemaining = 0;
+    this.viewPos = { x: pos.x, z: pos.z };
+  }
+
+  private announceExtras(before: SnapshotExtras | null, now: SnapshotExtras): void {
+    if (!before) return;
+    if (now.beacon && now.beacon.remaining > (before.beacon?.remaining ?? 0)) {
+      this.audio.play('beacon');
+    }
+    if (now.heldItem && now.heldItem !== before.heldItem) {
+      this.audio.play('bonus');
+      this.showToast(`${BONUS_LABELS[now.heldItem]} : ${this.mode === 'sim' ? 'touche E' : 'gâchette'}`);
+    }
+    for (const kind of ['power', 'titan', 'xray'] as const) {
+      if (now[kind] > before[kind]) {
+        this.audio.play('bonus');
+        this.showToast(`${BONUS_LABELS[kind]} !`);
+      }
+    }
+  }
+
   private handleReliableMessage(msg: ReliableMessage): void {
     switch (msg.t) {
       case 'welcome':
       case 'restart_evt': {
-        this.initWorldFromSnapshot(
-          msg.seed,
-          msg.roundId,
-          msg.t === 'welcome' ? msg.paused : false,
-          msg.snapshot,
-        );
-        this.joinOverlayEl.classList.add('hidden');
-        this.joinBtnEl.disabled = false;
-        if (msg.t === 'welcome' && msg.paused) {
-          this.showBanner('L’hôte mobile est actuellement en arrière-plan (en pause).', false);
+        const paused = msg.t === 'welcome' && msg.paused;
+        this.initWorldFromSnapshot(msg.seed, msg.roundId, paused, msg.snapshot);
+        this.dom.hideJoinOverlay();
+        if (paused) {
+          this.dom.showBanner('L’hôte mobile est actuellement en arrière-plan (en pause).', false);
         } else {
-          this.hideBanner();
+          this.dom.hideBanner();
         }
-        this.updateHud();
         break;
       }
       case 'pellet_evt':
         this.hudState = applyPelletEvent(this.hudState, msg.pelletIndex, msg.energy);
-        this.updateHud();
+        this.audio.play('pellet');
         break;
       case 'damage_evt':
-        this.damageFlashRemaining = 0.55;
+        this.damageFlashRemaining = DAMAGE_FLASH_SECONDS;
+        this.audio.play('damage');
+        this.input.pulse(1, 250);
         this.hudState = applyDamageEvent(this.hudState, msg.lives);
         if (this.player) {
           this.player.lives = msg.lives;
@@ -542,30 +479,29 @@ export class VrApp {
           this.player.knockbackVz = msg.knockbackVz;
           this.player.knockbackRemaining = msg.duration;
         }
-        this.updateHud();
         break;
       case 'host_status':
         this.hostPaused = msg.paused;
         if (msg.paused) {
-          this.showBanner(
+          this.dom.showBanner(
             'Hôte mobile en pause (onglet en arrière-plan ou écran verrouillé).',
             false,
           );
         } else {
-          this.hideBanner();
+          this.dom.hideBanner();
         }
-        this.updateHud();
         break;
       case 'gameover_evt':
         this.hudState = applyGameOverEvent(this.hudState, msg);
+        this.audio.play(msg.status);
         if (this.player && this.hudState.snapshot) {
           this.player.lives = this.hudState.snapshot.lives;
         }
-        this.updateHud();
         break;
       default:
-        break;
+        return;
     }
+    this.updateHud();
   }
 
   private initWorldFromSnapshot(
@@ -574,32 +510,38 @@ export class VrApp {
     paused: boolean,
     snapshot: HostSnapshotPacket,
   ): void {
-    const maze = generateMaze(seed);
+    // Le même labyrinthe est ré-annoncé à chaque poignée de main : inutile de le reconstruire.
+    const sameWorld = this.maze?.seed === seed >>> 0;
+    const maze = sameWorld && this.maze ? this.maze : generateMaze(seed);
     this.maze = maze;
     const applied = applyHostSnapshot(snapshot, maze.pelletCells.length);
+    const standingHeight = this.calibratedHeight ?? applied.player.standingHeight;
 
     this.player = {
       x: applied.player.x,
       z: applied.player.z,
-      y: applied.player.y,
-      yaw: applied.player.yaw,
-      standingHeight: applied.player.standingHeight,
-      crouching: applied.player.crouching,
+      y: this.player?.y ?? applied.player.y,
+      yaw: this.player?.yaw ?? applied.player.yaw,
+      standingHeight,
+      crouching: this.player?.crouching ?? applied.player.crouching,
       lives: applied.lives,
       invincibleRemaining: applied.invincibleRemaining,
       knockbackRemaining: 0,
       knockbackVx: 0,
       knockbackVz: 0,
     };
-    this.input.setStandingHeight(this.player.standingHeight);
+    this.input.setStandingHeight(standingHeight);
+    this.viewPos = { x: this.player.x, z: this.player.z };
+    this.poseEpoch = applied.poseEpoch;
     this.finger = { ...applied.finger };
     this.hudState = applyAuthoritativeWelcome(this.hudState, roundId, applied);
     this.hostPaused = paused;
+    this.hostStale = false;
     this.syncAccumulator = 0;
     this.snapSeqGuard.reset();
     this.snapSeqGuard.accept(snapshot.seq);
     this.lastSnapshotAtMs = performance.now();
-    this.sceneView.buildMaze(maze);
+    if (!sameWorld) this.sceneView.buildMaze(maze, applied.ghosts);
     this.sceneView.applySyncedState(applied, 1, performance.now());
   }
 
@@ -609,12 +551,7 @@ export class VrApp {
     const status = this.hudState.snapshot?.status;
     if (status !== 'waiting' && status !== 'ready') return;
     this.hudState = markLocalVrReadySent(this.hudState);
-    this.session.sendReliable({
-      v: PROTOCOL_VERSION,
-      t: 'vr_ready',
-      roundId,
-      trigger,
-    });
+    this.session.sendReliable({ v: PROTOCOL_VERSION, t: 'vr_ready', roundId, trigger });
     this.updateHud();
   }
 
@@ -624,309 +561,324 @@ export class VrApp {
     const status = this.hudState.snapshot?.status;
     if (status !== 'playing' && status !== 'ready') return;
     this.hudState = markLocalVrInactive(this.hudState);
+    this.session.sendReliable({ v: PROTOCOL_VERSION, t: 'vr_inactive', roundId, reason });
+    this.updateHud();
+  }
+
+  private sendPoseNow(): void {
+    if (!this.player || !this.session) return;
+    this.poseSeq += 1;
+    const round = (value: number): number => Math.round(value * 1000) / 1000;
+    this.session.sendRealtime({
+      v: PROTOCOL_VERSION,
+      t: 'p',
+      seq: this.poseSeq,
+      x: round(this.player.x),
+      z: round(this.player.z),
+      y: round(this.player.y),
+      yaw: round(this.player.yaw),
+      standingHeight: round(this.player.standingHeight),
+      crouching: this.player.crouching,
+      epoch: this.poseEpoch,
+    });
+  }
+
+  /* ---------------------------------------------------------------- Actions du joueur */
+
+  private startFromOverlay(trigger: VrReadyTrigger): void {
+    this.audio.unlock();
+    if (this.mode === 'vr' && this.xrSupported && !this.activeXrSession) {
+      void this.enterWebXr();
+      return;
+    }
+    this.confirmVrReady(trigger);
+  }
+
+  private setStandingHeight(height: number): void {
+    this.calibratedHeight = height;
+    if (this.player) this.player.standingHeight = height;
+    this.input.setStandingHeight(height);
+  }
+
+  private recalibrateInGame(): void {
+    if (!this.player) return;
+    const status = this.hudState.snapshot?.status;
+    if (status === 'waiting' || status === 'ready') {
+      this.handleTrigger();
+      return;
+    }
+    const frame = this.lastInput;
+    if (frame?.xrActive) {
+      if (!canRecalibrateInGame(frame.headHeight, this.player.standingHeight)) {
+        this.showToast('Redressez-vous pour calibrer');
+        return;
+      }
+      this.setStandingHeight(frame.headHeight);
+    }
+    this.showToast(`Taille debout : ${this.player.standingHeight.toFixed(2)} m`);
+  }
+
+  private handleTrigger(): void {
+    const status = this.hudState.snapshot?.status;
+    if (status === 'waiting' || status === 'ready') {
+      const frame = this.lastInput;
+      // La consigne affichée demande d'être debout : on en profite pour mesurer.
+      if (frame?.xrActive && frame.headLocal && this.player) {
+        if (
+          isPlausibleStandingHeight(frame.headHeight) &&
+          !computeCrouchState(frame.headHeight, this.player.standingHeight)
+        ) {
+          this.setStandingHeight(frame.headHeight);
+        }
+      }
+      this.confirmVrReady('calibrate');
+      return;
+    }
+    if (!this.isPlaying() || !this.player || !this.session || this.hudState.roundId === null) return;
+    if (!this.hudState.snapshot?.extras.heldItem) return;
     this.session.sendReliable({
       v: PROTOCOL_VERSION,
-      t: 'vr_inactive',
-      roundId,
-      reason,
+      t: 'use_item',
+      roundId: this.hudState.roundId,
+      yaw: this.player.yaw,
     });
-    this.updateHud();
   }
 
   private cycleComfortLevel(): void {
     this.comfortLevel = nextComfortLevel(this.comfortLevel);
     saveComfortLevel(this.comfortLevel, safeGetLocalStorage());
-    this.comfortBtnEl.textContent = formatComfortLabel(this.comfortLevel);
-    this.lastDomHudSignature = '';
-    this.updateHud();
+    this.dom.comfortBtnEl.textContent = formatComfortLabel(this.comfortLevel);
   }
 
-  private calibrateStandingHeight(showToast = true, confirmIfWaiting = true): void {
-    if (!this.player) return;
-    const sample = this.input.sample(0, this.player.standingHeight);
-    if (sample.xrActive && sample.headHeight > 0.7) {
-      this.player.standingHeight = sample.headHeight;
-    }
-    this.input.setStandingHeight(this.player.standingHeight);
-
-    const status = this.hudState.snapshot?.status;
-    if (confirmIfWaiting && (status === 'waiting' || status === 'ready')) {
-      this.confirmVrReady('calibrate');
-    }
-
-    if (showToast) {
-      this.showBanner(`Taille debout calibrée (${this.player.standingHeight.toFixed(2)} m).`, false);
-      window.setTimeout(() => {
-        if (!this.hostPaused) this.hideBanner();
-      }, 1800);
-    }
+  private toggleAudio(): void {
+    const enabled = !this.audio.isEnabled();
+    this.audio.unlock();
+    this.audio.setEnabled(enabled);
+    saveAudioEnabled(enabled, safeGetLocalStorage());
+    this.dom.audioBtnEl.textContent = formatAudioLabel(enabled);
   }
+
+  private showToast(text: string): void {
+    this.toast = { text, remaining: TOAST_SECONDS };
+  }
+
+  /* ---------------------------------------------------------------- Boucle de rendu */
 
   private frame(nowMs: number): void {
     const safeNowMs = Number.isFinite(nowMs) ? nowMs : performance.now();
     const dt = Math.max(0.001, Math.min(0.08, (safeNowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = safeNowMs;
 
-    if (this.damageFlashRemaining > 0) {
-      this.damageFlashRemaining = Math.max(0, this.damageFlashRemaining - dt);
+    this.damageFlashRemaining = Math.max(0, this.damageFlashRemaining - dt);
+    if (this.toast) {
+      this.toast.remaining -= dt;
+      if (this.toast.remaining <= 0) this.toast = null;
     }
+
+    this.sceneView.refreshXrCamera();
+    const input = this.input.sample(
+      dt,
+      this.player?.standingHeight ?? this.calibratedHeight ?? DEFAULT_STANDING_HEIGHT,
+    );
+    this.lastInput = input;
+    this.handleInputActions(input, dt);
 
     if (this.maze && this.player) {
-      const inputFrame = this.input.sample(dt, this.player.standingHeight);
-      if (inputFrame.calibratePressed) {
-        this.calibrateStandingHeight();
-      }
-      if (inputFrame.comfortCyclePressed) {
-        this.cycleComfortLevel();
-      }
-      if (inputFrame.toggleHud3dPressed && !inputFrame.xrActive) {
-        this.simHud3dPreview = !this.simHud3dPreview;
-        this.sceneView.setXrHudVisible(this.simHud3dPreview);
-      }
-
-      const synced = this.hudState.snapshot;
-      const isPlaying = !this.hostPaused && synced?.status === 'playing';
-
-      if (inputFrame.xrActive && inputFrame.snapTurnDelta !== 0) {
-        this.snapYawOffset = normalizeAngle(this.snapYawOffset + inputFrame.snapTurnDelta);
-      }
-
-      // Déplacement local zéro latence : uniquement quand la partie est en cours.
-      if (isPlaying) {
-        this.player = stepPlayerMovement(
-          this.player,
-          {
-            moveForward: inputFrame.moveForward,
-            moveRight: inputFrame.moveRight,
-            yaw: inputFrame.yaw,
-            headHeight: inputFrame.headHeight,
-          },
-          this.maze,
-          this.finger,
-          dt,
-        );
-      }
-
-      let horizontalSpeed = 0;
-      let angularSpeed = 0;
-      if (this.hasPrevPlayerPose) {
-        horizontalSpeed = Math.hypot(
-          this.player.x - this.prevPlayerX,
-          this.player.z - this.prevPlayerZ,
-        ) / dt;
-        angularSpeed = inputFrame.xrActive
-          ? Math.abs(inputFrame.snapTurnDelta) / dt
-          : Math.abs(normalizeAngle(inputFrame.yaw - this.prevSimYaw)) / dt;
-      }
-      this.hasPrevPlayerPose = true;
-      this.prevPlayerX = this.player.x;
-      this.prevPlayerZ = this.player.z;
-      this.prevSimYaw = inputFrame.yaw;
-
-      this.sceneView.updateCameraPose(
-        this.player.x,
-        this.player.z,
-        this.player.y,
-        this.player.yaw,
-        inputFrame.pitch,
-        inputFrame.xrActive,
-        this.snapYawOffset,
-      );
-
-      if (synced) {
-        this.sceneView.applySyncedState(synced, dt, safeNowMs);
-      }
-
-      this.sceneView.updateComfortVignette(
-        horizontalSpeed,
-        angularSpeed,
-        this.comfortLevel,
-        dt,
-      );
-
-      const xrActive = inputFrame.xrActive;
-      this.sceneView.updateStatusTint(
-        this.player.crouching,
-        this.damageFlashRemaining,
-        xrActive,
-        safeNowMs,
-      );
-      if (xrActive || this.simHud3dPreview) {
-        const view = deriveVrHudView(this.hudState);
-        const fingerAlert = computeFingerAlert(
-          { x: this.player.x, z: this.player.z },
-          this.player.yaw,
-          this.finger,
-        );
-        this.sceneView.updateXrHud(
-          deriveXrHudRenderData(view, {
-            hostPaused: this.hostPaused,
-            crouching: this.player.crouching,
-            networkLabel: this.networkLabel,
-            comfortLevelLabel: formatComfortLabel(this.comfortLevel),
-            fingerAlert,
-          }),
-        );
-        this.sceneView.updateXrHudPose(dt);
-      }
-
-      // Envoi de la pose vers l'hôte mobile à 30 Hz uniquement pendant la partie active
-      // (flux continu même immobile en session WebXR active ; interrompu sur xr_hidden).
-      if (isPlaying && this.activityGuard.canEmitPose()) {
-        this.syncAccumulator += dt;
-        if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
-          this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
-          this.sendPoseNow();
-        }
-      } else {
-        this.syncAccumulator = 0;
-      }
-
-      // Watchdog : alerte si l'hôte mobile ne répond plus (ex. onglet gelé).
-      const hostStaleTimeoutMs = this.desktopSession
-        ? HOST_STALE_TIMEOUT_DESKTOP_MS
-        : HOST_STALE_TIMEOUT_MS;
-      if (
-        this.session &&
-        this.hudState.connected &&
-        synced !== null &&
-        !this.hostPaused &&
-        this.lastSnapshotAtMs > 0 &&
-        safeNowMs - this.lastSnapshotAtMs > hostStaleTimeoutMs
-      ) {
-        this.hostStaleBannerShown = true;
-        this.showBanner(
-          'Signal de l’hôte mobile interrompu (onglet en veille ou réseau instable ?).',
-          true,
-        );
-      }
-
-      this.updateHud();
+      this.stepLocalPlayer(input, this.player, this.maze, dt, safeNowMs);
     }
-
+    this.updateOverlays(input, dt, safeNowMs);
     this.sceneView.render();
   }
 
-  private sendPoseNow(): void {
-    if (!this.player || !this.session) return;
-    this.poseSeq += 1;
-    this.session.sendRealtime({
-      v: PROTOCOL_VERSION,
-      t: 'p',
-      seq: this.poseSeq,
-      x: Math.round(this.player.x * 1000) / 1000,
-      z: Math.round(this.player.z * 1000) / 1000,
-      y: Math.round(this.player.y * 1000) / 1000,
-      yaw: Math.round(this.player.yaw * 1000) / 1000,
-      standingHeight: Math.round(this.player.standingHeight * 1000) / 1000,
-      crouching: this.player.crouching,
-    });
+  private handleInputActions(input: VrInputFrame, dt: number): void {
+    if (this.calibration && input.xrActive) {
+      const height = this.calibration.update(
+        dt,
+        input.headLocal ? input.headHeight : null,
+        input.triggerPressed,
+      );
+      if (height !== null) {
+        this.calibration = null;
+        this.setStandingHeight(height);
+        this.confirmVrReady('enter_vr');
+      }
+    } else if (input.triggerPressed) {
+      this.handleTrigger();
+    }
+    if (input.calibratePressed) this.recalibrateInGame();
+    if (input.comfortCyclePressed) this.cycleComfortLevel();
+    if (input.toggleAudioPressed) this.toggleAudio();
+    if (input.toggleHud3dPressed && !input.xrActive) {
+      this.simHud3dPreview = !this.simHud3dPreview;
+      this.sceneView.setXrHudVisible(this.simHud3dPreview);
+    }
+    if (input.snapTurnDelta !== 0) {
+      this.snapYawOffset = normalizeAngle(this.snapYawOffset + input.snapTurnDelta);
+    }
+  }
+
+  private stepLocalPlayer(
+    input: VrInputFrame,
+    player: PlayerState,
+    maze: MazeData,
+    dt: number,
+    nowMs: number,
+  ): void {
+    const isPlaying = this.isPlaying();
+    // Le yaw du casque est physique ; la rotation par paliers du rig s'y ajoute.
+    const yaw = input.xrActive ? normalizeAngle(input.yaw + this.snapYawOffset) : input.yaw;
+    const physical = this.roomScale.update(input.headLocal, this.snapYawOffset);
+    let artificialSpeed = 0;
+
+    if (isPlaying) {
+      // Déplacement local zéro latence.
+      const next = stepPlayerMovement(
+        player,
+        {
+          moveForward: input.moveForward,
+          moveRight: input.moveRight,
+          yaw,
+          headHeight: input.headHeight,
+          physicalDx: physical.x,
+          physicalDz: physical.z,
+        },
+        maze,
+        this.finger,
+        dt,
+      );
+      if (this.wasPlaying) {
+        // Seul le mouvement non ressenti par le corps doit déclencher le vignettage.
+        artificialSpeed =
+          Math.hypot(next.x - player.x - physical.x, next.z - player.z - physical.z) / dt;
+      }
+      this.player = next;
+      this.viewPos = { x: next.x, z: next.z };
+    } else {
+      // Hors partie, le joueur ne bouge pas dans le jeu mais la vue suit toujours la tête.
+      player.y = input.headHeight;
+      player.yaw = yaw;
+      this.viewPos = { x: this.viewPos.x + physical.x, z: this.viewPos.z + physical.z };
+    }
+    this.wasPlaying = isPlaying;
+
+    const angularSpeed = input.xrActive
+      ? Math.abs(input.snapTurnDelta) / dt
+      : Math.abs(normalizeAngle(yaw - (this.prevYaw ?? yaw))) / dt;
+    this.prevYaw = yaw;
+
+    const view = input.xrActive ? this.viewPos : (this.player ?? player);
+    this.sceneView.updateCameraPose(
+      view.x,
+      view.z,
+      input.headHeight,
+      yaw,
+      input.pitch,
+      input.xrActive,
+      this.snapYawOffset,
+    );
+    this.sceneView.updateComfortVignette(artificialSpeed, angularSpeed, this.comfortLevel, dt);
+
+    const synced = this.hudState.snapshot;
+    if (synced) this.sceneView.applySyncedState(synced, dt, nowMs);
+    this.audio.update(synced, { x: view.x, z: view.z, y: input.headHeight, yaw }, isPlaying);
+    if (isPlaying) this.pulseNearGhosts(dt);
+
+    // Envoi de la pose à 30 Hz uniquement pendant la partie active
+    // (flux continu même immobile ; interrompu sur xr_hidden).
+    if (isPlaying && this.activityGuard.canEmitPose()) {
+      this.syncAccumulator += dt;
+      if (this.syncAccumulator >= NETWORK_SYNC_INTERVAL) {
+        this.syncAccumulator %= NETWORK_SYNC_INTERVAL;
+        this.sendPoseNow();
+      }
+    } else {
+      this.syncAccumulator = 0;
+    }
+
+    this.watchHost(nowMs);
+  }
+
+  /** Battement dans les manettes, plus fort et plus rapide quand un fantôme approche. */
+  private pulseNearGhosts(dt: number): void {
+    this.hapticCooldown -= dt;
+    const { player } = this;
+    const snapshot = this.hudState.snapshot;
+    if (this.hapticCooldown > 0 || !player || !snapshot || snapshot.extras.power > 0) return;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const ghost of snapshot.ghosts) {
+      if (ghost.stunned) continue;
+      nearest = Math.min(nearest, Math.hypot(ghost.x - player.x, ghost.z - player.z));
+    }
+    if (nearest > HAPTIC_GHOST_RANGE) return;
+    const closeness = 1 - nearest / HAPTIC_GHOST_RANGE;
+    this.input.pulse(0.15 + closeness * 0.45, 40);
+    this.hapticCooldown = 0.7 - closeness * 0.45;
+  }
+
+  /** Alerte si l'hôte mobile ne répond plus (ex. onglet gelé). */
+  private watchHost(nowMs: number): void {
+    const timeout = this.desktopSession ? HOST_STALE_TIMEOUT_DESKTOP_MS : HOST_STALE_TIMEOUT_MS;
+    if (
+      this.hostStale ||
+      !this.hudState.connected ||
+      this.hudState.snapshot === null ||
+      this.hostPaused ||
+      nowMs - this.lastSnapshotAtMs <= timeout
+    ) {
+      return;
+    }
+    this.hostStale = true;
+    this.dom.showBanner(
+      'Signal de l’hôte mobile interrompu (onglet en veille ou réseau instable ?).',
+      true,
+    );
+  }
+
+  private updateOverlays(input: VrInputFrame, dt: number, nowMs: number): void {
+    const crouching = this.player?.crouching ?? false;
+    this.sceneView.updateStatusTint(crouching, this.damageFlashRemaining, input.xrActive, nowMs);
+
+    if (input.xrActive || this.simHud3dPreview) {
+      const view = deriveVrHudView(this.hudState);
+      this.sceneView.updateXrHud(
+        deriveXrHudRenderData(view, {
+          hostPaused: this.hostPaused,
+          crouching,
+          networkLabel: this.networkLabel,
+          comfortLevelLabel: formatComfortLabel(this.comfortLevel),
+          fingerAlert: this.player
+            ? computeFingerAlert(this.player, this.player.yaw, this.finger)
+            : null,
+        }),
+      );
+      this.sceneView.updateXrHudPose(dt);
+      this.sceneView.updateXrPrompt(
+        deriveXrPrompt({
+          view,
+          connected: this.hudState.connected,
+          hostPaused: this.hostPaused,
+          hostStale: this.hostStale,
+          calibrationRemaining: this.calibration?.remaining ?? null,
+          toast: this.toast?.text ?? null,
+        }),
+        dt,
+      );
+    } else {
+      this.sceneView.updateXrPrompt(null, dt);
+    }
+    this.updateHud();
   }
 
   private updateHud(): void {
-    const view = deriveVrHudView(this.hudState);
-    const crouching = this.player?.crouching ?? false;
-    const damaged = this.damageFlashRemaining > 0;
-    const domSignature = [
-      view.livesText,
-      view.pelletsText,
-      view.statusLabel,
-      view.status ?? 'none',
-      view.showReadyOverlay ? '1' : '0',
-      view.isResuming ? '1' : '0',
-      view.gameOverOverlay ?? 'none',
-      view.statusMessage,
-      this.hostPaused ? '1' : '0',
-      this.xrSupported ? '1' : '0',
-      this.player ? '1' : '0',
-      crouching ? '1' : '0',
-      damaged ? '1' : '0',
-    ].join('|');
-
-    if (domSignature === this.lastDomHudSignature) {
-      return;
-    }
-    this.lastDomHudSignature = domSignature;
-
-    this.hudLivesEl.textContent = view.livesText;
-    this.hudPelletsEl.textContent = view.pelletsText;
-
-    this.hudGameStatusEl.textContent = view.statusLabel;
-    this.hudGameStatusEl.className = 'badge';
-    if (view.status === 'playing' && !this.hostPaused) {
-      this.hudGameStatusEl.classList.add('badge-ok');
-    } else if (view.gameOverOverlay === 'defeat') {
-      this.hudGameStatusEl.classList.add('badge-err');
-    } else if (view.gameOverOverlay === 'victory') {
-      this.hudGameStatusEl.classList.add('badge-ok');
-    } else {
-      this.hudGameStatusEl.classList.add('badge-warn');
-    }
-
-    if (view.showReadyOverlay) {
-      this.readyOverlayEl.classList.remove('hidden');
-      this.readyTitleEl.textContent = view.isResuming
-        ? 'Partie en pause'
-        : 'En attente de démarrage';
-      this.readyDescEl.textContent = view.statusMessage;
-      this.readyEnterBtnEl.textContent = view.isResuming
-        ? 'Reprendre la partie'
-        : this.mode === 'vr' && this.xrSupported
-          ? 'Entrer en VR'
-          : 'Entrer en VR / Démarrer';
-    } else {
-      this.readyOverlayEl.classList.add('hidden');
-    }
-
-    if (view.gameOverOverlay === 'victory' || view.gameOverOverlay === 'defeat') {
-      this.gameoverOverlayEl.classList.remove('hidden');
-      this.gameoverTitleEl.textContent =
-        view.gameOverOverlay === 'victory' ? 'Victoire !' : 'Défaite';
-      this.gameoverDescEl.textContent = view.statusMessage;
-    } else {
-      this.gameoverOverlayEl.classList.add('hidden');
-    }
-
-    if (this.player) {
-      this.hudPostureEl.textContent = this.player.crouching ? 'Accroupi (-40%)' : 'Debout';
-      this.hudPostureEl.className = this.player.crouching ? 'badge badge-ok' : 'badge';
-      this.vignetteEl.classList.toggle('crouching', this.player.crouching);
-    }
-
-    this.vignetteEl.classList.toggle('damaged', this.damageFlashRemaining > 0);
-  }
-
-  private updateDiagnostics(diag: PeerDiagnostics): void {
-    this.hudNetEl.className = 'badge';
-    if (diag.status === 'connected') {
-      this.hudNetEl.classList.add('badge-ok');
-      const rtt = diag.rttMs !== null ? ` · ${diag.rttMs} ms` : '';
-      this.networkLabel = `Connecté${rtt}`;
-      this.hudNetEl.textContent = this.networkLabel;
-    } else if (diag.status === 'error') {
-      this.hudNetEl.classList.add('badge-err');
-      this.networkLabel = 'Erreur P2P';
-      this.hudNetEl.textContent = this.networkLabel;
-      this.joinBtnEl.disabled = false;
-      this.joinStatusEl.className = 'status-text error';
-      this.joinStatusEl.textContent = diag.detail;
-    } else {
-      this.hudNetEl.classList.add('badge-warn');
-      this.networkLabel =
-        diag.status === 'connecting_relay' ? 'Connexion relais…' : 'Recherche salle…';
-      this.hudNetEl.textContent = this.networkLabel;
-      this.joinStatusEl.className = 'status-text';
-      this.joinStatusEl.textContent = diag.detail;
-    }
-  }
-
-  private showBanner(text: string, isError: boolean): void {
-    this.bannerEl.classList.remove('hidden');
-    this.bannerEl.classList.toggle('error', isError);
-    this.bannerTextEl.textContent = text;
-  }
-
-  private hideBanner(): void {
-    this.bannerEl.classList.add('hidden');
+    const extras = this.hudState.snapshot?.extras;
+    const effects = extras ? describeExtras(extras) : '';
+    this.dom.updateHud({
+      view: deriveVrHudView(this.hudState),
+      hostPaused: this.hostPaused,
+      xrSupported: this.xrSupported,
+      crouching: this.player ? this.player.crouching : null,
+      damaged: this.damageFlashRemaining > 0,
+      effectsText: this.toast?.text ?? effects,
+    });
   }
 }
