@@ -375,17 +375,17 @@ export class VrScene {
     yaw: number,
     pitch: number,
     xrActive: boolean,
-    snapYawOffset = 0,
+    rigYawOffset = 0,
+    rigPosX?: number,
+    rigPosZ?: number,
   ): void {
     if (xrActive) {
-      // En WebXR, la caméra porte le tracking physique local : on pivote et décale le rig.
-      this.rig.rotation.y = snapYawOffset;
-      const camPos = this.camera.position;
-      const cos = Math.cos(snapYawOffset);
-      const sin = Math.sin(snapYawOffset);
-      const rotatedX = camPos.x * cos + camPos.z * sin;
-      const rotatedZ = -camPos.x * sin + camPos.z * cos;
-      this.rig.position.set(x - rotatedX, 0, z - rotatedZ);
+      // En WebXR, la caméra porte le tracking physique local : le rig est positionné
+      // par l'intégration room-scale (pas de compensation absolue qui annulerait les pas).
+      this.rig.rotation.y = rigYawOffset;
+      if (rigPosX !== undefined && rigPosZ !== undefined) {
+        this.rig.position.set(rigPosX, 0, rigPosZ);
+      }
       return;
     }
     this.rig.rotation.y = 0;

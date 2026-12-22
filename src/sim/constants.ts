@@ -12,6 +12,8 @@ export const WALL_HEIGHT = 3.2;
 
 export const PLAYER_RADIUS = 0.35;
 export const PLAYER_WALK_SPEED = 3.8;
+/** Déplacement physique room-scale maximal accepté par frame (< PLAYER_RADIUS pour éviter tout saut de mur). */
+export const MAX_PHYSICAL_DELTA_PER_FRAME_M = 0.25;
 export const CROUCH_HEIGHT_RATIO = 0.7;
 export const CROUCH_SPEED_MULTIPLIER = 0.6;
 export const DEFAULT_STANDING_HEIGHT = 1.65;
