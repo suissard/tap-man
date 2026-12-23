@@ -1,6 +1,6 @@
 import './style.css';
 import { clearSavedGame } from './mobile/hostPersistence.ts';
-import { buildModeUrl, parseDesktopSessionFlag } from './sessionPolicy.ts';
+import { buildModeUrl, parseDesktopSessionFlag, parseStartLevel } from './sessionPolicy.ts';
 
 function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   const mobileHref = buildModeUrl('mobile', { desktopSession });
@@ -99,7 +99,7 @@ async function bootstrap(): Promise<void> {
   // Chargement à la demande : le téléphone ne télécharge jamais Three.js.
   if (mode === 'mobile') {
     const { MobileApp } = await import('./mobile/MobileApp.ts');
-    new MobileApp(root, desktopSession);
+    new MobileApp(root, desktopSession, parseStartLevel(params));
     return;
   }
   if (mode === 'sim' || mode === 'vr') {

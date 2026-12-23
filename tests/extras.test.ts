@@ -8,15 +8,17 @@ import {
 } from '../src/sim/constants.ts';
 import { createSimState, handleFingerCommand, stepSimulation } from '../src/sim/engine.ts';
 import { consumeHeldItem, findTeleportTarget } from '../src/sim/extras.ts';
+import { LEVEL_GHOSTS } from '../src/sim/ghosts.ts';
 import { gridToWorld, isWallAtCell, isWallAtWorld, worldToGrid } from '../src/sim/maze.ts';
 import { stepPlayerMovement } from '../src/sim/player.ts';
 import type { GhostKind, GhostState, SimState } from '../src/sim/types.ts';
 
 const DT = 1 / 60;
 
-/** Partie de niveau 3 dont tous les fantômes sauf ceux demandés sont retirés. */
+/** Partie du premier niveau contenant les fantômes demandés, les autres étant retirés. */
 function game(kinds: GhostKind[] = [], seed = 11): SimState {
-  const state = createSimState(seed, 1, 3);
+  const level = LEVEL_GHOSTS.findIndex((present) => kinds.every((kind) => present.includes(kind))) + 1;
+  const state = createSimState(seed, 1, level);
   state.status = 'playing';
   state.ghosts = state.ghosts.filter((g) => kinds.includes(g.kind));
   return state;
@@ -40,23 +42,20 @@ function pressOn(state: SimState, target: { x: number; z: number }): void {
 
 describe('Niveaux', () => {
   it('ajoute les fantômes par niveau, sur des cellules libres et distinctes', () => {
-    const kinds = [1, 2, 3].map((level) => createSimState(5, 1, level).ghosts.map((g) => g.kind));
-    expect(kinds).toEqual([
-      ['stalker', 'shy'],
-      ['stalker', 'shy', 'crawler', 'electric'],
-      ['stalker', 'shy', 'crawler', 'electric', 'specter'],
-    ]);
-    for (let seed = 0; seed < 40; seed += 1) {
-      const state = createSimState(seed, 1, 3);
-      const spots = new Set(state.ghosts.map((g) => `${g.x}:${g.z}`));
-      expect(spots.size).toBe(5);
-      expect(state.ghosts.some((g) => isWallAtWorld(state.maze, g.x, g.z))).toBe(false);
+    for (const [i, kinds] of LEVEL_GHOSTS.entries()) {
+      for (let seed = 0; seed < 40; seed += 1) {
+        const state = createSimState(seed, 1, i + 1);
+        expect(state.ghosts.map((g) => g.kind)).toEqual(kinds);
+        expect(new Set(state.ghosts.map((g) => g.id)).size).toBe(kinds.length);
+        expect(new Set(state.ghosts.map((g) => `${g.x}:${g.z}`)).size).toBe(kinds.length);
+        expect(state.ghosts.some((g) => isWallAtWorld(state.maze, g.x, g.z))).toBe(false);
+      }
     }
   });
 
   it('reste stable : aucun fantôme terrestre ne finit dans un mur en 20 s', () => {
-    for (let seed = 0; seed < 8; seed += 1) {
-      const state = createSimState(seed, 1, 3);
+    for (let seed = 0; seed < 10; seed += 1) {
+      const state = createSimState(seed, 1, 1 + (seed % 5));
       state.status = 'playing';
       state.player.invincibleRemaining = 1e9;
       run(state, 20);
@@ -68,7 +67,7 @@ describe('Niveaux', () => {
   });
 });
 
-describe('Fantômes des niveaux 2 et 3', () => {
+describe('Rampant, Électrique et Spectre', () => {
   it('le Rampant passe sous un barrage mais un appui direct l’écrase', () => {
     const state = game(['crawler']);
     const crawler = ghost(state, 'crawler');

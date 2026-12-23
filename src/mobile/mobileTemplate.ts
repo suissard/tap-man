@@ -1,7 +1,7 @@
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
 
 export const MOBILE_HELP_TEXT =
-  'Appui long : doigt géant (0,4 s de préavis) · Tap bref : balise de guidage.';
+  'Appui long : doigt géant (0,4 s de préavis) · Tap bref : balise (et bruit) · Glisser un mur violet : le déplacer.';
 
 export interface MobileTemplateOptions {
   roomCode: string;
@@ -43,6 +43,11 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
 
       <div class="mobile-stage">
         <canvas class="mobile-canvas" id="mobile-canvas"></canvas>
+        <div class="blackout-screen hidden" id="blackout-screen" role="status">
+          <strong>Panne de courant</strong>
+          <span>Le coureur doit réarmer le disjoncteur : il crépite.</span>
+        </div>
+        <div class="lock-screen hidden" id="lock-screen"></div>
 
         <div class="banner hidden" id="mobile-banner">
           <span id="mobile-banner-text"></span>

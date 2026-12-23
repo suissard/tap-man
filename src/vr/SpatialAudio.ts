@@ -18,9 +18,22 @@ export const GHOST_VOICES: Readonly<Record<GhostKind, GhostVoice>> = {
   crawler: { wave: 'triangle', frequency: 165, pulseHz: 11, gain: 0.24 },
   electric: { wave: 'square', frequency: 230, pulseHz: 27, gain: 0.09 },
   specter: { wave: 'sine', frequency: 196, pulseHz: 0.6, gain: 0.26 },
+  balloon: { wave: 'sine', frequency: 310, pulseHz: 3.4, gain: 0.18 },
+  blind: { wave: 'sawtooth', frequency: 110, pulseHz: 0.9, gain: 0.2 },
+  mimic: { wave: 'triangle', frequency: 620, pulseHz: 14, gain: 0.12 },
+  thief: { wave: 'triangle', frequency: 410, pulseHz: 8.5, gain: 0.14 },
+  twin: { wave: 'square', frequency: 147, pulseHz: 4.6, gain: 0.1 },
 };
 
-export type SoundCue = 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat' | 'laser' | 'laser_hit' | 'laser_empty';
+export type SoundCue =
+  | 'power_down'
+  | 'power_up'
+  | 'unlock'
+  | 'wrong'
+  | 'key'
+  | 'pop'
+  | 'throw'
+  | 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat' | 'laser' | 'laser_hit' | 'laser_empty';
 
 /** Notes jouées pour chaque signal : [fréquence Hz, départ s, durée s]. */
 const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number])[]>> = {
@@ -33,6 +46,13 @@ const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number
   laser: [[1500, 0, 0.05], [950, 0.04, 0.06], [520, 0.08, 0.1]],
   laser_hit: [[1500, 0, 0.05], [740, 0.05, 0.1], [370, 0.13, 0.25]],
   laser_empty: [[170, 0, 0.05]],
+  power_down: [[440, 0, 0.2], [220, 0.18, 0.25], [80, 0.4, 0.5]],
+  power_up: [[220, 0, 0.12], [440, 0.1, 0.12], [880, 0.2, 0.25]],
+  unlock: [[587, 0, 0.1], [880, 0.1, 0.3]],
+  wrong: [[130, 0, 0.15], [110, 0.18, 0.25]],
+  key: [[990, 0, 0.05]],
+  pop: [[1200, 0, 0.03], [300, 0.03, 0.12]],
+  throw: [[400, 0, 0.08], [700, 0.07, 0.08], [1000, 0.14, 0.1]],
   defeat: [[330, 0, 0.25], [262, 0.22, 0.25], [196, 0.44, 0.5]],
 };
 
@@ -68,6 +88,8 @@ export class SpatialAudio {
   private master: GainNode | null = null;
   private readonly ghosts = new Map<string, SpatialVoice>();
   private finger: SpatialVoice | null = null;
+  /** Crépitement du disjoncteur à réarmer. */
+  private hum: SpatialVoice | null = null;
   private enabled: boolean;
 
   constructor(enabled: boolean) {
@@ -116,7 +138,7 @@ export class SpatialAudio {
   }
 
   /** Place l'auditeur sur la tête et chaque voix sur sa source. */
-  update(state: ClientSyncedState | null, listener: Vec2 & { y: number; yaw: number }, playing: boolean): void {
+  update(state: ClientSyncedState | null, listener: Vec2 & { y: number; yaw: number }, playing: boolean, breaker: Vec2 | null = null): void {
     const { ctx } = this;
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -130,7 +152,8 @@ export class SpatialAudio {
         voice = this.createVoice(ctx, GHOST_VOICES[ghost.kind]);
         this.ghosts.set(ghost.id, voice);
       }
-      const quiet = !playing || ghost.stunned;
+      // Déguisé, le Mime reste silencieux.
+      const quiet = !playing || ghost.stunned || ghost.mood === 'disguised';
       const level = quiet ? 0 : GHOST_VOICES[ghost.kind].gain * (ghost.frozen ? 0.35 : 1);
       this.placeVoice(voice, ghost.x, 1, ghost.z, level, now);
     }
@@ -150,6 +173,14 @@ export class SpatialAudio {
     const level =
       !playing || !finger ? 0 : finger.phase === 'telegraph' ? 0.3 : finger.phase === 'active' ? 0.5 : 0;
     this.placeVoice(this.finger, finger?.x ?? 0, 2, finger?.z ?? 0, level, now);
+
+    if (breaker) {
+      this.hum ??= this.createVoice(ctx, { wave: 'square', frequency: 95, pulseHz: 19, gain: 0.5 });
+    }
+    if (this.hum) {
+      const at = breaker ?? listener;
+      this.placeVoice(this.hum, at.x, 1.3, at.z, breaker && playing ? 0.5 : 0, now);
+    }
   }
 
   dispose(): void {
@@ -157,6 +188,8 @@ export class SpatialAudio {
     this.ghosts.clear();
     if (this.finger) this.stopVoice(this.finger);
     this.finger = null;
+    if (this.hum) this.stopVoice(this.hum);
+    this.hum = null;
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
     this.master = null;

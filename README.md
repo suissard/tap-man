@@ -17,6 +17,7 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-22-hud-immersif.md`](docs/comptes-rendus/2026-12-22-hud-immersif.md)
 - [`docs/comptes-rendus/2026-12-22-locomotion.md`](docs/comptes-rendus/2026-12-22-locomotion.md)
 - [`docs/comptes-rendus/2026-12-22-audit-corrections.md`](docs/comptes-rendus/2026-12-22-audit-corrections.md)
+- [`docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md`](docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md)
 
 ## État
 
@@ -30,10 +31,11 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Pastilles** synchronisées + déblocage de la sortie après collecte complète.
 - **Jauge d'énergie mobile** (consommation au maintien, recharge par pastille + recharge très lente au repos, surchauffe de `4 s`).
 - **Vies** (`3` vies, invincibilité `2 s` et recul au contact d'un fantôme).
-- **Trois niveaux** (« Niveau suivant » après une victoire) et **cinq fantômes** :
-  - niveau 1 : **Traqueur** (plus court chemin, bloqué par le doigt) et **Timide** (rapide hors du regard, figé dès qu'il est observé) ;
-  - niveau 2 : **Rampant** (passe sous le barrage, un appui direct l'écrase) et **Électrique** (le toucher coupe le tactile `3 s`) ;
-  - niveau 3 : **Spectre** (traverse les murs, simple grésillement sur la carte mobile).
+- **Cinq niveaux** (« Niveau suivant » après une victoire ; `?level=N` côté mobile pour commencer directement au niveau N) et **dix fantômes** :
+  - **Traqueur** (plus court chemin, bloqué par le doigt), **Timide** (rapide hors du regard ; observé, il recule doucement), **Rampant** (passe sous le barrage), **Électrique** (le toucher coupe le tactile `3 s`), **Spectre** (invisible sur la carte) ;
+  - **Gonflé** (éclate sous le doigt, revient `3 s` plus tard, plus rapide), **Aveugle** (chasse au bruit), **Mime** (a l'air d'une pastille sur la carte), **Voleur** (lance les pastilles ailleurs), **Jumeaux** (reliés par un fil).
+- **Mécanismes à deux** : manivelle (recharge le doigt), porte à code, double interrupteur (levier VR + dalle mobile), murs coulissants.
+- **Pannes** : courant (écran mobile noir, disjoncteur à réarmer en VR), écran verrouillé (solution à lire dans le ciel en VR), lampe (seul le doigt éclaire). Une seule à la fois.
 - **Balise de guidage** : un tap bref sur la carte, visible et audible `3 s` en VR.
 - **Bonus** : Super-Gomme, Doigt Titanesque, Vision Rayon-X, Grenade leurre, Téléporteur d'urgence.
 - **Fusil laser** : chaque pastille donne une munition ; un tir au but immobilise le fantôme `3 s`, et les tirs enchaînés s'additionnent. En VR, le fusil est tenu par la manette, avec œilleton, guidon et mire au point d'impact ; sur ordinateur, le tir part au centre de l'écran.
@@ -102,9 +104,10 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
 - **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, permet de passer sous le doigt géant avec vitesse `-40 %`).
 - **Recalibrer** : touche `K`.
 - **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
+- **Actionner un mécanisme** (manivelle, disjoncteur, levier) : lui faire face et maintenir `E`. **Clavier de porte** : viser une touche et tirer (clic ou `F`), sans dépenser de munition.
 - **Recentrer la vue** : touche `R` ; **mode assis** : touche `M`.
 - **Couper / remettre le son** : touche `N`.
-- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; un clic bref pose une balise.
+- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; un clic bref pose une balise ; glisser un mur violet le déplace.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
 
@@ -120,7 +123,7 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
 4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=vr` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
-5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu, **A/X** change le confort, **B/Y** recalibre la taille et le **clic du joystick** recentre la vue. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
+5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu ou saisit un mécanisme à portée de main (tourner la manivelle, relever le disjoncteur, tenir le levier), **A/X** change le confort, **B/Y** recalibre la taille et le **clic du joystick** recentre la vue. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.
    - Verrouiller brièvement l'écran du smartphone ⇒ la partie se met bien en pause sur les deux appareils.

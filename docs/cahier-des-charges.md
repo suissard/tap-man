@@ -49,9 +49,14 @@ Chaque fantôme est conçu pour solliciter une facette différente de la coopér
 | :--- | :--- | :--- | :--- |
 | **1. Le Traqueur** *(Rouge)* | Poursuit directement le joueur VR par le chemin le plus court. Vitesse moyenne. | Complètement bloqué par le doigt géant posé dans un couloir. | Le joueur mobile crée un « barrage sélectif » : le joueur VR passe accroupi dessous pendant que le Traqueur reste coincé. |
 | **2. Le Rampant** *(Vert)* | Petit fantôme bas qui se déplace au ras du sol. Rapide dans les lignes droites. | **Passe sous le doigt géant** s'il est posé en barrage ! | Le joueur mobile doit le cibler *directement* avec un appui précis pour l'écraser sur place, ou guider le joueur VR vers un virage serré. |
-| **3. Le Timide / L'Ange** *(Blanc)* | Très rapide lorsqu'il n'est pas observé, mais se fige instantanément s'il est regardé. | **Se fige dès qu'il entre dans le cône de vision** du joueur VR. Insensible au doigt tant qu'il est figé. | Le joueur mobile surveille les angles morts du cône de vision et crie au joueur VR de se retourner pour le bloquer. |
+| **3. Le Timide / L'Ange** *(Blanc)* | Très rapide lorsqu'il n'est pas observé ; regardé, il **recule doucement** ($0{,}8\text{ m/s}$) face au joueur et s'arrête dos au mur. | Recule tant qu'il est dans le cône de vision. Le doigt posé derrière lui **barre sa retraite**. | Le joueur mobile surveille les angles morts et prévient le joueur VR de se retourner ; ensemble, ils le coincent. |
 | **4. L'Électrique** *(Jaune)* | Patrouille autour des bonus et des zones riches en pastilles. Émet des arcs électriques. | **Contre le joueur mobile :** poser le doigt dessus provoque une décharge qui désactive le tactile pendant $3\text{ s}$ (vibration forte). | Le joueur mobile ne doit jamais le toucher ; il doit guider le joueur VR pour le contourner ou utiliser un bonus offensif. |
 | **5. Le Spectre** *(Violet)* | Se déplace lentement et traverse parfois les murs fins. | **Invisible sur l'écran mobile** (ne provoque qu'un léger grésillement dans sa zone). Visible uniquement en VR. | Inverse la dynamique : c'est le joueur VR qui décrit où se trouve le Spectre pour que le joueur mobile pose son doigt « à l'aveugle ». |
+| **6. Le Gonflé** *(Rose vif)* | Baudruche assez lente. | **Un appui direct l'éclate** : il repart de son point de départ après $3\text{ s}$, un peu plus rapide à chaque fois (plafonné). | L'éclater au bon moment, sans en abuser. |
+| **7. L'Aveugle** *(Gris, yeux bandés)* | Ne voit rien, mais va vers les bruits : pas d'un joueur debout, tirs, manivelle. | **Un tap bref du mobile l'attire** à cet endroit. | Marcher accroupi (silencieux) pendant que le mobile fait du bruit ailleurs. |
+| **8. Le Mime** *(Orange)* | Attend immobile, puis attaque de près avant d'aller se cacher ailleurs. | **Ressemble à une pastille sur la carte mobile** ; visible tel quel en VR. | Le joueur VR annonce ce qu'il voit avant de s'approcher. |
+| **9. Le Voleur** *(Vert sombre, masqué)* | Prend une pastille du sol et **la lance ailleurs** dans le labyrinthe. Fuit le joueur, ne le blesse pas, laisse les dernières pastilles. | Bloqué et écrasé normalement par le doigt. | L'immobiliser pendant qu'il brandit une pastille. |
+| **10. Les Jumeaux** *(Rose, reliés par un fil visible)* | L'un **fonce** sur le joueur ; l'autre reste loin, caché à un tournant, et **dépasse légèrement** pour l'épier. | Toucher l'un l'immobilise et **gonfle l'autre pendant $4\text{ s}$**. Éclater le gonflé dans ce délai élimine la paire pour $12\text{ s}$ ; les rôles s'inversent au retour. | Suivre le fil pour trouver le second, et enchaîner laser et doigt. |
 
 ---
 
@@ -73,6 +78,21 @@ Des éléments perturbateurs qui maintiennent la pression et forcent l'adaptatio
 * **Flaque Gluante (Piège au sol) :** Invisible en VR (ou très discrète), mais bien visible sur la carte mobile. Ralentit fortement le joueur VR s'il marche dedans.
 * **Brouillage de Cône (Malus Mobile) :** Un événement temporaire ($6\text{ s}$) fait disparaître le cône de vision VR sur l'écran mobile, obligeant les joueurs à communiquer leur orientation à la voix.
 * **Surchauffe du Doigt :** Si le joueur mobile vide entièrement sa jauge d'énergie, le doigt reste bloqué en l'air (indisponible) pendant $4\text{ s}$ le temps de refroidir.
+
+### 4.3 Mécanismes à deux joueurs
+
+* **Manivelle :** le joueur VR la saisit et tourne ; chaque tour rend $15$ d'énergie au doigt, mais fait du bruit.
+* **Porte à code :** le code à 4 chiffres n'apparaît que sur le mobile ; le joueur VR le compose sur la porte. Elle abrite un bonus.
+* **Double interrupteur** (dès le niveau 3) : le joueur VR tient un levier pendant que le mobile maintient le doigt sur une dalle éloignée, $1{,}5\text{ s}$ ensemble.
+* **Murs coulissants** (dès le niveau 2) : le mobile fait glisser les murs violets ($10$ d'énergie), jamais sur quelqu'un.
+
+### 4.4 Pannes
+
+Une seule à la fois : la première après $40\text{ s}$, puis au moins $30\text{ s}$ de répit. Toute panne non résolue cesse seule après $90\text{ s}$.
+
+* **Panne de courant :** écran mobile noir et doigt indisponible. Le joueur VR trouve au son et aux étincelles le bon disjoncteur, puis relève son levier. Fantômes ralentis.
+* **Écran verrouillé** (dès le niveau 2) : le mobile affiche une grille de chiffres. Dans le ciel, le joueur VR voit cet écran **par derrière** (colonnes inversées, chiffres lisibles), les appuis en direct et la suite à dicter. Fantômes ralentis.
+* **Panne de lampe** (dès le niveau 3) : noir pendant $20\text{ s}$ en VR ; le doigt géant, alors gratuit, sert de lampe.
 
 ---
 
@@ -132,5 +152,5 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
   * Intégration de l'audio spatial 3D et modélisation 3D propre du doigt géant.
 * **Phase 4 — Polish & Tests (Semaines 7-8) :**
   * Équilibrage de la vitesse des fantômes, de la taille du doigt et de la consommation d'énergie.
-  * Création de 3 niveaux de labyrinthes à difficulté croissante.
+  * Création de 5 niveaux de labyrinthes à difficulté croissante.
   * Tests de connexion WebRTC (Wi-Fi local + 4G/5G) et de performance sur Meta Quest et smartphones iOS/Android, puis déploiement statique.

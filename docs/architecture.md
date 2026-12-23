@@ -69,14 +69,14 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 
 - **Simulation hôte** : pas fixe `FIXED_DT = 1/60 s` (60 Hz), clamp `MAX_FRAME_DT = 0.1 s` via `FixedStepRunner`.
 - **Synchronisation réseau** : `NETWORK_SYNC_HZ = 30 Hz` (`1/30 s`) dans les deux sens.
-- **Version de protocole** : `PROTOCOL_VERSION = 3` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
+- **Version de protocole** : `PROTOCOL_VERSION = 4` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
 - **Encodage** : JSON compact sérialisé en UTF-8 (`Uint8Array`).
 
 ### Canal non fiable (30 Hz)
 - **`VrPosePacket` (`t: 'p'`) — VR → Hôte** :
   `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching, epoch }`
 - **`HostSnapshotPacket` (`t: 's'`) — Hôte → VR** :
-  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen }], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen, mood? }], gadgets, movedPellets: [[index, x, z]], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
   - `status` vaut `'waiting' | 'ready' | 'playing' | 'victory' | 'defeat'` (détails dans `docs/demarrage-partie.md`).
   - `pelletsMask` est un **bitmask hexadécimal** compact (`1` bit par pastille).
   - Un snapshot complet étant envoyé à chaque cycle, la perte d'un paquet ne crée aucune dérive durable : le snapshot suivant resynchronise l'intégralité de l'état.
@@ -95,6 +95,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `restart_evt` (`seed`, `roundId`, `snapshot`)
 - `use_item` (`roundId`, `yaw`) — VR → Hôte : objet tenu (leurre, téléporteur)
 - `fire` (`roundId`, origine `x/y/z`, direction `dx/dy/dz`) — VR → Hôte : tir laser, arbitré par l'hôte (munition, murs, fantôme touché)
+- `interact` (`roundId`, `device: 'crank' | 'breaker' | 'keypad' | 'lever'`, `value`) — VR → Hôte : geste sur un mécanisme, arbitré par l'hôte (portée, vitesse maximale)
 - `ping` / `pong` (mesure du RTT toutes les `2 s`)
 
 ---
@@ -104,6 +105,13 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - Générateur pseudo-aléatoire **Mulberry32** (`createRng(seed)` dans `src/sim/rng.ts`).
 - `generateMaze(seed)` produit un labyrinthe impair connexe (DFS itératif + ~18 % d'ouvertures de boucles tactiques), le spawn joueur, la sortie (BFS le plus éloigné), les spawns des deux fantômes et 36 pastilles de façon strictement déterministe.
 - Seule la graine initiale de session côté UI (`MobileApp.ts`) utilise `crypto.getRandomValues` ; à partir de cette graine partagée, le mobile et le casque reconstruisent exactement le même labyrinthe.
+
+### Mécanismes et murs mobiles
+
+- `computeGadgetLayout` place manivelle, disjoncteurs, portes et murs coulissants à partir du labyrinthe seul : `maze.gadgets` est donc identique des deux côtés, sans rien transmettre. Aucune position des murs ne coupe le labyrinthe en deux.
+- `applyGadgetCells(maze, état)` reporte portes et murs dans `maze.cells`, chez l'hôte comme chez le client (à chaque snapshot). Collisions, vision, chemins et laser en tiennent compte sans code particulier.
+- Le code de la porte n'est jamais envoyé au casque.
+- `src/vr/gadgetInteraction.ts` (pur, testé) traduit les gestes en messages `interact` ; `src/vr/GadgetView.ts` les affiche.
 
 ---
 

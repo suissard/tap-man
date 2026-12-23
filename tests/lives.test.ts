@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createExtrasState } from '../src/sim/extras.ts';
+import { createGadgetsState } from '../src/sim/gadgets.ts';
 import { DEFAULT_STANDING_HEIGHT, INVINCIBILITY_SECONDS, MAX_LIVES } from '../src/sim/constants.ts';
 import { createSimState, markVrConnected, markVrReady, stepSimulation } from '../src/sim/engine.ts';
 import { createInitialFingerState } from '../src/sim/finger.ts';
@@ -59,6 +60,7 @@ function makeOpenArenaState(): SimState {
     pellets: [],
     exitUnlocked: false,
     extras: createExtrasState(),
+    gadgets: createGadgetsState(maze, 1),
   };
 }
 

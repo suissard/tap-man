@@ -26,7 +26,82 @@ export interface MazeData {
   };
   /** Liste déterministe des cellules contenant initialement une pastille. */
   pelletCells: GridCell[];
+  /** Emplacement des mécanismes, déduit de la graine (absent des labyrinthes faits main). */
+  gadgets?: GadgetLayout;
 }
+
+/** Mécanisme fixé sur un mur : centre de sa face et normale dirigée vers le couloir. */
+export interface WallMount extends Vec2 {
+  nx: number;
+  nz: number;
+  cell: GridCell;
+}
+
+/** Porte occupant une cellule de couloir et fermant une impasse. */
+export interface DoorLayout {
+  door: GridCell;
+  room: GridCell;
+  /** Face extérieure de la porte. */
+  front: WallMount;
+}
+
+/** Mur coulissant : ferme `from` au départ, puis `to` une fois glissé. */
+export interface SliderLayout {
+  from: GridCell;
+  to: GridCell;
+}
+
+export interface GadgetLayout {
+  crank: WallMount | null;
+  breakers: WallMount[];
+  vault: DoorLayout | null;
+  gate: (DoorLayout & { lever: WallMount; slab: GridCell }) | null;
+  sliders: SliderLayout[];
+}
+
+export type IncidentKind = 'blackout' | 'lock' | 'dark';
+
+export interface ScreenLock {
+  /** Chiffres 1 à 9 mélangés, dans l'ordre des cases (gauche à droite, haut en bas). */
+  keys: number[];
+  code: number[];
+  progress: number;
+  /** Dernière case touchée (-1 : aucune) et temps écoulé depuis. */
+  tapKey: number;
+  tapAge: number;
+}
+
+/** Part des mécanismes transmise au casque. */
+export interface GadgetsPublicState {
+  incident: IncidentKind | null;
+  incidentRemaining: number;
+  /** Disjoncteur à réarmer pendant la panne de courant. */
+  breaker: number;
+  lock: ScreenLock | null;
+  vaultOpen: boolean;
+  /** Chiffres déjà saisis sur le clavier de la porte. */
+  entry: number[];
+  gateOpen: boolean;
+  gateProgress: number;
+  leverHeld: boolean;
+  /** Vrai pour chaque mur coulissant déplacé. */
+  sliders: boolean[];
+  crankAngle: number;
+}
+
+export interface GadgetsState extends GadgetsPublicState {
+  vaultCode: number[];
+  leverRemaining: number;
+  sliderCooldown: number;
+  crankBudget: number;
+  incidentCooldown: number;
+  incidentCount: number;
+  noiseTimer: number;
+  noiseX: number;
+  noiseZ: number;
+}
+
+export type InteractDevice = 'crank' | 'breaker' | 'keypad' | 'lever';
 
 export type FingerPhase = 'idle' | 'telegraph' | 'active' | 'overheated';
 
@@ -96,7 +171,41 @@ export interface RemotePlayerPose {
   crouching: boolean;
 }
 
-export type GhostKind = 'stalker' | 'shy' | 'crawler' | 'electric' | 'specter';
+export type GhostKind =
+  | 'stalker'
+  | 'shy'
+  | 'crawler'
+  | 'electric'
+  | 'specter'
+  | 'balloon'
+  | 'blind'
+  | 'mimic'
+  | 'thief'
+  | 'twin';
+
+/**
+ * Attitude visible d'un fantôme :
+ * - `alert` : Aveugle attiré par un bruit, Mime démasqué ;
+ * - `inflated` : jumeau vulnérable ; `peek` : jumeau qui épie à un tournant ;
+ * - `disguised` / `hidden` : Mime déguisé, ou en déplacement (absent de la carte) ;
+ * - `carry` : Voleur sur le point de lancer une pastille ;
+ * - `gone` : éclaté, en attente de réapparition.
+ */
+export type GhostMood =
+  | 'calm'
+  | 'alert'
+  | 'inflated'
+  | 'peek'
+  | 'disguised'
+  | 'hidden'
+  | 'carry'
+  | 'gone';
+
+/** Cachette d'un jumeau : point abrité et point d'où il dépasse de l'angle. */
+export interface Hideout {
+  hide: Vec2;
+  peek: Vec2;
+}
 
 export interface GhostState {
   id: string;
@@ -105,7 +214,7 @@ export interface GhostState {
   z: number;
   /** Vrai si le Traqueur est bloqué / plaqué par le doigt actif. */
   pinned: boolean;
-  /** Vrai si le Timide est dans le cône de vision du joueur VR. */
+  /** Vrai si le Timide est observé par le joueur VR : il recule lentement. */
   frozen: boolean;
   /** Temps restant d'étourdissement (écrasé ou aveuglé) : immobile et inoffensif. */
   stunRemaining?: number;
@@ -116,6 +225,23 @@ export interface GhostState {
   patrolX?: number;
   patrolZ?: number;
   patrolStep?: number;
+  mood?: GhostMood;
+  /** Minuterie de l'attitude courante. */
+  moodTimer?: number;
+  /** Délai avant la prochaine action (Voleur). */
+  cooldown?: number;
+  /** Nombre d'éclatements du Gonflé : il revient plus rapide. */
+  pops?: number;
+  /** Dernier bruit entendu par l'Aveugle. */
+  heardX?: number;
+  heardZ?: number;
+  heardHold?: number;
+  /** Pastille saisie par le Voleur. */
+  pelletIndex?: number;
+  /** Vrai pour le jumeau qui fonce ; l'autre épie. */
+  rusher?: boolean;
+  hideout?: Hideout | null;
+  hideoutAge?: number;
 }
 
 export type BonusKind = 'power' | 'titan' | 'xray' | 'decoy' | 'teleporter';
@@ -175,6 +301,7 @@ export interface SimState {
   pellets: PelletState[];
   exitUnlocked: boolean;
   extras: ExtrasState;
+  gadgets: GadgetsState;
 }
 
 export type SimEvent =
@@ -185,6 +312,11 @@ export type SimEvent =
   | { type: 'finger_shock' }
   | { type: 'bonus_collected'; kind: BonusKind }
   | { type: 'ghost_eaten'; ghostId: string }
+  | { type: 'ghost_popped'; ghostId: string }
+  | { type: 'pellet_thrown'; pelletIndex: number }
+  | { type: 'incident_started'; kind: IncidentKind }
+  | { type: 'incident_ended'; kind: IncidentKind }
+  | { type: 'door_opened'; door: 'vault' | 'gate' }
   | { type: 'game_over'; status: 'victory' | 'defeat' };
 
 export interface Rng {

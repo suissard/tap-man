@@ -53,3 +53,18 @@ export function computeControllerRay(
     dz: -lx * sin + lz * cos,
   };
 }
+
+/** Position du repère du rig (main, manette) ramenée dans le monde. */
+export function rigToWorld(
+  local: { x: number; z: number },
+  rigX: number,
+  rigZ: number,
+  rigYaw: number,
+): { x: number; z: number } {
+  const cos = Math.cos(rigYaw);
+  const sin = Math.sin(rigYaw);
+  return {
+    x: rigX + local.x * cos + local.z * sin,
+    z: rigZ - local.x * sin + local.z * cos,
+  };
+}

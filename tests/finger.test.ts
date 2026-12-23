@@ -9,6 +9,7 @@ import { applyFingerCommand, createInitialFingerState, stepFingerAndEnergy } fro
 import { stepGhosts } from '../src/sim/ghosts.ts';
 import { gridToWorld } from '../src/sim/maze.ts';
 import { createExtrasState } from '../src/sim/extras.ts';
+import { createGadgetsState } from '../src/sim/gadgets.ts';
 import { stepPlayerMovement } from '../src/sim/player.ts';
 import type { MazeData, SimState } from '../src/sim/types.ts';
 
@@ -47,7 +48,7 @@ describe('Doigt géant et accroupissement', () => {
     expect(finger.phase).toBe('active');
   });
 
-  it('bloque Le Traqueur en barrage et laisse Le Timide figé insensible au doigt', () => {
+  it('bloque Le Traqueur en barrage et retient Le Timide observé', () => {
     const maze = makeCorridorMaze();
     const playerPos = gridToWorld(3, 5, maze.cellSize);
     const fingerPos = gridToWorld(3, 3, maze.cellSize);
@@ -91,18 +92,17 @@ describe('Doigt géant et accroupissement', () => {
       pellets: [],
       exitUnlocked: false,
       extras: createExtrasState(),
+      gadgets: createGadgetsState(maze, 1),
     };
 
-    // Place le doigt directement sur le Timide : comme il est observé (figé), il reste insensible.
+    // Observé, le Timide voudrait reculer : le doigt posé sur lui le retient.
     state.finger.x = shyPos.x;
     state.finger.z = shyPos.z;
     stepGhosts(state, 1 / 60);
     const shy = state.ghosts[1];
     if (!shy) throw new Error('Timide introuvable');
     expect(shy.frozen).toBe(true);
-    expect(shy.pinned).toBe(false);
-    expect(shy.x).toBe(shyPos.x);
-    expect(shy.z).toBe(shyPos.z);
+    expect(shy.pinned).toBe(true);
 
     // Place maintenant le doigt en barrage entre le Traqueur et le joueur.
     state.finger.x = fingerPos.x;

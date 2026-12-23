@@ -13,6 +13,8 @@ import {
 import {
   BONUS_LABELS,
   FixedStepRunner,
+  GATE_FROM_LEVEL,
+  INCIDENT_LABELS,
   MAX_ENERGY,
   MAX_FRAME_DT,
   MAX_LEVEL,
@@ -24,9 +26,13 @@ import {
   fireLaser,
   generateRoomCodeFromSeed,
   handleFingerCommand,
+  interactWithGadget,
+  isTouchBlocked,
   markVrConnected,
   markVrReady,
   pauseSimForVrDisconnect,
+  pressLockKey,
+  slideWall,
   stepSimulation,
   type SimEvent,
   type SimState,
@@ -36,9 +42,11 @@ import {
   VrInactivityGuard,
   buildModeUrl,
 } from '../sessionPolicy.ts';
+import { LockScreen } from './LockScreen.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 import { PointerGestureController } from './PointerGestureController.ts';
 import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
+import { WallSlideGesture } from './WallSlideGesture.ts';
 import { MOBILE_HELP_TEXT, renderMobileTemplate } from './mobileTemplate.ts';
 
 const DESKTOP_BG_TICK_INTERVAL_MS = 33;
@@ -84,6 +92,8 @@ export class MobileApp {
   private readonly session: PeerSession;
   private readonly renderer: MobileRenderer;
   private readonly gestureController: PointerGestureController;
+  private readonly slideGesture: WallSlideGesture;
+  private readonly lockScreen: LockScreen;
 
   private readonly statusBadgeEl: HTMLElement;
   private readonly statusBannerEl: HTMLElement;
@@ -106,7 +116,7 @@ export class MobileApp {
   private readonly onPageHideBound = () => this.handlePageHide();
   private readonly onWindowBlurBound = () => this.handleWindowBlur();
 
-  constructor(root: HTMLElement, desktopSession = false) {
+  constructor(root: HTMLElement, desktopSession = false, startLevel = 1) {
     this.root = root;
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
@@ -121,7 +131,7 @@ export class MobileApp {
     } else {
       const initialSeed = generateCryptoSeed();
       this.roomCode = generateRoomCodeFromSeed(initialSeed);
-      this.simState = createSimState(initialSeed, this.roundId);
+      this.simState = createSimState(initialSeed, this.roundId, startLevel);
     }
 
     const simUrl = buildModeUrl('sim', {
@@ -153,6 +163,26 @@ export class MobileApp {
     this.gameOverDescEl = this.mustEl('gameover-desc');
 
     this.renderer = new MobileRenderer(this.canvasEl);
+    this.lockScreen = new LockScreen(
+      this.mustEl('blackout-screen'),
+      this.mustEl('lock-screen'),
+      (key) => {
+        const ended = pressLockKey(this.simState, key);
+        if (ended) this.dispatchSimEvents([ended]);
+        navigator.vibrate?.(20);
+        this.sendSnapshotNow();
+      },
+    );
+    // Avant le doigt géant : un geste commencé sur un mur coulissant lui est réservé.
+    this.slideGesture = new WallSlideGesture(this.canvasEl, {
+      toPlane: (clientX, clientY) => this.renderer.canvasPointToPlane(clientX, clientY),
+      getState: () => this.simState,
+      onSlide: (index) => {
+        if (slideWall(this.simState, index)) navigator.vibrate?.(50);
+        else navigator.vibrate?.([20, 40, 20]);
+        this.sendSnapshotNow();
+      },
+    });
     this.gestureController = new PointerGestureController({
       target: this.canvasEl,
       clientToWorld: (clientX, clientY) =>
@@ -257,6 +287,13 @@ export class MobileApp {
           }
           return;
         }
+        if (msg.t === 'interact') {
+          if (msg.roundId !== this.simState.roundId || this.pausedForBackground) return;
+          const events = interactWithGadget(this.simState, msg.device, msg.value);
+          this.dispatchSimEvents(events);
+          if (events.length > 0 || msg.device === 'keypad') this.sendSnapshotNow();
+          return;
+        }
         if (msg.t === 'fire') {
           if (msg.roundId !== this.simState.roundId || this.pausedForBackground) return;
           const impact = fireLaser(this.simState, msg);
@@ -294,6 +331,7 @@ export class MobileApp {
       this.rafId = null;
     }
     this.gestureController.destroy();
+    this.slideGesture.destroy();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
     window.removeEventListener('blur', this.onWindowBlurBound);
@@ -475,6 +513,20 @@ export class MobileApp {
         case 'bonus_collected':
           navigator.vibrate?.(60);
           break;
+        case 'pellet_thrown':
+          this.sendSnapshotNow();
+          break;
+        case 'incident_started':
+          if (evt.kind !== 'dark') this.gestureController.reset();
+          navigator.vibrate?.([200, 80, 200]);
+          this.sendSnapshotNow();
+          break;
+        case 'incident_ended':
+        case 'door_opened':
+          navigator.vibrate?.([60, 40, 60]);
+          this.sendSnapshotNow();
+          break;
+        case 'ghost_popped':
         case 'ghost_eaten':
           navigator.vibrate?.([40, 30, 40]);
           break;
@@ -587,6 +639,12 @@ export class MobileApp {
     this.updateStatusBadge();
     this.updateStatusBanner();
 
+    const playing = status === 'playing';
+    this.lockScreen.update(
+      playing && this.simState.gadgets.incident === 'blackout',
+      playing ? this.simState.gadgets.lock : null,
+    );
+
     // Appelé à chaque image : n'écrit dans le DOM que si une valeur affichée a changé.
     const effects = this.describeEffects();
     const pct = Math.max(0, Math.min(100, Math.round((finger.energy / MAX_ENERGY) * 100)));
@@ -630,8 +688,18 @@ export class MobileApp {
   }
 
   private describeEffects(): string {
-    const { extras } = this.simState;
+    const { extras, gadgets, maze, level } = this.simState;
     const parts: string[] = [];
+    if (gadgets.incident) {
+      parts.push(`⚠ ${INCIDENT_LABELS[gadgets.incident]} ${Math.ceil(gadgets.incidentRemaining)} s`);
+    }
+    // Panne d'écran : le code doit rester caché, il est affiché sur la carte sinon.
+    if (!gadgets.vaultOpen && !isTouchBlocked(this.simState)) {
+      parts.push(`🔒 Code porte : ${gadgets.vaultCode.join('')}`);
+    }
+    if (maze.gadgets?.gate && level >= GATE_FROM_LEVEL && gadgets.leverHeld) {
+      parts.push('Levier tenu : appuyez sur la dalle !');
+    }
     if (extras.ammo > 0) parts.push(`🔫 ${extras.ammo}`);
     if (extras.touchDisabled > 0) {
       parts.push(`⚡ Tactile coupé ${Math.ceil(extras.touchDisabled)} s`);

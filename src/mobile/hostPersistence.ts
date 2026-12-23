@@ -1,13 +1,18 @@
 import type { KeyValueStorage } from '../vr/comfort.ts';
 import { ROOM_CODE_LENGTH } from '../sim/constants.ts';
+import { applyGadgetCells } from '../sim/gadgetLayout.ts';
 import { createSimState } from '../sim/engine.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
-import type { SimState } from '../sim/types.ts';
+import type { SimState, Vec2 } from '../sim/types.ts';
 
-export const SAVED_GAME_KEY = 'tapman.host.v2';
+export const SAVED_GAME_KEY = 'tapman.host.v3';
 export const SAVED_GAME_MAX_AGE_MS = 30 * 60 * 1000;
 
-type SavedState = Omit<SimState, 'maze' | 'pellets'> & { collected: boolean[] };
+type SavedState = Omit<SimState, 'maze' | 'pellets'> & {
+  collected: boolean[];
+  /** Positions courantes : le Voleur déplace des pastilles. */
+  pelletPositions: Vec2[];
+};
 
 interface SavedGame {
   savedAtMs: number;
@@ -37,7 +42,12 @@ export function saveGame(
     savedAtMs: nowMs,
     roomCode,
     // `undefined` : la clé disparaît du JSON.
-    state: { ...rest, maze: undefined, collected: pellets.map((p) => p.collected) } as SavedState,
+    state: {
+      ...rest,
+      maze: undefined,
+      collected: pellets.map((p) => p.collected),
+      pelletPositions: pellets.map(({ x, z }) => ({ x, z })),
+    } as unknown as SavedState,
   };
   try {
     storage?.setItem(SAVED_GAME_KEY, JSON.stringify(saved));
@@ -63,7 +73,7 @@ export function loadSavedGame(
     const roomCode = normalizeRoomCode(rawCode);
     if (roomCode.length !== ROOM_CODE_LENGTH) return null;
 
-    const { collected, ...rest } = saved;
+    const { collected, pelletPositions, ...rest } = saved;
     const fresh = createSimState(saved.seed, saved.roundId, saved.level);
     if (collected.length !== fresh.pellets.length || saved.ghosts.length !== fresh.ghosts.length) {
       return null;
@@ -74,9 +84,15 @@ export function loadSavedGame(
       player: { ...fresh.player, ...saved.player },
       finger: { ...fresh.finger, ...saved.finger, phase: 'idle', telegraphElapsed: 0 },
       extras: { ...fresh.extras, ...saved.extras },
-      pellets: fresh.pellets.map((p, i) => ({ ...p, collected: collected[i] === true })),
+      gadgets: { ...fresh.gadgets, ...saved.gadgets },
+      pellets: fresh.pellets.map((p, i) => ({
+        ...p,
+        ...pelletPositions[i],
+        collected: collected[i] === true,
+      })),
       poseEpoch: saved.poseEpoch + 1,
     };
+    applyGadgetCells(state.maze, state.gadgets);
     if (saved.finger.phase === 'overheated') state.finger.phase = 'overheated';
     if (state.status === 'playing' || state.status === 'ready') state.status = 'waiting';
     return { roomCode, state };

@@ -6,7 +6,9 @@ import {
   VISION_RANGE,
 } from '../sim/constants.ts';
 import { getFingerRadius } from '../sim/finger.ts';
+import { getDynamicCells, sameCell } from '../sim/gadgetLayout.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
+import { drawGadgets, drawTwinRope, type MapPainter } from './gadgetPainter.ts';
 import { computeVisionConePolygon, getForwardVector } from '../sim/vision.ts';
 import type { BonusKind, GhostState, MazeData, SimState, Vec2 } from '../sim/types.ts';
 import {
@@ -90,6 +92,26 @@ export class MobileRenderer {
     return screenToWalkableWorld(clientX - rect.left, clientY - rect.top, transform, maze);
   }
 
+  /** Position monde sous le pointeur, murs compris (`null` hors du plateau). */
+  canvasPointToPlane(clientX: number, clientY: number): Vec2 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const { scale, offsetX, offsetY } = this.metrics;
+    if (rect.width <= 0 || scale <= 0) return null;
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      z: (clientY - rect.top - offsetY) / scale,
+    };
+  }
+
+  private painter(nowMs: number): MapPainter {
+    return {
+      ctx: this.ctx,
+      scale: this.metrics.scale,
+      nowMs,
+      toScreen: (x, z) => this.worldToScreen(x, z),
+    };
+  }
+
   private drawBackground(maze: MazeData): void {
     const { scale, offsetX, offsetY, cssWidth, cssHeight } = this.metrics;
     const { width, height } = this.canvas;
@@ -112,12 +134,13 @@ export class MobileRenderer {
       ctx.fillStyle = '#111a30';
       ctx.fillRect(offsetX, offsetY, maze.cols * csPx, maze.rows * csPx);
 
-      // Murs et quadrillage léger.
+      // Murs et quadrillage léger ; portes et murs mobiles sont dessinés à part.
+      const dynamic = getDynamicCells(maze.gadgets);
       for (let r = 0; r < maze.rows; r += 1) {
         for (let c = 0; c < maze.cols; c += 1) {
           const px = offsetX + c * csPx;
           const py = offsetY + r * csPx;
-          if (isWallAtCell(maze, c, r)) {
+          if (isWallAtCell(maze, c, r) && !dynamic.some((d) => sameCell(d, { col: c, row: r }))) {
             ctx.fillStyle = '#243563';
             ctx.fillRect(px, py, csPx + 0.5, csPx + 0.5);
             ctx.strokeStyle = '#364f91';
@@ -200,6 +223,18 @@ export class MobileRenderer {
         return { fill: '#facc15', stroke: '#fef9c3' };
       case 'specter':
         return { fill: '#a855f7', stroke: '#e9d5ff' };
+      case 'balloon':
+        return { fill: '#fb7185', stroke: '#ffe4e6' };
+      case 'blind':
+        return ghost.mood === 'alert'
+          ? { fill: '#94a3b8', stroke: '#f43f5e' }
+          : { fill: '#64748b', stroke: '#cbd5e1' };
+      case 'mimic':
+        return { fill: '#f97316', stroke: '#fed7aa' };
+      case 'thief':
+        return { fill: '#0f766e', stroke: ghost.mood === 'carry' ? '#fde047' : '#99f6e4' };
+      case 'twin':
+        return { fill: '#ec4899', stroke: '#fbcfe8' };
     }
   }
 
@@ -210,6 +245,7 @@ export class MobileRenderer {
     const { scale } = this.metrics;
 
     this.drawBackground(maze);
+    drawGadgets(this.painter(nowMs), state);
     const csPx = maze.cellSize * scale;
 
     // Portail de sortie.
@@ -267,6 +303,7 @@ export class MobileRenderer {
     }
 
     this.drawExtras(state, nowMs);
+    drawTwinRope(this.painter(nowMs), state);
 
     // Fantômes.
     for (const ghost of ghosts) {
@@ -274,9 +311,21 @@ export class MobileRenderer {
         this.drawSpecterStatic(ghost, maze, nowMs);
         continue;
       }
+      if (ghost.mood === 'gone') continue;
       const stunned = (ghost.stunRemaining ?? 0) > 0;
       const pt = this.worldToScreen(ghost.x, ghost.z);
-      const r = GHOST_RADIUS * scale;
+      if (ghost.kind === 'mimic' && !stunned && ghost.mood !== 'alert') {
+        // Déguisé, le Mime est identique à une pastille ; en chemin, il est introuvable.
+        if (ghost.mood === 'disguised') {
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(pt.sx, pt.sy, pelletR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        continue;
+      }
+      const swell = ghost.mood === 'inflated' ? 1.5 + 0.15 * Math.sin(nowMs * 0.02) : 1;
+      const r = GHOST_RADIUS * scale * swell;
 
       ctx.beginPath();
       ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);

@@ -33,6 +33,12 @@ export function parseDesktopSessionFlag(
   return params.get(DESKTOP_SESSION_PARAM) === DESKTOP_SESSION_VALUE;
 }
 
+/** Niveau de départ demandé par `?level=N` (1 par défaut) ; borné ensuite par la simulation. */
+export function parseStartLevel(params: URLSearchParams): number {
+  const level = Number(params.get('level'));
+  return Number.isInteger(level) && level > 0 ? level : 1;
+}
+
 /**
  * Construit une URL de mode (`mobile`, `vr`, `sim`) en propageant `&desktop=1`
  * uniquement lorsque le mode session de bureau est explicitement activé.

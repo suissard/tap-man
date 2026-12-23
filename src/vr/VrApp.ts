@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   SequenceGuard,
   applyHostSnapshot,
+  type ClientSyncedState,
   type HostSnapshotPacket,
   type ReliableMessage,
   type SnapshotExtras,
@@ -14,7 +15,10 @@ import {
   BONUS_LABELS,
   DEFAULT_SEATED_HEIGHT_M,
   DEFAULT_STANDING_HEIGHT,
+  INCIDENT_LABELS,
   NETWORK_SYNC_INTERVAL,
+  VAULT_CODE_LENGTH,
+  applyGadgetCells,
   castLaser,
   computeJoystickStep,
   createInitialFingerState,
@@ -25,12 +29,14 @@ import {
   stepPlayerMovement,
   validateCalibrationHeight,
   type FingerState,
+  type IncidentKind,
+  type InteractDevice,
   type LaserRay,
   type MazeData,
   type PlayerState,
   type Vec2,
 } from '../sim/index.ts';
-import { computeCameraRay, computeControllerRay } from './aim.ts';
+import { computeCameraRay, computeControllerRay, rigToWorld } from './aim.ts';
 import { CalibrationCountdown, canRecalibrateInGame } from './calibration.ts';
 import {
   formatComfortLabel,
@@ -40,6 +46,7 @@ import {
   type ComfortLevel,
   type KeyValueStorage,
 } from './comfort.ts';
+import { GadgetInteraction, type GadgetInteractionResult } from './gadgetInteraction.ts';
 import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
@@ -85,9 +92,41 @@ const HOST_STALE_TIMEOUT_MS = 1600;
 const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
 const DESKTOP_BG_KEEPALIVE_MS = 400;
 const TOAST_SECONDS = 2.5;
+const INCIDENT_TOAST_SECONDS = 6;
 const DAMAGE_FLASH_SECONDS = 0.55;
 /** Distance (m) sous laquelle les manettes vibrent à l'approche d'un fantôme. */
 const HAPTIC_GHOST_RANGE = 4;
+
+const GADGET_HINTS: Readonly<Record<InteractDevice, Record<'vr' | 'sim', string>>> = {
+  crank: {
+    vr: 'Manivelle : saisissez la poignée (grip) et tournez',
+    sim: 'Manivelle : maintenez E',
+  },
+  breaker: {
+    vr: 'Disjoncteur : saisissez le levier (grip) et relevez-le',
+    sim: 'Disjoncteur : maintenez E',
+  },
+  lever: {
+    vr: 'Levier : tenez-le (grip) pendant que le mobile appuie sur la dalle',
+    sim: 'Levier : maintenez E pendant que le mobile appuie sur la dalle',
+  },
+  keypad: {
+    vr: 'Demandez le code au mobile, puis visez les touches',
+    sim: 'Demandez le code au mobile, puis cliquez sur les touches',
+  },
+};
+
+const INCIDENT_HINTS: Readonly<Record<IncidentKind, string>> = {
+  blackout: 'Panne de courant ! Trouvez le disjoncteur qui crépite',
+  lock: 'Écran du mobile verrouillé ! Regardez le ciel et dictez le code',
+  dark: 'Panne de lampe ! Le doigt géant éclaire',
+};
+
+const INCIDENT_END_TEXTS: Readonly<Record<IncidentKind, string>> = {
+  blackout: 'Courant rétabli',
+  lock: 'Écran du mobile déverrouillé',
+  dark: 'Lumière rétablie',
+};
 
 function safeGetLocalStorage(): KeyValueStorage | null {
   try {
@@ -173,6 +212,9 @@ export class VrApp {
   private prevYaw: number | null = null;
   private toast: { text: string; remaining: number } | null = null;
   private hapticCooldown = 0;
+  private readonly gadgetInteraction = new GadgetInteraction();
+  private gadgetFocus: InteractDevice | null = null;
+  private crankHandAngle: number | null = null;
 
   private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
   private readonly onWindowBlurBound = () => {
@@ -437,7 +479,8 @@ export class VrApp {
       this.dom.hideBanner();
     }
 
-    const previousExtras = this.hudState.snapshot?.extras ?? null;
+    const previous = this.hudState.snapshot;
+    const previousExtras = previous?.extras ?? null;
     const wasUnlocked = this.hudState.snapshot?.exitUnlocked ?? false;
     this.hudState = applySnapshotUpdate(
       this.hudState,
@@ -448,7 +491,9 @@ export class VrApp {
 
     this.finger = { ...snapshot.finger };
     this.hostPaused = snapshot.paused;
+    applyGadgetCells(this.maze, snapshot.gadgets);
     this.announceExtras(previousExtras, snapshot.extras);
+    this.announceGadgets(previous, snapshot);
     if (snapshot.exitUnlocked && !wasUnlocked) this.audio.play('exit');
 
     if (this.player) {
@@ -586,6 +631,7 @@ export class VrApp {
     this.snapSeqGuard.reset();
     this.snapSeqGuard.accept(snapshot.seq);
     this.lastSnapshotAtMs = performance.now();
+    applyGadgetCells(maze, applied.gadgets);
     if (!sameWorld) this.sceneView.buildMaze(maze, applied.ghosts);
     this.sceneView.applySyncedState(applied, 1, performance.now());
   }
@@ -736,17 +782,94 @@ export class VrApp {
     });
   }
 
+  private computeAimRay(input: VrInputFrame): LaserRay | null {
+    const { player } = this;
+    if (player && input.aim) {
+      return computeControllerRay(input.aim, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset);
+    }
+    if (player && !input.xrActive) {
+      return computeCameraRay(player.x, input.headHeight, player.z, player.yaw, input.pitch);
+    }
+    return null;
+  }
+
+  /** Manivelle, disjoncteur, levier et clavier : transmet les gestes à l'hôte, qui arbitre. */
+  private updateGadgets(
+    input: VrInputFrame,
+    ray: LaserRay | null,
+    fire: boolean,
+    dt: number,
+  ): GadgetInteractionResult | null {
+    const { maze, player, session } = this;
+    const { roundId, snapshot } = this.hudState;
+    this.crankHandAngle = null;
+    if (!maze || !player || !session || !snapshot || roundId === null || !this.isPlaying()) {
+      return null;
+    }
+    const result = this.gadgetInteraction.update({
+      maze,
+      level: snapshot.level,
+      gadgets: snapshot.gadgets,
+      player,
+      ray,
+      fire,
+      useHeld: input.useHeld ?? false,
+      hands: (input.hands ?? []).map((hand) => ({
+        ...hand,
+        ...rigToWorld(hand, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset),
+      })),
+      xrActive: input.xrActive,
+      dt,
+    });
+    this.crankHandAngle = result.crankHandAngle;
+    for (const { device, value } of result.sends) {
+      session.sendReliable({ v: PROTOCOL_VERSION, t: 'interact', roundId, device, value });
+      if (device === 'keypad') this.audio.play('key');
+      if (value > 0) this.input.pulse(0.4, 40);
+    }
+    if (result.focus !== this.gadgetFocus) {
+      this.gadgetFocus = result.focus;
+      if (result.focus) this.showToast(GADGET_HINTS[result.focus][this.mode]);
+    }
+    return result;
+  }
+
+  private announceGadgets(before: ClientSyncedState | null, now: ClientSyncedState): void {
+    if (!before || before.roundId !== now.roundId) return;
+    const was = before.gadgets;
+    const is = now.gadgets;
+    if (is.incident && is.incident !== was.incident) {
+      this.audio.play('power_down');
+      this.showToast(INCIDENT_HINTS[is.incident], INCIDENT_TOAST_SECONDS);
+    } else if (was.incident && !is.incident) {
+      this.audio.play('power_up');
+      this.showToast(INCIDENT_END_TEXTS[was.incident]);
+    }
+    if ((is.vaultOpen && !was.vaultOpen) || (is.gateOpen && !was.gateOpen)) {
+      this.audio.play('unlock');
+      this.showToast('Porte ouverte : un bonus vous attend');
+    } else if (!is.vaultOpen && was.entry.length === VAULT_CODE_LENGTH - 1 && is.entry.length === 0) {
+      this.audio.play('wrong');
+      this.showToast('Code refusé');
+    }
+    if (now.movedPellets.some(([i, x, z]) => {
+      const old = before.movedPellets.find(([j]) => j === i);
+      return !old || old[1] !== x || old[2] !== z;
+    })) {
+      this.audio.play('throw');
+    }
+    for (const ghost of now.ghosts) {
+      const old = before.ghosts.find((g) => g.id === ghost.id);
+      if (ghost.mood === 'gone' && old && old.mood !== 'gone') this.audio.play('pop');
+    }
+  }
+
   /** Vise en continu (mire) et tire : l'effet est immédiat ici, l'hôte arbitre le résultat. */
   private updateLaser(input: VrInputFrame, fire: boolean, dt: number): void {
     const { maze, player, session } = this;
     const { roundId, snapshot } = this.hudState;
     const ammo = snapshot?.extras.ammo ?? 0;
-    let ray: LaserRay | null = null;
-    if (player && input.aim) {
-      ray = computeControllerRay(input.aim, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset);
-    } else if (player && !input.xrActive) {
-      ray = computeCameraRay(player.x, input.headHeight, player.z, player.yaw, input.pitch);
-    }
+    const ray = this.computeAimRay(input);
     const impact =
       ray && maze && player && snapshot && this.isPlaying()
         ? castLaser(maze, player, ray, snapshot.ghosts)
@@ -782,8 +905,8 @@ export class VrApp {
     this.dom.audioBtnEl.textContent = formatAudioLabel(enabled);
   }
 
-  private showToast(text: string): void {
-    this.toast = { text, remaining: TOAST_SECONDS };
+  private showToast(text: string, seconds = TOAST_SECONDS): void {
+    this.toast = { text, remaining: seconds };
   }
 
   /* ---------------------------------------------------------------- Boucle de rendu */
@@ -808,8 +931,11 @@ export class VrApp {
     );
     this.lastInput = input;
     // La gâchette qui valide le calibrage ne doit pas tirer.
-    const fire = input.firePressed && !(this.calibration && input.xrActive);
-    this.handleInputActions(input, dt);
+    const trigger = input.firePressed && !(this.calibration && input.xrActive);
+    const ray = this.computeAimRay(input);
+    const gadget = this.updateGadgets(input, ray, trigger, dt);
+    const fire = trigger && !gadget?.consumesFire;
+    this.handleInputActions(input, dt, gadget?.consumesUse ?? false);
 
     if (this.maze && this.player) {
       this.stepLocalPlayer(input, this.player, this.maze, dt, safeNowMs);
@@ -819,7 +945,7 @@ export class VrApp {
     this.sceneView.render();
   }
 
-  private handleInputActions(input: VrInputFrame, dt: number): void {
+  private handleInputActions(input: VrInputFrame, dt: number, useConsumed: boolean): void {
     if (this.calibration && input.xrActive) {
       const height = this.calibration.update(
         dt,
@@ -833,7 +959,7 @@ export class VrApp {
       }
     } else {
       if (input.triggerPressed) this.confirmStart();
-      if (input.useItemPressed) this.useHeldItem();
+      if (input.useItemPressed && !useConsumed) this.useHeldItem();
       if (input.calibratePressed) this.recalibrateInGame();
     }
     if (input.toggleSeatedPressed) this.toggleSeatedMode();
@@ -961,8 +1087,13 @@ export class VrApp {
     this.sceneView.updateComfortVignette(artificialSpeed, angularSpeed, this.comfortLevel, dt);
 
     const synced = this.hudState.snapshot;
-    if (synced) this.sceneView.applySyncedState(synced, dt, nowMs);
-    this.audio.update(synced, { x: view.x, z: view.z, y: input.headHeight, yaw }, isPlaying);
+    const head = { x: view.x, z: view.z, y: input.headHeight, yaw };
+    if (synced) this.sceneView.applySyncedState(synced, dt, nowMs, head, this.crankHandAngle);
+    const breaker =
+      synced?.gadgets.incident === 'blackout'
+        ? (maze.gadgets?.breakers[synced.gadgets.breaker] ?? null)
+        : null;
+    this.audio.update(synced, head, isPlaying, breaker);
     if (isPlaying) this.pulseNearGhosts(dt);
 
     // Envoi de la pose à 30 Hz uniquement pendant la partie active
@@ -988,7 +1119,7 @@ export class VrApp {
     if (this.hapticCooldown > 0 || !player || !snapshot || snapshot.extras.power > 0) return;
     let nearest = Number.POSITIVE_INFINITY;
     for (const ghost of snapshot.ghosts) {
-      if (ghost.stunned) continue;
+      if (ghost.stunned || ghost.kind === 'thief') continue;
       nearest = Math.min(nearest, Math.hypot(ghost.x - player.x, ghost.z - player.z));
     }
     if (nearest > HAPTIC_GHOST_RANGE) return;
@@ -1054,7 +1185,10 @@ export class VrApp {
 
   private updateHud(): void {
     const extras = this.hudState.snapshot?.extras;
-    const effects = extras ? describeExtras(extras) : '';
+    const incident = this.hudState.snapshot?.gadgets.incident;
+    const effects = [incident ? `⚠ ${INCIDENT_LABELS[incident]}` : '', extras ? describeExtras(extras) : '']
+      .filter((text) => text !== '')
+      .join(' · ');
     this.dom.updateHud({
       view: deriveVrHudView(this.hudState),
       hostPaused: this.hostPaused,

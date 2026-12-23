@@ -2,16 +2,20 @@ import type {
   BonusKind,
   FingerCommandType,
   FingerPhase,
+  GadgetsPublicState,
   GameStatus,
   GhostKind,
+  GhostMood,
   HeldItemKind,
+  InteractDevice,
   SimState,
   TimedMarker,
 } from '../sim/types.ts';
 import { getFingerRadius } from '../sim/finger.ts';
+import { gridToWorld } from '../sim/maze.ts';
 import type { LaserRay } from '../sim/laser.ts';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /**
  * Événements hôte retirés de l'émission (conservés au décodeur pour compatibilité filaire) :
@@ -42,7 +46,11 @@ export interface SnapshotGhost {
   pinned: boolean;
   frozen: boolean;
   stunned: boolean;
+  mood: GhostMood;
 }
+
+/** Pastille déplacée par le Voleur : indice et nouvelle position. */
+export type MovedPellet = [index: number, x: number, z: number];
 
 /** Bonus, balise et effets actifs transmis au casque. */
 export interface SnapshotExtras {
@@ -87,7 +95,9 @@ export interface HostSnapshotPacket {
     radius: number;
   };
   extras: SnapshotExtras;
+  gadgets: GadgetsPublicState;
   ghosts: SnapshotGhost[];
+  movedPellets: MovedPellet[];
   /** Bitmask hexadécimal compact des pastilles collectées (bit i = 1 si collectée). */
   pelletsMask: string;
   pelletsTotal: number;
@@ -176,6 +186,13 @@ export type ReliableMessage =
   | { v: typeof PROTOCOL_VERSION; t: 'vr_inactive'; roundId: number; reason: VrInactiveReason }
   | { v: typeof PROTOCOL_VERSION; t: 'use_item'; roundId: number; yaw: number }
   | ({ v: typeof PROTOCOL_VERSION; t: 'fire'; roundId: number } & LaserRay)
+  | {
+      v: typeof PROTOCOL_VERSION;
+      t: 'interact';
+      roundId: number;
+      device: InteractDevice;
+      value: number;
+    }
   | FingerEventMessage
   | PelletEventMessage
   | DamageEventMessage
@@ -284,6 +301,34 @@ function roundMarker<T extends TimedMarker>(marker: T | null): T | null {
     : null;
 }
 
+/** N'envoie que les champs utiles au casque : le code de la porte reste sur le mobile. */
+function publicGadgets(state: SimState): GadgetsPublicState {
+  const g = state.gadgets;
+  return {
+    incident: g.incident,
+    incidentRemaining: round3(g.incidentRemaining),
+    breaker: g.breaker,
+    lock: g.lock ? { ...g.lock, tapAge: round3(g.lock.tapAge) } : null,
+    vaultOpen: g.vaultOpen,
+    entry: g.entry,
+    gateOpen: g.gateOpen,
+    gateProgress: round3(g.gateProgress),
+    leverHeld: g.leverHeld,
+    sliders: g.sliders,
+    crankAngle: round3(g.crankAngle),
+  };
+}
+
+function listMovedPellets(state: SimState): MovedPellet[] {
+  const { pelletCells, cellSize } = state.maze;
+  return state.pellets.flatMap((pellet, i): MovedPellet[] => {
+    const cell = pelletCells[i];
+    if (!cell || pellet.collected) return [];
+    const origin = gridToWorld(cell.col, cell.row, cellSize);
+    return origin.x === pellet.x && origin.z === pellet.z ? [] : [[i, pellet.x, pellet.z]];
+  });
+}
+
 /** Construit un snapshot autoritaire compact à diffuser à 30 Hz. */
 export function buildHostSnapshot(
   state: SimState,
@@ -336,7 +381,10 @@ export function buildHostSnapshot(
       pinned: g.pinned,
       frozen: g.frozen,
       stunned: (g.stunRemaining ?? 0) > 0,
+      mood: g.mood ?? 'calm',
     })),
+    gadgets: publicGadgets(state),
+    movedPellets: listMovedPellets(state),
     pelletsMask: encodePelletsMask(state.pellets.map((p) => p.collected)),
     pelletsTotal: state.pellets.length,
     exitUnlocked: state.exitUnlocked,
@@ -356,7 +404,9 @@ export interface ClientSyncedState {
   player: SnapshotPlayer;
   finger: HostSnapshotPacket['finger'];
   extras: SnapshotExtras;
+  gadgets: GadgetsPublicState;
   ghosts: SnapshotGhost[];
+  movedPellets: MovedPellet[];
   pelletsCollected: boolean[];
   exitUnlocked: boolean;
   lives: number;
@@ -380,7 +430,9 @@ export function applyHostSnapshot(
     player: { ...snapshot.player },
     finger: { ...snapshot.finger },
     extras: { ...snapshot.extras },
+    gadgets: { ...snapshot.gadgets },
     ghosts: snapshot.ghosts.map((g) => ({ ...g })),
+    movedPellets: snapshot.movedPellets,
     pelletsCollected: decodePelletsMask(snapshot.pelletsMask, safeTotal),
     exitUnlocked: snapshot.exitUnlocked,
     lives: snapshot.lives,
@@ -424,7 +476,14 @@ function isValidVrInactiveReason(v: unknown): v is VrInactiveReason {
   return v === 'hidden' || v === 'pagehide' || v === 'xr_ended' || v === 'xr_hidden';
 }
 
-const GHOST_KINDS: readonly unknown[] = ['stalker', 'shy', 'crawler', 'electric', 'specter'];
+const GHOST_KINDS: readonly unknown[] = [
+  'stalker', 'shy', 'crawler', 'electric', 'specter',
+  'balloon', 'blind', 'mimic', 'thief', 'twin',
+];
+const GHOST_MOODS: readonly unknown[] = [
+  'calm', 'alert', 'inflated', 'peek', 'disguised', 'hidden', 'carry', 'gone',
+];
+const INTERACT_DEVICES: readonly unknown[] = ['crank', 'breaker', 'keypad', 'lever'];
 const BONUS_KIND_VALUES: readonly unknown[] = ['power', 'titan', 'xray', 'decoy', 'teleporter'];
 
 function isValidMarker(v: unknown): v is Record<string, unknown> {
@@ -442,6 +501,37 @@ function isValidExtras(v: unknown): v is SnapshotExtras {
     isFiniteNumber(v.titan) &&
     isFiniteNumber(v.xray) &&
     isFiniteNumber(v.ammo)
+  );
+}
+
+function isNumberArray(v: unknown, maxLength: number): v is number[] {
+  return Array.isArray(v) && v.length <= maxLength && v.every(isFiniteNumber);
+}
+
+function isValidGadgets(v: unknown): v is GadgetsPublicState {
+  return (
+    isObjectRecord(v) &&
+    (v.incident === null ||
+      v.incident === 'blackout' ||
+      v.incident === 'lock' ||
+      v.incident === 'dark') &&
+    isFiniteNumber(v.incidentRemaining) &&
+    isFiniteNumber(v.breaker) &&
+    (v.lock === null ||
+      (isObjectRecord(v.lock) &&
+        isNumberArray(v.lock.keys, 9) &&
+        isNumberArray(v.lock.code, 9) &&
+        isFiniteNumber(v.lock.progress) &&
+        isFiniteNumber(v.lock.tapKey) &&
+        isFiniteNumber(v.lock.tapAge))) &&
+    typeof v.vaultOpen === 'boolean' &&
+    isNumberArray(v.entry, 9) &&
+    typeof v.gateOpen === 'boolean' &&
+    isFiniteNumber(v.gateProgress) &&
+    typeof v.leverHeld === 'boolean' &&
+    Array.isArray(v.sliders) &&
+    v.sliders.every((s) => typeof s === 'boolean') &&
+    isFiniteNumber(v.crankAngle)
   );
 }
 
@@ -474,6 +564,9 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     !isFiniteNumber(parsed.finger.energy) ||
     !isFiniteNumber(parsed.finger.radius) ||
     !isValidExtras(parsed.extras) ||
+    !isValidGadgets(parsed.gadgets) ||
+    !Array.isArray(parsed.movedPellets) ||
+    !parsed.movedPellets.every((m) => isNumberArray(m, 3) && m.length === 3) ||
     !Array.isArray(parsed.ghosts) ||
     typeof parsed.pelletsMask !== 'string' ||
     !isFiniteNumber(parsed.pelletsTotal) ||
@@ -493,7 +586,8 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
       !isFiniteNumber(g.z) ||
       typeof g.pinned !== 'boolean' ||
       typeof g.frozen !== 'boolean' ||
-      typeof g.stunned !== 'boolean'
+      typeof g.stunned !== 'boolean' ||
+      !GHOST_MOODS.includes(g.mood)
     ) {
       return false;
     }
@@ -576,6 +670,17 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
           !isFiniteNumber(parsed.roundId) ||
           !Number.isInteger(parsed.roundId) ||
           !isFiniteNumber(parsed.yaw)
+        ) {
+          return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'interact': {
+        if (
+          !isFiniteNumber(parsed.roundId) ||
+          !Number.isInteger(parsed.roundId) ||
+          !INTERACT_DEVICES.includes(parsed.device) ||
+          !isFiniteNumber(parsed.value)
         ) {
           return null;
         }

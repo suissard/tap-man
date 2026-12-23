@@ -1,4 +1,5 @@
 import { CELL_SIZE, MAZE_COLS, MAZE_ROWS, MIN_GHOST_SPAWN_BFS_DISTANCE } from './constants.ts';
+import { computeGadgetLayout, movePelletsOffDoors } from './gadgetLayout.ts';
 import { createRng } from './rng.ts';
 import type { CellValue, GridCell, MazeData, Vec2 } from './types.ts';
 
@@ -260,7 +261,7 @@ export function generateMaze(
     .slice(0, pelletCount)
     .sort((a, b) => a.row - b.row || a.col - b.col);
 
-  return {
+  const maze: MazeData = {
     seed: seed >>> 0,
     cols: safeCols,
     rows: safeRows,
@@ -274,13 +275,20 @@ export function generateMaze(
     },
     pelletCells,
   };
+  maze.gadgets = computeGadgetLayout(maze);
+  movePelletsOffDoors(maze);
+  return maze;
 }
 
 /**
  * Choisit de façon déterministe `count` cellules de départ pour les fantômes des niveaux
  * supérieurs : loin du joueur (BFS), puis les plus éloignées possible des autres fantômes.
  */
-export function pickExtraGhostSpawns(maze: MazeData, count: number): GridCell[] {
+export function pickExtraGhostSpawns(
+  maze: MazeData,
+  count: number,
+  isAllowed: (cell: GridCell) => boolean = () => true,
+): GridCell[] {
   const dist = computeDistanceMap(maze.cells, maze.cols, maze.rows, maze.playerSpawn);
   const taken: GridCell[] = [maze.ghostSpawns.stalker, maze.ghostSpawns.shy, maze.exitCell];
   const far: GridCell[] = [];
@@ -288,7 +296,7 @@ export function pickExtraGhostSpawns(maze: MazeData, count: number): GridCell[] 
   for (let row = 1; row < maze.rows - 1; row += 1) {
     for (let col = 1; col < maze.cols - 1; col += 1) {
       const d = dist[cellIndex(col, row, maze.cols)] ?? -1;
-      if (d <= 0) continue;
+      if (d <= 0 || !isAllowed({ col, row })) continue;
       any.push({ col, row });
       if (d >= MIN_GHOST_SPAWN_BFS_DISTANCE) far.push({ col, row });
     }

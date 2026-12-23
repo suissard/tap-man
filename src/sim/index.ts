@@ -12,4 +12,8 @@ export * from './finger.ts';
 export * from './extras.ts';
 export * from './ghosts.ts';
 export * from './laser.ts';
+export * from './gadgetLayout.ts';
+export * from './gadgets.ts';
+export * from './noise.ts';
+export * from './rope.ts';
 export * from './engine.ts';

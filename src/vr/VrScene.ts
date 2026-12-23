@@ -6,10 +6,13 @@ import {
   GHOST_RADIUS,
   WALL_HEIGHT,
 } from '../sim/constants.ts';
+import { getDynamicCells, sameCell } from '../sim/gadgetLayout.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import type { BonusKind, GhostKind, MazeData, Vec2 } from '../sim/types.ts';
+import { normalizeAngle } from '../sim/vision.ts';
 import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
+import { GadgetView } from './GadgetView.ts';
 import { LaserGun, type LaserView } from './LaserGun.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
@@ -21,6 +24,8 @@ interface GhostVisual {
   group: THREE.Group;
   body: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
+  /** Pastille brandie par le Voleur. */
+  loot: THREE.Object3D | null;
 }
 
 const GHOST_COLORS: Readonly<Record<GhostKind, string>> = {
@@ -29,6 +34,11 @@ const GHOST_COLORS: Readonly<Record<GhostKind, string>> = {
   crawler: '#22c55e',
   electric: '#facc15',
   specter: '#a855f7',
+  balloon: '#fb7185',
+  blind: '#94a3b8',
+  mimic: '#f97316',
+  thief: '#0f766e',
+  twin: '#ec4899',
 };
 
 export const BONUS_COLORS: Readonly<Record<BonusKind, string>> = {
@@ -67,6 +77,13 @@ export class VrScene {
   private mazeGroup: THREE.Group | null = null;
   private pelletMesh: THREE.InstancedMesh | null = null;
   private pelletPositions: Vec2[] = [];
+  /** Position affichée, qui rejoint en cloche la position réelle quand le Voleur la lance. */
+  private pelletShown: Vec2[] = [];
+  private gadgetView: GadgetView | null = null;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly fingerLamp: THREE.PointLight;
+  private darkness = 0;
   private readonly instanceDummy = new THREE.Object3D();
   private exitRingMesh: THREE.Mesh | null = null;
   private exitMat: THREE.MeshStandardMaterial | null = null;
@@ -160,6 +177,12 @@ export class VrScene {
     const dir = new THREE.DirectionalLight('#fef9c3', 1.1);
     dir.position.set(12, 24, 10);
     this.scene.add(dir);
+    this.hemiLight = hemi;
+    this.sunLight = dir;
+
+    // Toujours présente (intensité nulle) : l'ajouter en jeu recompilerait les shaders.
+    this.fingerLamp = new THREE.PointLight('#ffe4b5', 0, 11, 1.6);
+    this.scene.add(this.fingerLamp);
 
     // Doigt géant + ombre circulaire de préavis (0,4 s).
     this.fingerGroup = new THREE.Group();
@@ -266,9 +289,11 @@ export class VrScene {
     group.add(grid);
 
     // Murs hauts via un seul InstancedMesh.
+    const dynamic = getDynamicCells(maze.gadgets);
     const wallCoords: Array<{ c: number; r: number }> = [];
     for (let r = 0; r < maze.rows; r += 1) {
       for (let c = 0; c < maze.cols; c += 1) {
+        if (dynamic.some((d) => sameCell(d, { col: c, row: r }))) continue;
         if (isWallAtCell(maze, c, r)) wallCoords.push({ c, r });
       }
     }
@@ -300,6 +325,7 @@ export class VrScene {
       roughness: 0.3,
     });
     this.pelletPositions = maze.pelletCells.map((cell) => gridToWorld(cell.col, cell.row, cs));
+    this.pelletShown = this.pelletPositions.map((p) => ({ ...p }));
     this.pelletMesh = new THREE.InstancedMesh(pelletGeo, pelletMat, this.pelletPositions.length);
     this.pelletMesh.frustumCulled = false;
     group.add(this.pelletMesh);
@@ -320,6 +346,9 @@ export class VrScene {
 
     for (const ghost of ghosts) this.createGhostVisual(group, ghost);
 
+    this.gadgetView = new GadgetView(maze);
+    group.add(this.gadgetView.group);
+
     this.mazeGroup = group;
     this.scene.add(group);
   }
@@ -329,6 +358,8 @@ export class VrScene {
       this.scene.remove(this.mazeGroup);
       disposeObjectTree(this.mazeGroup);
     }
+    this.gadgetView?.dispose();
+    this.gadgetView = null;
     this.mazeGroup = null;
     this.pelletMesh = null;
     this.pelletPositions = [];
@@ -368,12 +399,50 @@ export class VrScene {
       arc.rotation.x = Math.PI / 2;
       group.add(arc);
     }
+    if (ghost.kind === 'balloon') {
+      body.scale.set(1.35, 1, 1.35);
+      const knot = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.18, 8), mat);
+      knot.position.y = 0.3;
+      group.add(knot);
+    }
+    if (ghost.kind === 'blind') {
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(GHOST_RADIUS * 0.95, GHOST_RADIUS * 0.95, 0.2, 16),
+        new THREE.MeshStandardMaterial({ color: '#1e293b' }),
+      );
+      band.position.y = 1.22;
+      group.add(band);
+    }
+    if (ghost.kind === 'mimic') {
+      const teeth = new THREE.Mesh(
+        new THREE.ConeGeometry(0.2, 0.3, 4),
+        new THREE.MeshBasicMaterial({ color: '#fef9c3' }),
+      );
+      teeth.position.set(0, 0.95, -GHOST_RADIUS * 0.85);
+      teeth.rotation.x = Math.PI;
+      group.add(teeth);
+    }
+    let loot: THREE.Mesh | null = null;
+    if (ghost.kind === 'thief') {
+      const mask = new THREE.Mesh(
+        new THREE.CylinderGeometry(GHOST_RADIUS * 0.93, GHOST_RADIUS * 0.93, 0.16, 16, 1, false, 0.6, 5),
+        new THREE.MeshStandardMaterial({ color: '#020617' }),
+      );
+      mask.position.y = 1.38;
+      loot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 10, 8),
+        new THREE.MeshBasicMaterial({ color: '#facc15' }),
+      );
+      loot.position.y = 1.95;
+      loot.visible = false;
+      group.add(mask, loot);
+    }
     // Le Rampant glisse au ras du sol, sous le doigt géant.
     if (ghost.kind === 'crawler') group.scale.set(1.1, 0.5, 1.1);
 
     group.position.set(ghost.x, 0, ghost.z);
     parent.add(group);
-    this.ghostVisuals.set(ghost.id, { group, body, material: mat });
+    this.ghostVisuals.set(ghost.id, { group, body, material: mat, loot });
   }
 
   /** Vision Rayon-X : fantômes et bonus dessinés par-dessus les murs et sans brouillard. */
@@ -413,19 +482,105 @@ export class VrScene {
     this.setXray(xray > 0);
   }
 
-  applySyncedState(synced: ClientSyncedState, dt: number, nowMs: number): void {
-    // Pastilles : un seul appel de dessin, les collectées sont réduites à zéro.
-    if (this.pelletMesh) {
-      const dummy = this.instanceDummy;
-      this.pelletPositions.forEach((pos, i) => {
-        dummy.position.set(pos.x, 0.82 + Math.sin(nowMs * 0.004 + i) * 0.09, pos.z);
-        dummy.scale.setScalar(synced.pelletsCollected[i] ? 0 : 1);
-        dummy.updateMatrix();
-        this.pelletMesh?.setMatrixAt(i, dummy.matrix);
-      });
-      this.pelletMesh.instanceMatrix.needsUpdate = true;
+  /** Panne de lampe : tout s'éteint, seul le doigt géant éclaire autour de lui. */
+  private updateDarkness(synced: ClientSyncedState, dt: number): void {
+    const dark = synced.gadgets.incident === 'dark';
+    this.darkness += ((dark ? 1 : 0) - this.darkness) * Math.min(1, dt * 3);
+    const light = 1 - this.darkness * 0.97;
+    this.hemiLight.intensity = 1.8 * light;
+    this.sunLight.intensity = 1.1 * light;
+    const { phase, x, z } = synced.finger;
+    const lit = phase === 'telegraph' || phase === 'active';
+    this.fingerLamp.position.set(x, 2.4, z);
+    this.fingerLamp.intensity = dark && lit ? 45 : 0;
+  }
+
+  private updateGhosts(synced: ClientSyncedState, dt: number, nowMs: number, viewer: Vec2): void {
+    const lerpAlpha = Math.min(1, dt * 14);
+    for (const g of synced.ghosts) {
+      const vis = this.ghostVisuals.get(g.id);
+      if (!vis) continue;
+      const { group } = vis;
+      group.visible = g.mood !== 'gone';
+      const dx = g.x - group.position.x;
+      const dz = g.z - group.position.z;
+      const alpha =
+        !group.visible || Math.hypot(dx, dz) > GHOST_SNAP_DISTANCE ? 1 : lerpAlpha;
+      group.position.x += dx * alpha;
+      group.position.z += dz * alpha;
+
+      // Tous font face au joueur, sauf ceux qui ne le regardent pas : l'Aveugle et le Voleur.
+      const facesPath = g.kind === 'blind' || g.kind === 'thief';
+      const lookX = facesPath ? dx : viewer.x - group.position.x;
+      const lookZ = facesPath ? dz : viewer.z - group.position.z;
+      if (Math.hypot(lookX, lookZ) > 0.02) {
+        const turn = normalizeAngle(Math.atan2(-lookX, -lookZ) - group.rotation.y);
+        group.rotation.y += turn * Math.min(1, dt * 8);
+      }
+      // Le jumeau qui épie se penche hors de l'angle du mur.
+      const lean = g.mood === 'peek' ? 0.38 : 0;
+      vis.body.rotation.z += (lean - vis.body.rotation.z) * Math.min(1, dt * 6);
+      if (g.kind === 'twin') {
+        const swell = g.mood === 'inflated' ? 1.45 + Math.sin(nowMs * 0.02) * 0.1 : 1;
+        group.scale.setScalar(group.scale.x + (swell - group.scale.x) * Math.min(1, dt * 10));
+      }
+      if (vis.loot) vis.loot.visible = g.mood === 'carry';
+
+      const flattened = g.pinned || g.stunned;
+      vis.body.scale.y = flattened ? 0.48 : 1;
+      let color = GHOST_COLORS[g.kind];
+      let glow = 0.25;
+      if (synced.extras.power > 0) {
+        color = '#2563eb';
+        glow = 0.7;
+      } else if (g.frozen) {
+        color = '#93c5fd';
+        glow = 0.65;
+      } else if (flattened) {
+        glow = 0.05;
+      } else if (g.mood === 'alert' || g.mood === 'inflated') {
+        glow = 0.8;
+      }
+      vis.material.color.set(color);
+      vis.material.emissive.set(color);
+      vis.material.emissiveIntensity = glow;
     }
+  }
+
+  private updatePellets(synced: ClientSyncedState, dt: number, nowMs: number): void {
+    if (!this.pelletMesh) return;
+    const moved = new Map(synced.movedPellets.map(([i, x, z]) => [i, { x, z }]));
+    const dummy = this.instanceDummy;
+    this.pelletPositions.forEach((origin, i) => {
+      const goal = moved.get(i) ?? origin;
+      const shown = this.pelletShown[i] ?? goal;
+      const dx = goal.x - shown.x;
+      const dz = goal.z - shown.z;
+      const left = Math.hypot(dx, dz);
+      const step = left < 0.05 ? 1 : Math.min(1, Math.max(dt * 3, (dt * 4) / left));
+      shown.x += dx * step;
+      shown.z += dz * step;
+      // Vol au-dessus des murs, d'autant plus haut que l'arrivée est loin.
+      const arc = left < 0.05 ? 0 : Math.min(5, 0.6 + left * 0.6);
+      dummy.position.set(shown.x, 0.82 + Math.sin(nowMs * 0.004 + i) * 0.09 + arc, shown.z);
+      dummy.scale.setScalar(synced.pelletsCollected[i] ? 0 : 1);
+      dummy.updateMatrix();
+      this.pelletMesh?.setMatrixAt(i, dummy.matrix);
+    });
+    this.pelletMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  applySyncedState(
+    synced: ClientSyncedState,
+    dt: number,
+    nowMs: number,
+    viewer: Vec2 & { y: number; yaw: number } = synced.player,
+    crankHandAngle: number | null = null,
+  ): void {
+    this.updatePellets(synced, dt, nowMs);
     this.updateExtras(synced, dt, nowMs);
+    this.updateDarkness(synced, dt);
+    this.gadgetView?.update(synced, viewer, crankHandAngle, dt, nowMs);
 
     // Sortie.
     if (this.exitMat && this.exitRingMesh) {
@@ -441,34 +596,7 @@ export class VrScene {
       this.exitRingMesh.rotation.y += dt * (synced.exitUnlocked ? 1.8 : 0.4);
     }
 
-    // Fantômes (interpolation douce).
-    const lerpAlpha = Math.min(1, dt * 14);
-    for (const g of synced.ghosts) {
-      const vis = this.ghostVisuals.get(g.id);
-      if (!vis) continue;
-      const dx = g.x - vis.group.position.x;
-      const dz = g.z - vis.group.position.z;
-      const alpha = Math.hypot(dx, dz) > GHOST_SNAP_DISTANCE ? 1 : lerpAlpha;
-      vis.group.position.x += dx * alpha;
-      vis.group.position.z += dz * alpha;
-
-      const flattened = g.pinned || g.stunned;
-      vis.body.scale.y = flattened ? 0.48 : 1;
-      let color = GHOST_COLORS[g.kind];
-      let glow = 0.25;
-      if (synced.extras.power > 0) {
-        color = '#2563eb';
-        glow = 0.7;
-      } else if (g.frozen) {
-        color = '#93c5fd';
-        glow = 0.65;
-      } else if (flattened) {
-        glow = 0.05;
-      }
-      vis.material.color.set(color);
-      vis.material.emissive.set(color);
-      vis.material.emissiveIntensity = glow;
-    }
+    this.updateGhosts(synced, dt, nowMs, viewer);
 
     // Doigt géant.
     const f = synced.finger;

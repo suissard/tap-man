@@ -10,6 +10,8 @@ import {
   DECOY_SECONDS,
   DECOY_THROW_RANGE,
   FINGER_RADIUS,
+  NOISE_TAP_HOLD_SECONDS,
+  NOISE_TAP_RANGE,
   POWER_SECONDS,
   TELEPORT_MAX_CELLS,
   TITAN_RADIUS_MULTIPLIER,
@@ -17,6 +19,8 @@ import {
   XRAY_SECONDS,
 } from './constants.ts';
 import { gridToWorld, isInsideGrid, isWallAtCell, isWallAtWorld, worldToGrid } from './maze.ts';
+import { isGadgetCell } from './gadgetLayout.ts';
+import { emitNoise } from './noise.ts';
 import { createRng } from './rng.ts';
 import type {
   BonusKind,
@@ -59,6 +63,7 @@ export function createExtrasState(): ExtrasState {
 /** Pose la balise de guidage visible au-dessus des murs en VR. */
 export function placeBeacon(state: SimState, x: number, z: number): void {
   state.extras.beacon = { x, z, remaining: BEACON_DURATION_SECONDS };
+  emitNoise(state, x, z, NOISE_TAP_RANGE, NOISE_TAP_HOLD_SECONDS);
 }
 
 function spawnBonus(state: SimState): void {
@@ -68,7 +73,7 @@ function spawnBonus(state: SimState): void {
   const candidates: GridCell[] = [];
   for (let row = 1; row < maze.rows - 1; row += 1) {
     for (let col = 1; col < maze.cols - 1; col += 1) {
-      if (isWallAtCell(maze, col, row)) continue;
+      if (isWallAtCell(maze, col, row) || isGadgetCell(maze, { col, row })) continue;
       if (col === maze.exitCell.col && row === maze.exitCell.row) continue;
       const cells = Math.abs(col - playerCell.col) + Math.abs(row - playerCell.row);
       if (cells >= BONUS_MIN_PLAYER_CELLS) candidates.push({ col, row });

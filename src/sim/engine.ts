@@ -25,6 +25,8 @@ import {
   rechargeEnergyFromPellet,
   stepFingerAndEnergy,
 } from './finger.ts';
+import { applyGadgetCells, isGadgetCell } from './gadgetLayout.ts';
+import { createGadgetsState, isTouchBlocked, stepGadgets } from './gadgets.ts';
 import { LEVEL_GHOSTS, applyElectricShock, applyFingerImpact, stepGhosts } from './ghosts.ts';
 import {
   generateMaze,
@@ -48,14 +50,35 @@ import { hasLineOfSight } from './vision.ts';
 
 function createGhosts(maze: MazeData, level: number): GhostState[] {
   const kinds = LEVEL_GHOSTS[level - 1] ?? [];
-  const extraCells = pickExtraGhostSpawns(maze, Math.max(0, kinds.length - 2));
+  const extraCells = pickExtraGhostSpawns(
+    maze,
+    kinds.filter((kind) => kind !== 'stalker' && kind !== 'shy').length,
+    (cell) => !isGadgetCell(maze, cell),
+  );
+  let twins = 0;
   return kinds.map((kind) => {
     const cell =
       kind === 'stalker' || kind === 'shy'
         ? maze.ghostSpawns[kind]
         : (extraCells.shift() ?? maze.ghostSpawns.stalker);
     const { x, z } = gridToWorld(cell.col, cell.row, maze.cellSize);
-    return { id: kind, kind, x, z, pinned: false, frozen: false, homeX: x, homeZ: z };
+    const ghost: GhostState = {
+      id: kind,
+      kind,
+      x,
+      z,
+      pinned: false,
+      frozen: false,
+      homeX: x,
+      homeZ: z,
+    };
+    if (kind === 'mimic') ghost.mood = 'disguised';
+    if (kind === 'twin') {
+      twins += 1;
+      ghost.id = `twin-${twins}`;
+      ghost.rusher = twins === 1;
+    }
+    return ghost;
   });
 }
 
@@ -64,6 +87,8 @@ export function createSimState(seed: number, roundId = 1, level = 1): SimState {
   const maze = generateMaze(seed);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
   const safeLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
+  const gadgets = createGadgetsState(maze, safeLevel);
+  applyGadgetCells(maze, gadgets);
 
   return {
     seed: maze.seed,
@@ -95,6 +120,7 @@ export function createSimState(seed: number, roundId = 1, level = 1): SimState {
     }),
     exitUnlocked: false,
     extras: createExtrasState(),
+    gadgets,
   };
 }
 
@@ -146,7 +172,7 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
     const cell = worldToGrid(cmd.x, cmd.z, state.maze.cellSize);
     if (isWallAtCell(state.maze, cell.col, cell.row)) return null;
   }
-  if (cmd.type === 'down' && state.extras.touchDisabled > 0) return null;
+  if (cmd.type === 'down' && (state.extras.touchDisabled > 0 || isTouchBlocked(state))) return null;
 
   if (cmd.type === 'move' && finger.phase === 'active' && !hasLineOfSight(state.maze, finger, cmd)) {
     applyFingerCommand(finger, cmd);
@@ -160,7 +186,7 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
     finger.phase === 'telegraph' &&
     finger.telegraphElapsed <= BEACON_TAP_MAX_SECONDS;
   if (isTap) {
-    if (state.extras.titan <= 0) {
+    if (state.extras.titan <= 0 && state.gadgets.incident !== 'dark') {
       addFingerEnergy(finger, finger.telegraphElapsed * ENERGY_DRAIN_PER_SEC);
     }
     placeBeacon(state, finger.x, finger.z);
@@ -210,11 +236,16 @@ export function stepSimulation(
     stepPlayerKnockback(state.player, state.maze, safeDt);
   }
 
-  events.push(...stepExtras(state, safeDt));
+  events.push(...stepExtras(state, safeDt), ...stepGadgets(state, safeDt));
 
-  const fingerChanged = stepFingerAndEnergy(state.finger, safeDt, state.extras.titan > 0);
+  const fingerChanged = stepFingerAndEnergy(
+    state.finger,
+    safeDt,
+    // Panne de lampe : le doigt éclaire le labyrinthe, gratuitement.
+    state.extras.titan > 0 || state.gadgets.incident === 'dark',
+  );
   if (fingerChanged) {
-    if (state.finger.phase === 'active') applyFingerImpact(state);
+    if (state.finger.phase === 'active') events.push(...applyFingerImpact(state));
     events.push({
       type: 'finger_changed',
       phase: state.finger.phase,
@@ -223,7 +254,7 @@ export function stepSimulation(
     });
   }
 
-  stepGhosts(state, safeDt);
+  events.push(...stepGhosts(state, safeDt));
   const shock = applyElectricShock(state);
   if (shock) events.push(shock);
 
@@ -267,6 +298,7 @@ export function stepSimulation(
   // Super-Gomme : un fantôme touché retourne à son point de départ et recharge le mobile.
   if (state.extras.power > 0) {
     for (const ghost of state.ghosts) {
+      if (ghost.mood === 'gone') continue;
       const dist = Math.hypot(state.player.x - ghost.x, state.player.z - ghost.z);
       if (dist >= PLAYER_RADIUS + GHOST_RADIUS) continue;
       ghost.x = ghost.homeX ?? ghost.x;
@@ -280,7 +312,7 @@ export function stepSimulation(
   // Collision fantômes ↔ joueur : -1 vie, invincibilité 2 s, recul (sauf fantôme étourdi).
   if (state.player.invincibleRemaining <= 0) {
     for (const ghost of state.ghosts) {
-      if ((ghost.stunRemaining ?? 0) > 0) continue;
+      if ((ghost.stunRemaining ?? 0) > 0 || ghost.kind === 'thief') continue;
       const dx = state.player.x - ghost.x;
       const dz = state.player.z - ghost.z;
       const dist = Math.hypot(dx, dz);

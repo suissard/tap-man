@@ -4,6 +4,14 @@ import { isHeadsetResting } from '../sim/crouch.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 import type { ControllerAim } from './aim.ts';
 
+export interface HandPose {
+  hand: XRHandedness;
+  x: number;
+  y: number;
+  z: number;
+  grip: boolean;
+}
+
 export interface VrInputFrame {
   moveForward: number;
   moveRight: number;
@@ -27,6 +35,10 @@ export interface VrInputFrame {
   firePressed: boolean;
   /** Grip / touche E : utilise l'objet tenu. */
   useItemPressed: boolean;
+  /** Touche E maintenue (simulateur) : actionne le mécanisme regardé. */
+  useHeld?: boolean;
+  /** Mains suivies et état de leur grip, dans le repère du rig. */
+  hands?: HandPose[];
   /** Visée de la manette armée, ou `null` (simulateur, manette non suivie). */
   aim: ControllerAim | null;
   /** Bouton B/Y / touche K : calibrage. */
@@ -179,6 +191,7 @@ export class SimInputAdapter implements VrInputSource {
       triggerPressed,
       firePressed,
       useItemPressed: triggerPressed,
+      useHeld: this.keys.has('KeyE'),
       aim: null,
       calibratePressed,
       toggleAudioPressed,
@@ -218,6 +231,7 @@ export class SimInputAdapter implements VrInputSource {
       return;
     }
     if (e.code === 'KeyE' && !e.repeat) {
+      this.keys.add(e.code);
       this.triggerQueued = true;
       return;
     }
@@ -471,6 +485,16 @@ export class WebXrInputAdapter implements VrInputSource {
     const gunSource = armed.find((source) => source.handedness === this.gunHand);
     const aim = gunSource && frame && refSpace ? this.readAim(gunSource, frame, refSpace) : null;
 
+    const hands: HandPose[] = [];
+    for (const source of armed) {
+      const space = source.gripSpace ?? source.targetRaySpace;
+      const pose = space && frame && refSpace ? frame.getPose?.(space, refSpace) : null;
+      if (!pose) continue;
+      const { x, y, z } = pose.transform.position;
+      const grip = source.gamepad?.buttons[1]?.pressed ?? false;
+      hands.push({ hand: source.handedness, x, y, z, grip });
+    }
+
     const useItemPressed = itemDown && !this.lastItemDown;
     this.lastItemDown = itemDown;
     const calibratePressed = calibrateDown && !this.lastCalibrateDown;
@@ -494,6 +518,7 @@ export class WebXrInputAdapter implements VrInputSource {
       triggerPressed,
       firePressed,
       useItemPressed,
+      hands,
       aim,
       calibratePressed,
       comfortCyclePressed,

@@ -60,7 +60,7 @@ export const BEACON_TAP_MAX_SECONDS = 0.25;
 export const BEACON_DURATION_SECONDS = 3.0;
 
 /* --- Fantômes des niveaux 2 et 3 --- */
-export const MAX_LEVEL = 3;
+export const MAX_LEVEL = 5;
 export const CRAWLER_SPEED_STRAIGHT = 3.6;
 export const CRAWLER_SPEED_TURN = 1.9;
 export const CRAWLER_CRUSH_RATIO = 0.7;
@@ -99,3 +99,78 @@ export const DECOY_ATTRACT_RANGE = 10;
 export const DECOY_BLIND_RANGE = 6;
 export const DECOY_BLIND_SECONDS = 2.5;
 export const TELEPORT_MAX_CELLS = 3;
+
+/* --- Timide observé --- */
+export const SHY_RETREAT_SPEED = 0.8;
+
+/* --- Gonflé --- */
+export const BALLOON_SPEED = 2.1;
+/** Accélération à chaque éclatement, plafonnée par `BALLOON_MAX_SPEED`. */
+export const BALLOON_SPEED_STEP = 0.25;
+export const BALLOON_MAX_SPEED = 3.2;
+export const BALLOON_RESPAWN_SECONDS = 3.0;
+
+/* --- Aveugle --- */
+export const BLIND_WANDER_SPEED = 1.3;
+export const BLIND_ALERT_SPEED = 3.0;
+export const BLIND_LINGER_SECONDS = 1.2;
+export const NOISE_STEP_RANGE = 9;
+export const NOISE_LASER_RANGE = 22;
+export const NOISE_TAP_RANGE = 16;
+export const NOISE_CRANK_RANGE = 12;
+/** Durée pendant laquelle un tap du mobile retient l'attention malgré les pas du joueur. */
+export const NOISE_TAP_HOLD_SECONDS = 2.0;
+export const NOISE_STEP_MIN_SPEED = 0.8;
+export const NOISE_SAMPLE_SECONDS = 0.25;
+
+/* --- Mime --- */
+export const MIMIC_TRIGGER_RANGE = 4.5;
+export const MIMIC_ATTACK_SPEED = 3.4;
+export const MIMIC_ATTACK_SECONDS = 3.0;
+export const MIMIC_TRAVEL_SPEED = 2.4;
+
+/* --- Voleur --- */
+export const THIEF_SPEED = 2.6;
+export const THIEF_WINDUP_SECONDS = 0.8;
+export const THIEF_COOLDOWN_SECONDS = 9;
+export const THIEF_FLEE_RANGE = 3.5;
+export const THIEF_THROW_MIN_CELLS = 6;
+/** En dessous, le Voleur ne touche plus aux pastilles : la fin de niveau reste atteignable. */
+export const THIEF_MIN_PELLETS = 4;
+
+/* --- Jumeaux --- */
+export const TWIN_RUSH_SPEED = 2.7;
+export const TWIN_HIDE_SPEED = 2.9;
+export const TWIN_INFLATED_SPEED_MULTIPLIER = 0.6;
+/** Fenêtre pendant laquelle le second jumeau, gonflé, peut être éclaté. */
+export const TWIN_WINDOW_SECONDS = 4.0;
+export const TWIN_RESPAWN_SECONDS = 12;
+export const TWIN_HIDE_MIN_CELLS = 4;
+export const TWIN_HIDE_MAX_CELLS = 9;
+export const TWIN_HIDE_SECONDS = 2.2;
+export const TWIN_PEEK_SECONDS = 1.8;
+export const TWIN_HIDEOUT_REFRESH_SECONDS = 0.3;
+
+/* --- Mécanismes du labyrinthe --- */
+export const SLIDERS_FROM_LEVEL = 2;
+export const GATE_FROM_LEVEL = 3;
+export const SLIDER_COUNT = 3;
+export const SLIDER_ENERGY_COST = 10;
+export const SLIDER_COOLDOWN_SECONDS = 2.0;
+export const INTERACT_RANGE = 2.6;
+export const CRANK_ENERGY_PER_TURN = 15;
+export const CRANK_MAX_TURNS_PER_SEC = 2;
+export const VAULT_CODE_LENGTH = 4;
+export const VAULT_BONUS_SECONDS = 45;
+export const GATE_HOLD_SECONDS = 1.5;
+/** Le casque répète son signal tant que le levier est tenu ; au-delà, il est relâché. */
+export const LEVER_HOLD_TIMEOUT_SECONDS = 0.5;
+
+/* --- Pannes --- */
+export const INCIDENT_FIRST_SECONDS = 40;
+export const INCIDENT_PAUSE_SECONDS = 30;
+/** Une panne non réparée finit par se lever d'elle-même. */
+export const INCIDENT_MAX_SECONDS = 90;
+export const DARK_SECONDS = 20;
+export const LOCK_CODE_LENGTH = 4;
+export const INCIDENT_GHOST_SPEED_MULTIPLIER = 0.6;

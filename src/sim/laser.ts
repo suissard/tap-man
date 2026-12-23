@@ -5,10 +5,13 @@ import {
   LASER_RANGE,
   LASER_SHOT_VISIBLE_SECONDS,
   LASER_STUN_SECONDS,
+  NOISE_LASER_RANGE,
   WALL_HEIGHT,
 } from './constants.ts';
+import { hitTwin } from './ghosts.ts';
 import { isWallAtWorld } from './maze.ts';
-import type { GhostKind, GhostState, MazeData, SimState, Vec2 } from './types.ts';
+import { emitNoise } from './noise.ts';
+import type { GhostKind, GhostMood, GhostState, MazeData, SimState, Vec2 } from './types.ts';
 import { hasLineOfSight } from './vision.ts';
 
 /** Rayon de tir en repère monde (la direction n'a pas besoin d'être normalisée). */
@@ -108,7 +111,7 @@ export function castLaser(
   maze: MazeData,
   player: Vec2,
   rawRay: LaserRay,
-  ghosts: readonly (Vec2 & { id: string; kind: GhostKind })[],
+  ghosts: readonly (Vec2 & { id: string; kind: GhostKind; mood?: GhostMood })[],
 ): LaserImpact | null {
   const normalized = normalizeRay(rawRay);
   if (!normalized) return null;
@@ -116,6 +119,7 @@ export function castLaser(
   let distance = obstacleDistance(maze, ray);
   let ghostId: string | null = null;
   for (const ghost of ghosts) {
+    if (ghost.mood === 'gone') continue;
     const d = ghostDistance(ray, ghost);
     if (d !== null && d < distance) {
       distance = d;
@@ -151,6 +155,11 @@ export function fireLaser(state: SimState, ray: LaserRay): LaserImpact | null {
     remaining: LASER_SHOT_VISIBLE_SECONDS,
   };
   const target = state.ghosts.find((g) => g.id === impact.ghostId);
-  if (target) addStun(target, LASER_STUN_SECONDS);
+  if (target?.kind === 'twin') hitTwin(state, target);
+  else if (target) {
+    addStun(target, LASER_STUN_SECONDS);
+    if (target.kind === 'mimic') target.mood = 'calm';
+  }
+  emitNoise(state, player.x, player.z, NOISE_LASER_RANGE);
   return impact;
 }
