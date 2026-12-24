@@ -14,6 +14,7 @@ import type {
 import { getFingerRadius } from '../sim/finger.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import type { LaserRay } from '../sim/laser.ts';
+import { cloneTuning, getSimTuning, isValidTuning, type Tuning } from '../sim/tuning.ts';
 
 export const PROTOCOL_VERSION = 4;
 
@@ -129,6 +130,7 @@ export interface HostSnapshotPacket {
   lives: number;
   invincibleRemaining: number;
   hostTimeMs: number;
+  tuning: Tuning;
 }
 
 export type RealtimeMessage = VrPosePacket | HostSnapshotPacket;
@@ -418,6 +420,7 @@ export function buildHostSnapshot(
     lives: state.player.lives,
     invincibleRemaining: round3(state.player.invincibleRemaining),
     hostTimeMs,
+    tuning: cloneTuning(getSimTuning(state)),
   };
 }
 
@@ -439,6 +442,7 @@ export interface ClientSyncedState {
   lives: number;
   invincibleRemaining: number;
   hostTimeMs: number;
+  tuning: Tuning;
 }
 
 /** Convertit un snapshot autoritaire en état directement exploitable par le rendu VR. */
@@ -465,6 +469,7 @@ export function applyHostSnapshot(
     lives: snapshot.lives,
     invincibleRemaining: snapshot.invincibleRemaining,
     hostTimeMs: snapshot.hostTimeMs,
+    tuning: cloneTuning(snapshot.tuning),
   };
 }
 
@@ -618,7 +623,8 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     typeof parsed.exitUnlocked !== 'boolean' ||
     !isFiniteNumber(parsed.lives) ||
     !isFiniteNumber(parsed.invincibleRemaining) ||
-    !isFiniteNumber(parsed.hostTimeMs)
+    !isFiniteNumber(parsed.hostTimeMs) ||
+    !isValidTuning(parsed.tuning)
   ) {
     return false;
   }

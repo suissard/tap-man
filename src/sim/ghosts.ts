@@ -13,6 +13,7 @@ import {
 import { findShortestPath, getNextWaypointWorld } from './pathfinding.ts';
 import { resolveCircleFingerCollision } from './player.ts';
 import { createRng } from './rng.ts';
+import { DEFAULT_TUNING, getSimTuning, scaleSpeedByRatio } from './tuning.ts';
 import type { GhostKind, GhostState, GridCell, Hideout, SimEvent, SimState, Vec2 } from './types.ts';
 import { hasLineOfSight, isPointInVisionCone } from './vision.ts';
 
@@ -94,15 +95,18 @@ function chaseTarget(ghost: GhostState, state: SimState): Vec2 {
 /** Le Rampant accélère tant que les deux prochaines cellules sont alignées. */
 function crawlerSpeed(ghost: GhostState, target: Vec2, state: SimState): number {
   const { maze } = state;
+  const straightSpeed = getSimTuning(state).ghostSpeeds.crawler;
   const path = findShortestPath(
     maze,
     worldToGrid(ghost.x, ghost.z, maze.cellSize),
     worldToGrid(target.x, target.z, maze.cellSize),
   );
   const [a, b, c] = path;
-  if (!a || !b || !c) return C.CRAWLER_SPEED_STRAIGHT;
+  if (!a || !b || !c) return straightSpeed;
   const straight = b.col - a.col === c.col - b.col && b.row - a.row === c.row - b.row;
-  return straight ? C.CRAWLER_SPEED_STRAIGHT : C.CRAWLER_SPEED_TURN;
+  return straight
+    ? straightSpeed
+    : scaleSpeedByRatio(C.CRAWLER_SPEED_TURN, straightSpeed, DEFAULT_TUNING.ghostSpeeds.crawler);
 }
 
 function moveGhost(
@@ -169,9 +173,10 @@ function moveSpecter(ghost: GhostState, state: SimState, fleeing: boolean, dt: n
   const dz = target.z - ghost.z;
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-4) return;
+  const speeds = getSimTuning(state).ghostSpeeds;
   const step = fleeing
-    ? -C.SPECTER_SPEED * C.POWER_GHOST_SPEED_MULTIPLIER * dt
-    : Math.min(dist, C.SPECTER_SPEED * dt);
+    ? -speeds.specter * speeds.power * dt
+    : Math.min(dist, speeds.specter * dt);
   const next = clampToPlayableArea(
     ghost.x + (dx / dist) * step,
     ghost.z + (dz / dist) * step,
@@ -226,11 +231,17 @@ interface Move {
 
 /** Aveugle : va vers le dernier bruit, s'y attarde, sinon erre lentement. */
 function planBlind(ghost: GhostState, state: SimState, dt: number): Move {
+  const alertSpeed = getSimTuning(state).ghostSpeeds.blind;
+  const wanderSpeed = scaleSpeedByRatio(
+    C.BLIND_WANDER_SPEED,
+    alertSpeed,
+    DEFAULT_TUNING.ghostSpeeds.blind,
+  );
   ghost.heardHold = Math.max(0, (ghost.heardHold ?? 0) - dt);
   const { heardX, heardZ } = ghost;
   if (heardX === undefined || heardZ === undefined) {
     ghost.mood = 'calm';
-    return { target: wanderTarget(ghost, state, 4), speed: C.BLIND_WANDER_SPEED };
+    return { target: wanderTarget(ghost, state, 4), speed: wanderSpeed };
   }
   ghost.mood = 'alert';
   const target = { x: heardX, z: heardZ };
@@ -246,12 +257,18 @@ function planBlind(ghost: GhostState, state: SimState, dt: number): Move {
       ghost.moodTimer = undefined;
     }
   }
-  return { target, speed: C.BLIND_ALERT_SPEED };
+  return { target, speed: alertSpeed };
 }
 
 /** Mime : déguisé et immobile, attaque de près, puis file se déguiser ailleurs. */
 function planMimic(ghost: GhostState, state: SimState, dt: number): Move | null {
   const { player, maze } = state;
+  const attackSpeed = getSimTuning(state).ghostSpeeds.mimic;
+  const travelSpeed = scaleSpeedByRatio(
+    C.MIMIC_TRAVEL_SPEED,
+    attackSpeed,
+    DEFAULT_TUNING.ghostSpeeds.mimic,
+  );
   ghost.mood ??= 'disguised';
   if (ghost.mood === 'disguised') {
     const near = Math.hypot(ghost.x - player.x, ghost.z - player.z) <= C.MIMIC_TRIGGER_RANGE;
@@ -261,7 +278,7 @@ function planMimic(ghost: GhostState, state: SimState, dt: number): Move | null 
   }
   if (ghost.mood === 'alert') {
     ghost.moodTimer = (ghost.moodTimer ?? 0) - dt;
-    if (ghost.moodTimer > 0) return { target: player, speed: C.MIMIC_ATTACK_SPEED };
+    if (ghost.moodTimer > 0) return { target: player, speed: attackSpeed };
     ghost.mood = 'hidden';
     ghost.patrolX = undefined;
   }
@@ -276,7 +293,7 @@ function planMimic(ghost: GhostState, state: SimState, dt: number): Move | null 
     return null;
   }
   const target = wanderTarget(ghost, state, 6);
-  return { target, speed: C.MIMIC_TRAVEL_SPEED };
+  return { target, speed: travelSpeed };
 }
 
 /** Voleur : inoffensif, il lance des pastilles ailleurs dans le labyrinthe et fuit le joueur. */
@@ -305,13 +322,14 @@ function planThief(
     ghost.cooldown = C.THIEF_COOLDOWN_SECONDS;
   }
 
+  const thiefSpeed = getSimTuning(state).ghostSpeeds.thief;
   ghost.cooldown = Math.max(0, (ghost.cooldown ?? C.THIEF_COOLDOWN_SECONDS / 2) - dt);
   if (Math.hypot(ghost.x - player.x, ghost.z - player.z) < C.THIEF_FLEE_RANGE) {
-    return { target: fleeTarget(ghost, state), speed: C.THIEF_SPEED };
+    return { target: fleeTarget(ghost, state), speed: thiefSpeed };
   }
   const left = pellets.filter((p) => !p.collected);
   if (ghost.cooldown > 0 || left.length < C.THIEF_MIN_PELLETS) {
-    return { target: wanderTarget(ghost, state, 4), speed: C.THIEF_SPEED * 0.6 };
+    return { target: wanderTarget(ghost, state, 4), speed: thiefSpeed * 0.6 };
   }
   const dist = distancesFrom(state, ghost);
   let best: Vec2 | null = null;
@@ -324,14 +342,14 @@ function planThief(
       bestDist = d;
     }
   }
-  if (!best) return { target: wanderTarget(ghost, state, 4), speed: C.THIEF_SPEED * 0.6 };
+  if (!best) return { target: wanderTarget(ghost, state, 4), speed: thiefSpeed * 0.6 };
   if (Math.hypot(ghost.x - best.x, ghost.z - best.z) < 0.25) {
     ghost.mood = 'carry';
     ghost.moodTimer = C.THIEF_WINDUP_SECONDS;
     ghost.pelletIndex = pellets.findIndex((p) => p === best);
     return null;
   }
-  return { target: best, speed: C.THIEF_SPEED };
+  return { target: best, speed: thiefSpeed };
 }
 
 /**
@@ -375,7 +393,11 @@ function findHideout(ghost: GhostState, state: SimState): Hideout | null {
 
 /** Jumeau guetteur : reste loin, caché à un tournant, et se dévoile de biais par moments. */
 function planWatcher(ghost: GhostState, state: SimState, dt: number): Move {
-  const speed = C.TWIN_HIDE_SPEED;
+  const speed = scaleSpeedByRatio(
+    C.TWIN_HIDE_SPEED,
+    getSimTuning(state).ghostSpeeds.twin,
+    DEFAULT_TUNING.ghostSpeeds.twin,
+  );
   ghost.hideoutAge = (ghost.hideoutAge ?? Number.POSITIVE_INFINITY) + dt;
   // Recherche coûteuse : rafraîchie quelques fois par seconde, jamais pendant qu'il épie.
   if (ghost.hideoutAge >= C.TWIN_HIDEOUT_REFRESH_SECONDS && ghost.mood !== 'peek') {
@@ -407,6 +429,12 @@ function planWatcher(ghost: GhostState, state: SimState, dt: number): Move {
 }
 
 function planTwin(ghost: GhostState, state: SimState, dt: number): Move {
+  const rushSpeed = getSimTuning(state).ghostSpeeds.twin;
+  const hideSpeed = scaleSpeedByRatio(
+    C.TWIN_HIDE_SPEED,
+    rushSpeed,
+    DEFAULT_TUNING.ghostSpeeds.twin,
+  );
   let slow = 1;
   if (ghost.mood === 'inflated') {
     ghost.moodTimer = (ghost.moodTimer ?? 0) - dt;
@@ -416,10 +444,10 @@ function planTwin(ghost: GhostState, state: SimState, dt: number): Move {
       ghost.moodTimer = undefined;
     }
   }
-  if (ghost.rusher) return { target: chaseTarget(ghost, state), speed: C.TWIN_RUSH_SPEED * slow };
+  if (ghost.rusher) return { target: chaseTarget(ghost, state), speed: rushSpeed * slow };
   // Gonflé, il ne s'attarde pas à épier : il s'éloigne du joueur.
   if (ghost.mood === 'inflated') {
-    return { target: fleeTarget(ghost, state), speed: C.TWIN_HIDE_SPEED * slow };
+    return { target: fleeTarget(ghost, state), speed: hideSpeed * slow };
   }
   return planWatcher(ghost, state, dt);
 }
@@ -467,7 +495,12 @@ export function stepGhosts(state: SimState, dt: number): SimEvent[] {
       const own = gridToWorld(cell.col, cell.row, maze.cellSize);
       // Dos au mur : il ne peut plus reculer.
       if (retreat.x === own.x && retreat.z === own.z) continue;
-      moveGhost(ghost, state, retreat, C.SHY_RETREAT_SPEED * slow, safeDt, true);
+      const shyRetreatSpeed = scaleSpeedByRatio(
+        C.SHY_RETREAT_SPEED,
+        getSimTuning(state).ghostSpeeds.shy,
+        DEFAULT_TUNING.ghostSpeeds.shy,
+      );
+      moveGhost(ghost, state, retreat, shyRetreatSpeed * slow, safeDt, true);
       continue;
     }
 
@@ -484,7 +517,7 @@ export function stepGhosts(state: SimState, dt: number): SimEvent[] {
       }
       move = {
         target: fleeTarget(ghost, state),
-        speed: baseSpeed(ghost, state) * C.POWER_GHOST_SPEED_MULTIPLIER,
+        speed: baseSpeed(ghost, state) * getSimTuning(state).ghostSpeeds.power,
       };
     } else {
       move = planMove(ghost, state, safeDt, events);
@@ -500,30 +533,32 @@ export function stepGhosts(state: SimState, dt: number): SimEvent[] {
 }
 
 function baseSpeed(ghost: GhostState, state: SimState): number {
+  const speeds = getSimTuning(state).ghostSpeeds;
   switch (ghost.kind) {
     case 'stalker':
-      return C.STALKER_SPEED;
+      return speeds.stalker;
     case 'shy':
-      return C.SHY_SPEED;
+      return speeds.shy;
     case 'crawler':
       return crawlerSpeed(ghost, chaseTarget(ghost, state), state);
     case 'electric':
-      return C.ELECTRIC_SPEED;
+      return speeds.electric;
     case 'specter':
-      return C.SPECTER_SPEED;
-    case 'balloon':
-      return Math.min(
-        C.BALLOON_MAX_SPEED,
-        C.BALLOON_SPEED + (ghost.pops ?? 0) * C.BALLOON_SPEED_STEP,
-      );
+      return speeds.specter;
+    case 'balloon': {
+      const defBalloon = DEFAULT_TUNING.ghostSpeeds.balloon;
+      const step = scaleSpeedByRatio(C.BALLOON_SPEED_STEP, speeds.balloon, defBalloon);
+      const maxSpeed = scaleSpeedByRatio(C.BALLOON_MAX_SPEED, speeds.balloon, defBalloon);
+      return Math.min(maxSpeed, speeds.balloon + (ghost.pops ?? 0) * step);
+    }
     case 'blind':
-      return C.BLIND_ALERT_SPEED;
+      return speeds.blind;
     case 'mimic':
-      return C.MIMIC_ATTACK_SPEED;
+      return speeds.mimic;
     case 'thief':
-      return C.THIEF_SPEED;
+      return speeds.thief;
     case 'twin':
-      return C.TWIN_RUSH_SPEED;
+      return speeds.twin;
   }
 }
 

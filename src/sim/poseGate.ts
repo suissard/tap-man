@@ -1,9 +1,9 @@
 import {
-  PLAYER_WALK_SPEED,
   POSE_BURST_METERS,
   POSE_CORRECTION_AFTER_MS,
 } from './constants.ts';
 import { REMOTE_POSE_SPEED_TOLERANCE, acceptRemotePose } from './poseValidation.ts';
+import { getSimTuning } from './tuning.ts';
 import type { RemotePlayerPose, SimState } from './types.ts';
 
 export type PoseVerdict = 'ignored' | 'stale' | 'accepted' | 'rejected' | 'corrected';
@@ -38,14 +38,15 @@ export class RemotePoseGate {
     const elapsed =
       this.lastPoseMs === null ? 0 : Math.max(0, (nowMs - this.lastPoseMs) / 1000);
     this.lastPoseMs = nowMs;
+    const walkSpeed = getSimTuning(state).playerWalkSpeed;
     this.budget =
       Math.min(this.budget, POSE_BURST_METERS) +
-      PLAYER_WALK_SPEED *
+      walkSpeed *
         REMOTE_POSE_SPEED_TOLERANCE *
         Math.min(elapsed, MAX_CREDITED_GAP_SECONDS);
 
     const player = state.player;
-    const result = acceptRemotePose(player, pose, 0, state.maze, this.budget);
+    const result = acceptRemotePose(player, pose, 0, state.maze, this.budget, walkSpeed);
     if (result.accepted) {
       this.budget -= Math.hypot(result.x - player.x, result.z - player.z);
       this.rejectedSinceMs = null;

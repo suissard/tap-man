@@ -1,7 +1,8 @@
-import { PLAYER_RADIUS, PLAYER_WALK_SPEED } from './constants.ts';
+import { PLAYER_RADIUS } from './constants.ts';
 import { computeCrouchState } from './crouch.ts';
 import { clampToPlayableArea, isWallAtWorld, resolveCircleWallCollision, worldToGrid } from './maze.ts';
 import { findShortestPath } from './pathfinding.ts';
+import { DEFAULT_TUNING } from './tuning.ts';
 import { normalizeAngle } from './vision.ts';
 import type { MazeData, PlayerState, RemotePlayerPose } from './types.ts';
 
@@ -104,6 +105,7 @@ export function acceptRemotePose(
   dtSeconds: number,
   maze: MazeData,
   maxDistance?: number,
+  walkSpeed = DEFAULT_TUNING.playerWalkSpeed,
 ): AcceptedPoseResult {
   const reject = (): AcceptedPoseResult => ({
     accepted: false,
@@ -128,7 +130,7 @@ export function acceptRemotePose(
   }
 
   const clamped = clampToPlayableArea(pose.x, pose.z, PLAYER_RADIUS, maze);
-  const maxDist = maxDistance ?? PLAYER_WALK_SPEED * REMOTE_POSE_SPEED_TOLERANCE * dtSeconds;
+  const maxDist = maxDistance ?? walkSpeed * REMOTE_POSE_SPEED_TOLERANCE * dtSeconds;
   const dist = Math.hypot(clamped.x - previous.x, clamped.z - previous.z);
   if (dist > maxDist + 1e-6) {
     return reject();

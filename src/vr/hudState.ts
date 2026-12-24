@@ -1,5 +1,5 @@
 import type { ClientSyncedState } from '../net/protocol.ts';
-import { MAX_LIVES } from '../sim/constants.ts';
+import { DEFAULT_TUNING, MAX_TUNING_LIVES, cloneTuning } from '../sim/tuning.ts';
 import type { GameStatus, HeldItemKind } from '../sim/types.ts';
 
 export interface ConfirmedGameOver {
@@ -21,6 +21,7 @@ export interface VrHudView {
   statusLabel: string;
   statusMessage: string;
   lives: number | null;
+  maxLives?: number;
   livesText: string;
   pelletsCollected: number;
   pelletsTotal: number;
@@ -62,6 +63,13 @@ export function applyPeerDisconnected(state: VrHudState): VrHudState {
   };
 }
 
+function getSnapshotMaxLives(snapshot: ClientSyncedState): number {
+  const raw = snapshot.tuning?.lives;
+  return typeof raw === 'number' && Number.isFinite(raw)
+    ? Math.max(1, Math.round(raw))
+    : DEFAULT_TUNING.lives;
+}
+
 export function applyAuthoritativeWelcome(
   _state: VrHudState,
   roundId: number,
@@ -75,6 +83,7 @@ export function applyAuthoritativeWelcome(
       finger: { ...snapshot.finger },
       ghosts: snapshot.ghosts.map((g) => ({ ...g })),
       pelletsCollected: [...snapshot.pelletsCollected],
+      tuning: cloneTuning(snapshot.tuning),
     },
     confirmedGameOver: null,
     connected: true,
@@ -95,10 +104,11 @@ export function applySnapshotUpdate(
       ? state.confirmedGameOver
       : null;
 
+  const maxLives = getSnapshotMaxLives(snapshot);
   const nextLives =
     confirmedForRound?.status === 'defeat'
       ? 0
-      : Math.max(0, Math.min(MAX_LIVES, snapshot.lives));
+      : Math.max(0, Math.min(maxLives, snapshot.lives));
 
   const nextStatus: GameStatus = confirmedForRound ? confirmedForRound.status : snapshot.status;
 
@@ -112,6 +122,7 @@ export function applySnapshotUpdate(
       finger: { ...snapshot.finger },
       ghosts: snapshot.ghosts.map((g) => ({ ...g })),
       pelletsCollected: [...snapshot.pelletsCollected],
+      tuning: cloneTuning(snapshot.tuning),
     },
     vrReadySent: nextStatus === 'playing' ? true : state.vrReadySent,
   };
@@ -119,11 +130,12 @@ export function applySnapshotUpdate(
 
 export function applyDamageEvent(state: VrHudState, lives: number): VrHudState {
   if (!state.snapshot) return state;
+  const maxLives = getSnapshotMaxLives(state.snapshot);
   return {
     ...state,
     snapshot: {
       ...state.snapshot,
-      lives: Math.max(0, Math.min(MAX_LIVES, lives)),
+      lives: Math.max(0, Math.min(maxLives, lives)),
     },
   };
 }
@@ -174,8 +186,9 @@ export function applyGameOverEvent(
     return state;
   }
 
+  const maxLives = state.snapshot ? getSnapshotMaxLives(state.snapshot) : MAX_TUNING_LIVES;
   const nextLives =
-    msg.status === 'defeat' ? 0 : Math.max(0, Math.min(MAX_LIVES, msg.lives));
+    msg.status === 'defeat' ? 0 : Math.max(0, Math.min(maxLives, msg.lives));
 
   return {
     ...state,
@@ -214,6 +227,7 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
         ? 'Réception de l’état initial de l’hôte…'
         : 'En attente de connexion à l’hôte mobile.',
       lives: null,
+      maxLives: DEFAULT_TUNING.lives,
       livesText: '—',
       pelletsCollected: 0,
       pelletsTotal: 0,
@@ -233,8 +247,9 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
       ? state.confirmedGameOver.status
       : null;
 
-  const lives = Math.max(0, Math.min(MAX_LIVES, snap.lives));
-  const livesText = '❤️'.repeat(lives) + '🖤'.repeat(MAX_LIVES - lives);
+  const maxLives = getSnapshotMaxLives(snap);
+  const lives = Math.max(0, Math.min(maxLives, snap.lives));
+  const livesText = '❤️'.repeat(lives) + '🖤'.repeat(maxLives - lives);
 
   const pelletsTotal = snap.pelletsCollected.length;
   const pelletsCollected = snap.pelletsCollected.filter(Boolean).length;
@@ -256,7 +271,8 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
     statusMessage = 'Toutes les pastilles ont été ramassées et vous avez franchi la sortie !';
   } else if (gameOverOverlay === 'defeat') {
     statusLabel = 'Défaite';
-    statusMessage = 'Vous avez perdu vos 3 vies.';
+    statusMessage =
+      maxLives === 1 ? 'Vous avez perdu votre vie.' : `Vous avez perdu vos ${maxLives} vies.`;
   } else if (!state.connected) {
     statusLabel = 'En pause';
     statusMessage = 'En attente de reconnexion avec l’hôte mobile…';
@@ -276,6 +292,7 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
     statusLabel,
     statusMessage,
     lives,
+    maxLives,
     livesText,
     pelletsCollected,
     pelletsTotal,

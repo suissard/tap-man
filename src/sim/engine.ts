@@ -11,7 +11,6 @@ import {
   KNOCKBACK_SPEED,
   MAX_FRAME_DT,
   MAX_LEVEL,
-  MAX_LIVES,
   NETWORK_SYNC_INTERVAL,
   PELLET_PICKUP_RADIUS,
   PLAYER_RADIUS,
@@ -37,6 +36,13 @@ import {
 } from './maze.ts';
 import { stepPlayerKnockback, stepPlayerMovement } from './player.ts';
 import { acceptRemotePose } from './poseValidation.ts';
+import {
+  DEFAULT_TUNING,
+  cloneTuning,
+  getSimTuning,
+  sanitizeTuning,
+  type Tuning,
+} from './tuning.ts';
 import type {
   FingerCommand,
   GhostState,
@@ -83,7 +89,13 @@ function createGhosts(maze: MazeData, level: number): GhostState[] {
 }
 
 /** Crée un état de simulation initial déterministe en attente du joueur VR. */
-export function createSimState(seed: number, roundId = 1, level = 1): SimState {
+export function createSimState(
+  seed: number,
+  roundId = 1,
+  level = 1,
+  tuning?: Tuning,
+): SimState {
+  const resolvedTuning = tuning ? sanitizeTuning(tuning) : cloneTuning(DEFAULT_TUNING);
   const maze = generateMaze(seed);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
   const safeLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
@@ -106,13 +118,13 @@ export function createSimState(seed: number, roundId = 1, level = 1): SimState {
       yaw: 0,
       standingHeight: DEFAULT_STANDING_HEIGHT,
       crouching: false,
-      lives: MAX_LIVES,
+      lives: resolvedTuning.lives,
       invincibleRemaining: 0,
       knockbackRemaining: 0,
       knockbackVx: 0,
       knockbackVz: 0,
     },
-    finger: createInitialFingerState(),
+    finger: createInitialFingerState(resolvedTuning.fingerRadius),
     ghosts: createGhosts(maze, safeLevel),
     pellets: maze.pelletCells.map((cell) => {
       const pos = gridToWorld(cell.col, cell.row, maze.cellSize);
@@ -121,6 +133,7 @@ export function createSimState(seed: number, roundId = 1, level = 1): SimState {
     exitUnlocked: false,
     extras: createExtrasState(),
     gadgets,
+    tuning: resolvedTuning,
   };
 }
 
@@ -202,7 +215,14 @@ export function applyRemotePlayerPose(
   dtSeconds = NETWORK_SYNC_INTERVAL,
 ): boolean {
   if (state.status !== 'playing') return false;
-  const result = acceptRemotePose(state.player, pose, dtSeconds, state.maze);
+  const result = acceptRemotePose(
+    state.player,
+    pose,
+    dtSeconds,
+    state.maze,
+    undefined,
+    getSimTuning(state).playerWalkSpeed,
+  );
   if (!result.accepted) return false;
   state.player.x = result.x;
   state.player.z = result.z;
@@ -231,7 +251,14 @@ export function stepSimulation(
   state.elapsedTime += safeDt;
 
   if (localInput) {
-    state.player = stepPlayerMovement(state.player, localInput, state.maze, state.finger, safeDt);
+    state.player = stepPlayerMovement(
+      state.player,
+      localInput,
+      state.maze,
+      state.finger,
+      safeDt,
+      getSimTuning(state).playerWalkSpeed,
+    );
   } else {
     stepPlayerKnockback(state.player, state.maze, safeDt);
   }

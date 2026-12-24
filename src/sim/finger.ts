@@ -3,13 +3,13 @@ import {
   ENERGY_IDLE_RECHARGE_PER_SEC,
   ENERGY_PELLET_RECHARGE,
   FINGER_OVERHEAT_SECONDS,
-  FINGER_RADIUS,
   FINGER_TELEGRAPH_SECONDS,
   MAX_ENERGY,
 } from './constants.ts';
+import { DEFAULT_TUNING } from './tuning.ts';
 import type { FingerCommand, FingerState } from './types.ts';
 
-export function createInitialFingerState(): FingerState {
+export function createInitialFingerState(radius = DEFAULT_TUNING.fingerRadius): FingerState {
   return {
     phase: 'idle',
     x: 0,
@@ -17,13 +17,18 @@ export function createInitialFingerState(): FingerState {
     telegraphElapsed: 0,
     overheatRemaining: 0,
     energy: MAX_ENERGY,
-    radius: FINGER_RADIUS,
+    radius,
   };
 }
 
-/** Rayon effectif du doigt (doublé par le Doigt Titanesque). */
-export function getFingerRadius(finger: FingerState): number {
-  return finger.radius ?? FINGER_RADIUS;
+/** Rayon effectif du doigt (réglage de la partie, doublé par le Doigt Titanesque). */
+export function getFingerRadius(
+  finger: FingerState,
+  baseRadius = DEFAULT_TUNING.fingerRadius,
+): number {
+  return typeof finger.radius === 'number' && Number.isFinite(finger.radius)
+    ? finger.radius
+    : baseRadius;
 }
 
 /**

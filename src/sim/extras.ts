@@ -9,7 +9,6 @@ import {
   DECOY_BLIND_SECONDS,
   DECOY_SECONDS,
   DECOY_THROW_RANGE,
-  FINGER_RADIUS,
   NOISE_TAP_HOLD_SECONDS,
   NOISE_TAP_RANGE,
   POWER_SECONDS,
@@ -22,6 +21,7 @@ import { gridToWorld, isInsideGrid, isWallAtCell, isWallAtWorld, worldToGrid } f
 import { isGadgetCell } from './gadgetLayout.ts';
 import { emitNoise } from './noise.ts';
 import { createRng } from './rng.ts';
+import { getSimTuning } from './tuning.ts';
 import type {
   BonusKind,
   ExtrasState,
@@ -163,7 +163,7 @@ export function stepExtras(state: SimState, dt: number): SimEvent[] {
     if (extras.bonusCooldown <= 0) spawnBonus(state);
   }
 
-  finger.radius = FINGER_RADIUS * (extras.titan > 0 ? TITAN_RADIUS_MULTIPLIER : 1);
+  finger.radius = getSimTuning(state).fingerRadius * (extras.titan > 0 ? TITAN_RADIUS_MULTIPLIER : 1);
   return events;
 }
 

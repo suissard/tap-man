@@ -18,13 +18,13 @@ import {
   MAX_ENERGY,
   MAX_FRAME_DT,
   MAX_LEVEL,
-  MAX_LIVES,
   NETWORK_SYNC_INTERVAL,
   RemotePoseGate,
   consumeHeldItem,
   createSimState,
   fireLaser,
   generateRoomCodeFromSeed,
+  getSimTuning,
   handleFingerCommand,
   interactWithGadget,
   isTouchBlocked,
@@ -692,10 +692,11 @@ export class MobileApp {
     );
 
     // Appelé à chaque image : n'écrit dans le DOM que si une valeur affichée a changé.
+    const maxLives = getSimTuning(this.simState).lives;
     const effects = this.describeEffects();
     const pct = Math.max(0, Math.min(100, Math.round((finger.energy / MAX_ENERGY) * 100)));
     const signature = [
-      this.simState.level, player.lives, collected, this.simState.exitUnlocked, pct,
+      this.simState.level, player.lives, maxLives, collected, this.simState.exitUnlocked, pct,
       finger.phase, finger.overheatRemaining.toFixed(1), effects, status,
     ].join('|');
     if (signature === this.lastHudSignature) return;
@@ -705,7 +706,7 @@ export class MobileApp {
     this.effectsEl.textContent = effects;
     this.effectsEl.classList.toggle('hidden', effects === '');
     this.livesEl.textContent =
-      '❤️'.repeat(Math.max(0, player.lives)) + '🖤'.repeat(Math.max(0, MAX_LIVES - player.lives));
+      '❤️'.repeat(Math.max(0, player.lives)) + '🖤'.repeat(Math.max(0, maxLives - player.lives));
     this.pelletsEl.textContent = this.simState.exitUnlocked
       ? `Sortie ouverte ! (${collected}/${pellets.length})`
       : `Pastilles : ${collected}/${pellets.length}`;
@@ -723,7 +724,9 @@ export class MobileApp {
       this.gameOverDescEl.textContent =
         status === 'victory'
           ? 'Le joueur VR a ramassé toutes les pastilles et atteint la sortie !'
-          : 'Le joueur VR a perdu ses 3 vies face aux fantômes.';
+          : maxLives === 1
+            ? 'Le joueur VR a perdu sa vie face aux fantômes.'
+            : `Le joueur VR a perdu ses ${maxLives} vies face aux fantômes.`;
       this.mustEl('btn-restart-modal').textContent =
         status === 'victory' && this.simState.level < MAX_LEVEL
           ? `Niveau ${this.simState.level + 1}`

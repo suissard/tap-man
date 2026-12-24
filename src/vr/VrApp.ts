@@ -15,6 +15,7 @@ import {
   BONUS_LABELS,
   DEFAULT_SEATED_HEIGHT_M,
   DEFAULT_STANDING_HEIGHT,
+  DEFAULT_TUNING,
   INCIDENT_LABELS,
   NETWORK_SYNC_INTERVAL,
   VAULT_CODE_LENGTH,
@@ -1004,6 +1005,8 @@ export class VrApp {
     let artificialSpeed = 0;
 
     if (isPlaying) {
+      const walkSpeed =
+        this.hudState.snapshot?.tuning.playerWalkSpeed ?? DEFAULT_TUNING.playerWalkSpeed;
       // Déplacement local zéro latence.
       const next = stepPlayerMovement(
         player,
@@ -1020,6 +1023,7 @@ export class VrApp {
         maze,
         this.finger,
         dt,
+        walkSpeed,
       );
       if (this.wasPlaying) {
         // Seul le mouvement non ressenti par le corps doit déclencher le vignettage.
@@ -1030,7 +1034,7 @@ export class VrApp {
         // Pendant un recul, l'écart vient de l'impact et non d'un mur : aucun résiduel.
         const knockedBack = player.knockbackRemaining > 0;
         const slowed = next.crouching || isPlayerUnderFinger(player, this.finger);
-        const joystick = computeJoystickStep({ ...input, yaw }, slowed, dt);
+        const joystick = computeJoystickStep({ ...input, yaw }, slowed, dt, walkSpeed);
         rig = updateRoomScaleRig(this.roomScale, {
           playerBeforeX: player.x,
           playerBeforeZ: player.z,

@@ -1,4 +1,5 @@
 import { FINGER_TELEGRAPH_SECONDS } from '../sim/constants.ts';
+import { DEFAULT_TUNING } from '../sim/tuning.ts';
 import type { FingerState, Vec2 } from '../sim/types.ts';
 import { getForwardVector, getRightVector } from '../sim/vision.ts';
 import type { VrHudView } from './hudState.ts';
@@ -297,7 +298,7 @@ export function deriveXrHudRenderData(
 
   return {
     lives: view.lives,
-    maxLives: opts.maxLives ?? 3,
+    maxLives: opts.maxLives ?? view.maxLives ?? DEFAULT_TUNING.lives,
     pelletsCollected: view.pelletsCollected,
     pelletsTotal: view.pelletsTotal,
     exitUnlocked: view.exitUnlocked,
@@ -482,9 +483,10 @@ export function drawXrHudCanvas(ctx: XrHudCanvasContext, data: XrHudRenderData):
   // --- Ligne 1 : Vies (gauche) & Pastilles (droite) — priorité 1 & 2 ---
   const row1Y = 66;
   const safeLives = data.lives === null ? 0 : Math.max(0, Math.min(data.maxLives, data.lives));
-  const glyphSize = 44;
-  const glyphSpacing = 48;
-  const glyphStartX = 56;
+  const compactLives = data.maxLives > 3;
+  const glyphSize = compactLives ? 36 : 44;
+  const glyphSpacing = compactLives ? 38 : 48;
+  const glyphStartX = compactLives ? 48 : 56;
   for (let i = 0; i < data.maxLives; i += 1) {
     drawLifeGlyph(ctx, glyphStartX + i * glyphSpacing, row1Y, glyphSize, data.lives !== null && i < safeLives);
   }
@@ -493,7 +495,7 @@ export function drawXrHudCanvas(ctx: XrHudCanvasContext, data: XrHudRenderData):
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#f8fafc';
-  const livesLabelX = glyphStartX + data.maxLives * glyphSpacing + 12;
+  const livesLabelX = glyphStartX + data.maxLives * glyphSpacing + (compactLives ? 10 : 12);
   ctx.fillText(formatLivesReadout(data.lives, data.maxLives), livesLabelX, row1Y + 2);
 
   // Icône pastille dorée + compteur à droite.

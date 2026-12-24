@@ -1,3 +1,5 @@
+import type { Tuning } from './tuning.ts';
+
 export interface Vec2 {
   x: number;
   z: number;
@@ -302,6 +304,8 @@ export interface SimState {
   exitUnlocked: boolean;
   extras: ExtrasState;
   gadgets: GadgetsState;
+  /** Réglages d'équilibrage de la partie (toujours initialisés par `createSimState`). */
+  tuning?: Tuning;
 }
 
 export type SimEvent =

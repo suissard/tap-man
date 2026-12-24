@@ -2,11 +2,11 @@ import {
   CROUCH_SPEED_MULTIPLIER,
   MAX_PHYSICAL_DELTA_PER_FRAME_M,
   PLAYER_RADIUS,
-  PLAYER_WALK_SPEED,
 } from './constants.ts';
 import { canPassUnderFinger, computeCrouchState } from './crouch.ts';
 import { getFingerRadius } from './finger.ts';
 import { resolveCircleWallCollision } from './maze.ts';
+import { DEFAULT_TUNING } from './tuning.ts';
 import { getForwardVector, getRightVector, normalizeAngle } from './vision.ts';
 import type { FingerState, MazeData, PlayerMoveInput, PlayerState, Vec2 } from './types.ts';
 
@@ -91,6 +91,7 @@ export function computeJoystickStep(
   input: Pick<PlayerMoveInput, 'moveForward' | 'moveRight' | 'yaw'>,
   slowed: boolean,
   dt: number,
+  walkSpeed = DEFAULT_TUNING.playerWalkSpeed,
 ): Vec2 {
   let forwardAmt = Math.max(-1, Math.min(1, input.moveForward));
   let rightAmt = Math.max(-1, Math.min(1, input.moveRight));
@@ -99,7 +100,7 @@ export function computeJoystickStep(
     forwardAmt /= mag;
     rightAmt /= mag;
   }
-  const dist = PLAYER_WALK_SPEED * (slowed ? CROUCH_SPEED_MULTIPLIER : 1) * Math.max(0, dt);
+  const dist = walkSpeed * (slowed ? CROUCH_SPEED_MULTIPLIER : 1) * Math.max(0, dt);
   const forward = getForwardVector(input.yaw);
   const right = getRightVector(input.yaw);
   return {
@@ -134,6 +135,7 @@ export function stepPlayerMovement(
   maze: MazeData,
   finger: FingerState,
   dt: number,
+  walkSpeed = DEFAULT_TUNING.playerWalkSpeed,
 ): PlayerState {
   const safeDt = Math.max(0, dt);
   const yaw = normalizeAngle(input.yaw);
@@ -169,7 +171,7 @@ export function stepPlayerMovement(
     knockbackVx = temp.knockbackVx;
     knockbackVz = temp.knockbackVz;
   } else {
-    const step = computeJoystickStep({ ...input, yaw }, crouching || underFinger, safeDt);
+    const step = computeJoystickStep({ ...input, yaw }, crouching || underFinger, safeDt, walkSpeed);
     const nextX = player.x + physical.x + step.x;
     const nextZ = player.z + physical.z + step.z;
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);

@@ -3,6 +3,7 @@ import { ROOM_CODE_LENGTH } from '../sim/constants.ts';
 import { applyGadgetCells } from '../sim/gadgetLayout.ts';
 import { createSimState } from '../sim/engine.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
+import { sanitizeTuning } from '../sim/tuning.ts';
 import type { SimState, Vec2 } from '../sim/types.ts';
 
 export const SAVED_GAME_KEY = 'tapman.host.v3';
@@ -74,13 +75,15 @@ export function loadSavedGame(
     if (roomCode.length !== ROOM_CODE_LENGTH) return null;
 
     const { collected, pelletPositions, ...rest } = saved;
-    const fresh = createSimState(saved.seed, saved.roundId, saved.level);
+    const savedTuning = saved.tuning ? sanitizeTuning(saved.tuning) : undefined;
+    const fresh = createSimState(saved.seed, saved.roundId, saved.level, savedTuning);
     if (collected.length !== fresh.pellets.length || saved.ghosts.length !== fresh.ghosts.length) {
       return null;
     }
     const state: SimState = {
       ...fresh,
       ...rest,
+      tuning: fresh.tuning,
       player: { ...fresh.player, ...saved.player },
       finger: { ...fresh.finger, ...saved.finger, phase: 'idle', telegraphElapsed: 0 },
       extras: { ...fresh.extras, ...saved.extras },
