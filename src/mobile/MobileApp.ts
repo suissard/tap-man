@@ -28,14 +28,17 @@ import {
   handleFingerCommand,
   interactWithGadget,
   isTouchBlocked,
+  loadTuning,
   markVrConnected,
   markVrReady,
   pauseSimForVrDisconnect,
   pressLockKey,
+  saveTuning,
   slideWall,
   stepSimulation,
   type SimEvent,
   type SimState,
+  type Tuning,
 } from '../sim/index.ts';
 import {
   HostBackgroundGuard,
@@ -46,6 +49,7 @@ import { LockScreen } from './LockScreen.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 import { PointerGestureController } from './PointerGestureController.ts';
 import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
+import { TuningPanel } from './TuningPanel.ts';
 import { WallSlideGesture } from './WallSlideGesture.ts';
 import { MOBILE_HELP_TEXT, renderMobileTemplate } from './mobileTemplate.ts';
 
@@ -71,6 +75,7 @@ export class MobileApp {
   private readonly root: HTMLElement;
   private readonly roomCode: string;
   private roundId = 1;
+  private tuning: Tuning;
   private simState: SimState;
   private readonly runner: FixedStepRunner;
   private readonly poseGate = new RemotePoseGate();
@@ -95,6 +100,7 @@ export class MobileApp {
   private readonly gestureController: PointerGestureController;
   private readonly slideGesture: WallSlideGesture;
   private readonly lockScreen: LockScreen;
+  private readonly tuningPanel: TuningPanel;
 
   private readonly statusBadgeEl: HTMLElement;
   private readonly statusBannerEl: HTMLElement;
@@ -124,6 +130,7 @@ export class MobileApp {
     this.bgGuard = new HostBackgroundGuard(desktopSession);
     this.inactivityGuard = new VrInactivityGuard(desktopSession);
     this.runner = new FixedStepRunner(undefined, desktopSession ? DESKTOP_MAX_FRAME_DT : MAX_FRAME_DT);
+    this.tuning = loadTuning();
     // Après un rechargement de l'onglet, reprend la même salle et la même partie.
     const saved = loadSavedGame();
     if (saved) {
@@ -133,7 +140,7 @@ export class MobileApp {
     } else {
       const initialSeed = generateCryptoSeed();
       this.roomCode = generateRoomCodeFromSeed(initialSeed);
-      this.simState = createSimState(initialSeed, this.roundId, startLevel);
+      this.simState = createSimState(initialSeed, this.roundId, startLevel, this.tuning);
     }
 
     const simUrl = buildModeUrl('sim', {
@@ -218,6 +225,18 @@ export class MobileApp {
       },
     });
 
+    this.tuningPanel = new TuningPanel({
+      overlayEl: this.mustEl('tuning-overlay'),
+      initialTuning: this.tuning,
+      onChange: (nextTuning) => {
+        this.tuning = nextTuning;
+        saveTuning(nextTuning);
+      },
+    });
+    this.mustEl('btn-tuning').addEventListener('click', () => {
+      this.resetGestureState();
+      this.tuningPanel.open();
+    });
     this.mustEl('btn-copy-code').addEventListener('click', () => {
       void navigator.clipboard?.writeText(this.roomCode);
       this.footerInfoEl.textContent = `Code ${this.roomCode} copié dans le presse-papiers.`;
@@ -254,6 +273,7 @@ export class MobileApp {
     }
     this.gestureController.destroy();
     this.slideGesture.destroy();
+    this.tuningPanel.destroy();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
     window.removeEventListener('blur', this.onWindowBlurBound);
@@ -656,7 +676,7 @@ export class MobileApp {
     const newSeed = generateCryptoSeed();
     this.roundId += 1;
     const level = Math.min(MAX_LEVEL, this.simState.level + levelStep);
-    this.simState = createSimState(newSeed, this.roundId, level);
+    this.simState = createSimState(newSeed, this.roundId, level, this.tuning);
     if (this.peerConnected) {
       markVrConnected(this.simState);
     }

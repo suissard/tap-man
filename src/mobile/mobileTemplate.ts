@@ -37,6 +37,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
             <div class="energy-track"><div class="energy-fill" id="energy-fill"></div></div>
             <span id="energy-text">100%</span>
           </div>
+          <button class="btn btn-small" id="btn-tuning" type="button" title="Réglages de la partie" aria-label="Réglages de la partie">⚙ Réglages</button>
           <button class="btn btn-small" id="btn-restart" type="button">Rejouer</button>
         </div>
       </div>
@@ -80,6 +81,8 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
             </div>
           </div>
         </div>
+
+        <div class="overlay overlay-fixed hidden" id="tuning-overlay" role="dialog" aria-modal="true" aria-labelledby="tuning-title"></div>
       </div>
 
       <div class="mobile-footer">
