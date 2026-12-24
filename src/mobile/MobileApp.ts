@@ -81,6 +81,7 @@ export class MobileApp {
   private syncAccumulator = 0;
   private lastFrameMs = 0;
   private peerConnected = false;
+  private activePeerId: string | null = null;
   private networkErrorText: string | null = null;
   private rafId: number | null = null;
   private readonly desktopSession: boolean;
@@ -89,7 +90,7 @@ export class MobileApp {
   private backgroundTickerId: number | null = null;
   private wakeLock: WakeLockSentinel | null = null;
 
-  private readonly session: PeerSession;
+  private session!: PeerSession;
   private readonly renderer: MobileRenderer;
   private readonly gestureController: PointerGestureController;
   private readonly slideGesture: WallSlideGesture;
@@ -99,6 +100,7 @@ export class MobileApp {
   private readonly statusBannerEl: HTMLElement;
   private readonly statusBannerTextEl: HTMLElement;
   private readonly resumeBtnEl: HTMLButtonElement;
+  private readonly retryNetBtnEl: HTMLButtonElement;
   private readonly levelEl: HTMLElement;
   private readonly effectsEl: HTMLElement;
   private readonly livesEl: HTMLElement;
@@ -149,6 +151,7 @@ export class MobileApp {
     this.statusBannerEl = this.mustEl('mobile-banner');
     this.statusBannerTextEl = this.mustEl('mobile-banner-text');
     this.resumeBtnEl = this.mustEl('btn-resume') as HTMLButtonElement;
+    this.retryNetBtnEl = this.mustEl('btn-retry-net') as HTMLButtonElement;
     this.levelEl = this.mustEl('hud-level');
     this.effectsEl = this.mustEl('hud-effects');
     this.livesEl = this.mustEl('hud-lives');
@@ -228,15 +231,49 @@ export class MobileApp {
       this.mustEl('qr-overlay').classList.add('hidden'),
     );
     this.resumeBtnEl.addEventListener('click', () => this.resumeFromBackground());
+    this.retryNetBtnEl.addEventListener('click', () => this.retryNetworkConnection());
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('pagehide', this.onPageHideBound);
     window.addEventListener('blur', this.onWindowBlurBound);
 
+    this.connectSession();
+    this.updateHud();
+    this.lastFrameMs = performance.now();
+    if (this.desktopSession && document.hidden) {
+      this.handleVisibilityChange();
+    }
+    this.loop(this.lastFrameMs);
+  }
+
+  destroy(): void {
+    this.stopBackgroundTicker();
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.gestureController.destroy();
+    this.slideGesture.destroy();
+    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
+    window.removeEventListener('pagehide', this.onPageHideBound);
+    window.removeEventListener('blur', this.onWindowBlurBound);
+    void this.wakeLock?.release?.().catch(() => {});
+    this.session.leave();
+    clearSavedGame();
+  }
+
+  private connectSession(): void {
     this.session = new PeerSession('host', this.roomCode, {
       onStatusChange: (diag) => this.updateDiagnostics(diag),
-      onPeerConnected: () => {
+      onPeerConnected: (peerId) => {
+        if (this.peerConnected && this.activePeerId !== null && peerId !== this.activePeerId) {
+          console.warn(
+            `[reseau] Connexion secondaire ignorée (${peerId}) : un joueur VR est déjà actif (${this.activePeerId}).`,
+          );
+          return;
+        }
         this.peerConnected = true;
+        this.activePeerId = peerId;
         this.networkErrorText = null;
         this.poseSeqGuard.reset();
         this.inactivityGuard.reset();
@@ -245,8 +282,10 @@ export class MobileApp {
         this.sendWelcomeBundle();
         void this.requestWakeLock();
       },
-      onPeerDisconnected: () => {
+      onPeerDisconnected: (peerId) => {
+        if (this.activePeerId !== null && peerId !== this.activePeerId) return;
         this.peerConnected = false;
+        this.activePeerId = null;
         this.handleVrPaused();
       },
       onRealtimeMessage: (msg) => {
@@ -258,10 +297,29 @@ export class MobileApp {
         // La nouvelle époque voyage dans le snapshot : le casque se replace dès sa réception.
         if (verdict === 'corrected') this.sendSnapshotNow();
       },
-      onReliableMessage: (msg) => {
+      onReliableMessage: (msg, peerId) => {
         if (msg.t === 'hello') {
-          if (msg.code !== this.roomCode) return;
+          if (msg.code !== this.roomCode) {
+            console.warn(
+              `[reseau] hello refusé : code incorrect (${msg.code} ≠ ${this.roomCode}).`,
+            );
+            return;
+          }
+          if (msg.role !== 'vr' && msg.role !== 'sim') {
+            console.warn(`[reseau] hello refusé : rôle non autorisé (${String(msg.role)}).`);
+            return;
+          }
+          if (
+            this.peerConnected &&
+            (this.activePeerId === null || (peerId !== undefined && peerId !== this.activePeerId))
+          ) {
+            console.warn(
+              `[reseau] hello refusé : un joueur VR est déjà connecté (${this.activePeerId ?? 'actif'}).`,
+            );
+            return;
+          }
           this.peerConnected = true;
+          if (peerId !== undefined) this.activePeerId = peerId;
           markVrConnected(this.simState);
           this.sendWelcomeBundle();
           return;
@@ -316,28 +374,16 @@ export class MobileApp {
     });
 
     this.session.connect();
-    this.updateHud();
-    this.lastFrameMs = performance.now();
-    if (this.desktopSession && document.hidden) {
-      this.handleVisibilityChange();
-    }
-    this.loop(this.lastFrameMs);
   }
 
-  destroy(): void {
-    this.stopBackgroundTicker();
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    this.gestureController.destroy();
-    this.slideGesture.destroy();
-    document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
-    window.removeEventListener('pagehide', this.onPageHideBound);
-    window.removeEventListener('blur', this.onWindowBlurBound);
-    void this.wakeLock?.release?.().catch(() => {});
+  private retryNetworkConnection(): void {
     this.session.leave();
-    clearSavedGame();
+    this.peerConnected = false;
+    this.activePeerId = null;
+    this.networkErrorText = null;
+    this.connectSession();
+    this.updateStatusBanner();
+    this.updateStatusBadge();
   }
 
   private mustEl(id: string): HTMLElement {
@@ -746,7 +792,7 @@ export class MobileApp {
       return;
     }
     if (this.networkErrorText) {
-      this.showBanner(this.networkErrorText, true, false);
+      this.showBanner(this.networkErrorText, true, false, true);
       return;
     }
     if (this.simState.status === 'waiting') {
@@ -788,11 +834,17 @@ export class MobileApp {
     }
   }
 
-  private showBanner(text: string, isError: boolean, showResume: boolean): void {
+  private showBanner(
+    text: string,
+    isError: boolean,
+    showResume: boolean,
+    showRetry = false,
+  ): void {
     this.statusBannerEl.classList.remove('hidden');
     this.statusBannerEl.classList.toggle('error', isError);
     this.statusBannerTextEl.textContent = text;
     this.resumeBtnEl.classList.toggle('hidden', !showResume);
+    this.retryNetBtnEl.classList.toggle('hidden', !showRetry);
   }
 
   private hideBanner(): void {

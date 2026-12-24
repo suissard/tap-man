@@ -285,6 +285,7 @@ export class VrApp {
     dom.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
     dom.readyEnterBtnEl.addEventListener('click', () => this.startFromOverlay('enter_vr'));
     dom.readyCalibrateBtnEl.addEventListener('click', () => this.startFromOverlay('calibrate'));
+    dom.retryBtnEl.addEventListener('click', () => this.connectWithCode());
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('blur', this.onWindowBlurBound);
@@ -439,6 +440,7 @@ export class VrApp {
         this.hudState = applyPeerConnected(this.hudState);
         this.snapSeqGuard.reset();
         this.lastSnapshotAtMs = performance.now();
+        dom.hideBanner();
         session.sendReliable({
           v: PROTOCOL_VERSION,
           t: 'hello',
@@ -460,7 +462,7 @@ export class VrApp {
       onError: (message) => {
         dom.joinBtnEl.disabled = false;
         dom.setJoinStatus(message, true);
-        dom.showBanner(message, true);
+        dom.showBanner(message, true, true);
       },
     });
 

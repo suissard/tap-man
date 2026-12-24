@@ -40,6 +40,7 @@ export class VrDom {
   readonly calibrateBtnEl: HTMLButtonElement;
   readonly readyEnterBtnEl: HTMLButtonElement;
   readonly readyCalibrateBtnEl: HTMLButtonElement;
+  readonly retryBtnEl: HTMLButtonElement;
 
   private readonly root: HTMLElement;
   private readonly mode: 'vr' | 'sim';
@@ -109,6 +110,9 @@ export class VrDom {
 
         <div class="banner hidden" id="vr-banner">
           <span id="vr-banner-text"></span>
+          <button class="btn btn-small btn-primary hidden" id="btn-vr-retry" type="button">
+            Réessayer
+          </button>
         </div>
 
         <div class="vr-controls-hint">${hintText}</div>
@@ -188,6 +192,7 @@ export class VrDom {
     this.vignetteEl = this.must('#vr-vignette');
     this.bannerEl = this.must('#vr-banner');
     this.bannerTextEl = this.must('#vr-banner-text');
+    this.retryBtnEl = this.must<HTMLButtonElement>('#btn-vr-retry');
     this.readyOverlayEl = this.must('#vr-ready-overlay');
     this.readyTitleEl = this.must('#vr-ready-title');
     this.readyDescEl = this.must('#vr-ready-desc');
@@ -214,10 +219,11 @@ export class VrDom {
     this.joinBtnEl.disabled = false;
   }
 
-  showBanner(text: string, isError: boolean): void {
+  showBanner(text: string, isError: boolean, showRetry = false): void {
     this.bannerEl.classList.remove('hidden');
     this.bannerEl.classList.toggle('error', isError);
     this.bannerTextEl.textContent = text;
+    this.retryBtnEl.classList.toggle('hidden', !showRetry);
   }
 
   hideBanner(): void {

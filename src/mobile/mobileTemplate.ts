@@ -54,6 +54,9 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
           <button class="btn btn-small btn-primary hidden" id="btn-resume" type="button">
             Reprendre la partie
           </button>
+          <button class="btn btn-small btn-primary hidden" id="btn-retry-net" type="button">
+            Réessayer
+          </button>
         </div>
 
         <div class="overlay hidden" id="qr-overlay">
