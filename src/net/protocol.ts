@@ -18,6 +18,30 @@ import type { LaserRay } from '../sim/laser.ts';
 export const PROTOCOL_VERSION = 4;
 
 /**
+ * Bornes sémantiques du décodeur réseau.
+ * Chaque constante couvre ce que la simulation peut réellement produire avec une marge explicite,
+ * afin de rejeter sans exception les paquets hors bornes ou abusifs.
+ */
+/** Nombre maximal de fantômes dans un snapshot (marge sur les 7 du niveau 5 dans `LEVEL_GHOSTS`). */
+export const MAX_PROTOCOL_GHOSTS = 16;
+/** Nombre maximal de pastilles dans un snapshot ou événement (le générateur en produit 36). */
+export const MAX_PROTOCOL_PELLETS = 4096;
+/** Numéro de séquence, d'époque ou de tick maximal accepté (entier dans `[0, 2^31 - 1]`). */
+export const MAX_PROTOCOL_SEQ = 0x7fff_ffff;
+/** Borne absolue sur les angles `yaw` en radians (marge sur `[-π, π]` arrondi). */
+export const MAX_PROTOCOL_ABS_YAW = 2 * Math.PI;
+/** Longueur maximale d'un code de salle transmis (le jeu utilise 4 caractères). */
+export const MAX_PROTOCOL_CODE_LENGTH = 16;
+/** Longueur maximale d'un identifiant de fantôme dans un snapshot. */
+export const MAX_PROTOCOL_GHOST_ID_LENGTH = 64;
+/** Nombre maximal de murs coulissants dans `gadgets.sliders` (le jeu en utilise 3). */
+export const MAX_PROTOCOL_SLIDERS = 16;
+/** Taille maximale en octets d'un message brut avant `JSON.parse` (un snapshot réel fait ~1,5 Ko). */
+export const MAX_PROTOCOL_MESSAGE_BYTES = 64 * 1024;
+
+const HEX_MASK_RE = /^[0-9a-fA-F]*$/;
+
+/**
  * Événements hôte retirés de l'émission (conservés au décodeur pour compatibilité filaire) :
  * leur état complet et idempotent est transporté directement par les snapshots temps réel `s`.
  */
@@ -276,8 +300,11 @@ export function encodePelletsMask(collected: readonly boolean[]): string {
 
 /** Décode un bitmask hexadécimal vers un tableau booléen de longueur `count`. */
 export function decodePelletsMask(mask: string, count: number): boolean[] {
-  const result = new Array<boolean>(Math.max(0, count)).fill(false);
-  for (let n = 0; n < mask.length; n += 1) {
+  const safeCount = Math.min(MAX_PROTOCOL_PELLETS, Math.max(0, Math.floor(count)));
+  const maxChars = Math.ceil(safeCount / 4);
+  const len = Math.min(mask.length, maxChars);
+  const result = new Array<boolean>(safeCount).fill(false);
+  for (let n = 0; n < len; n += 1) {
     const ch = mask.charAt(n);
     const nibble = Number.parseInt(ch, 16);
     if (Number.isNaN(nibble)) continue;
@@ -450,6 +477,22 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+function isIntInRange(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+}
+
+function isValidSeq(v: unknown): v is number {
+  return isIntInRange(v, 0, MAX_PROTOCOL_SEQ);
+}
+
+function isValidRoundId(v: unknown): v is number {
+  return isIntInRange(v, 1, MAX_PROTOCOL_SEQ);
+}
+
+function isValidYaw(v: unknown): v is number {
+  return isFiniteNumber(v) && Math.abs(v) <= MAX_PROTOCOL_ABS_YAW;
+}
+
 function isObjectRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -530,6 +573,7 @@ function isValidGadgets(v: unknown): v is GadgetsPublicState {
     isFiniteNumber(v.gateProgress) &&
     typeof v.leverHeld === 'boolean' &&
     Array.isArray(v.sliders) &&
+    v.sliders.length <= MAX_PROTOCOL_SLIDERS &&
     v.sliders.every((s) => typeof s === 'boolean') &&
     isFiniteNumber(v.crankAngle)
   );
@@ -539,20 +583,18 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
   if (!isObjectRecord(parsed)) return false;
   if (parsed.v !== PROTOCOL_VERSION || parsed.t !== 's') return false;
   if (
-    !isFiniteNumber(parsed.seq) ||
-    !isFiniteNumber(parsed.roundId) ||
-    !Number.isInteger(parsed.roundId) ||
-    parsed.roundId < 1 ||
+    !isValidSeq(parsed.seq) ||
+    !isValidRoundId(parsed.roundId) ||
     !isFiniteNumber(parsed.level) ||
-    !isFiniteNumber(parsed.poseEpoch) ||
-    !isFiniteNumber(parsed.tick) ||
+    !isValidSeq(parsed.poseEpoch) ||
+    !isValidSeq(parsed.tick) ||
     !isValidGameStatus(parsed.status) ||
     typeof parsed.paused !== 'boolean' ||
     !isObjectRecord(parsed.player) ||
     !isFiniteNumber(parsed.player.x) ||
     !isFiniteNumber(parsed.player.z) ||
     !isFiniteNumber(parsed.player.y) ||
-    !isFiniteNumber(parsed.player.yaw) ||
+    !isValidYaw(parsed.player.yaw) ||
     !isFiniteNumber(parsed.player.standingHeight) ||
     typeof parsed.player.crouching !== 'boolean' ||
     !isObjectRecord(parsed.finger) ||
@@ -565,11 +607,14 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     !isFiniteNumber(parsed.finger.radius) ||
     !isValidExtras(parsed.extras) ||
     !isValidGadgets(parsed.gadgets) ||
-    !Array.isArray(parsed.movedPellets) ||
-    !parsed.movedPellets.every((m) => isNumberArray(m, 3) && m.length === 3) ||
-    !Array.isArray(parsed.ghosts) ||
+    !isIntInRange(parsed.pelletsTotal, 0, MAX_PROTOCOL_PELLETS) ||
     typeof parsed.pelletsMask !== 'string' ||
-    !isFiniteNumber(parsed.pelletsTotal) ||
+    parsed.pelletsMask.length > Math.ceil(parsed.pelletsTotal / 4) ||
+    !HEX_MASK_RE.test(parsed.pelletsMask) ||
+    !Array.isArray(parsed.movedPellets) ||
+    parsed.movedPellets.length > parsed.pelletsTotal ||
+    !Array.isArray(parsed.ghosts) ||
+    parsed.ghosts.length > MAX_PROTOCOL_GHOSTS ||
     typeof parsed.exitUnlocked !== 'boolean' ||
     !isFiniteNumber(parsed.lives) ||
     !isFiniteNumber(parsed.invincibleRemaining) ||
@@ -577,10 +622,20 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
   ) {
     return false;
   }
+  for (const m of parsed.movedPellets) {
+    if (
+      !isNumberArray(m, 3) ||
+      m.length !== 3 ||
+      !isIntInRange(m[0], 0, parsed.pelletsTotal - 1)
+    ) {
+      return false;
+    }
+  }
   for (const g of parsed.ghosts) {
     if (
       !isObjectRecord(g) ||
       typeof g.id !== 'string' ||
+      g.id.length > MAX_PROTOCOL_GHOST_ID_LENGTH ||
       !GHOST_KINDS.includes(g.kind) ||
       !isFiniteNumber(g.x) ||
       !isFiniteNumber(g.z) ||
@@ -599,6 +654,7 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
 export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolMessage | null {
   try {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (bytes.byteLength > MAX_PROTOCOL_MESSAGE_BYTES) return null;
     const parsed: unknown = JSON.parse(textDecoder.decode(bytes));
     if (!isObjectRecord(parsed)) return null;
     if (parsed.v !== PROTOCOL_VERSION || typeof parsed.t !== 'string') return null;
@@ -606,13 +662,13 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
     switch (parsed.t) {
       case 'p': {
         if (
-          !isFiniteNumber(parsed.seq) ||
+          !isValidSeq(parsed.seq) ||
           !isFiniteNumber(parsed.x) ||
           !isFiniteNumber(parsed.z) ||
           !isFiniteNumber(parsed.y) ||
-          !isFiniteNumber(parsed.yaw) ||
+          !isValidYaw(parsed.yaw) ||
           !isFiniteNumber(parsed.standingHeight) ||
-          !isFiniteNumber(parsed.epoch) ||
+          !isValidSeq(parsed.epoch) ||
           typeof parsed.crouching !== 'boolean'
         ) {
           return null;
@@ -624,7 +680,11 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed;
       }
       case 'hello': {
-        if ((parsed.role !== 'vr' && parsed.role !== 'sim') || typeof parsed.code !== 'string') {
+        if (
+          (parsed.role !== 'vr' && parsed.role !== 'sim') ||
+          typeof parsed.code !== 'string' ||
+          parsed.code.length > MAX_PROTOCOL_CODE_LENGTH
+        ) {
           return null;
         }
         return parsed as unknown as ReliableMessage;
@@ -633,9 +693,8 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         if (
           !isFiniteNumber(parsed.seed) ||
           typeof parsed.code !== 'string' ||
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          parsed.roundId < 1 ||
+          parsed.code.length > MAX_PROTOCOL_CODE_LENGTH ||
+          !isValidRoundId(parsed.roundId) ||
           typeof parsed.paused !== 'boolean' ||
           !isValidHostSnapshot(parsed.snapshot)
         ) {
@@ -644,41 +703,26 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed as unknown as ReliableMessage;
       }
       case 'vr_ready': {
-        if (
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          parsed.roundId < 1 ||
-          !isValidVrReadyTrigger(parsed.trigger)
-        ) {
+        if (!isValidRoundId(parsed.roundId) || !isValidVrReadyTrigger(parsed.trigger)) {
           return null;
         }
         return parsed as unknown as ReliableMessage;
       }
       case 'vr_inactive': {
-        if (
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          parsed.roundId < 1 ||
-          !isValidVrInactiveReason(parsed.reason)
-        ) {
+        if (!isValidRoundId(parsed.roundId) || !isValidVrInactiveReason(parsed.reason)) {
           return null;
         }
         return parsed as unknown as ReliableMessage;
       }
       case 'use_item': {
-        if (
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          !isFiniteNumber(parsed.yaw)
-        ) {
+        if (!isValidRoundId(parsed.roundId) || !isValidYaw(parsed.yaw)) {
           return null;
         }
         return parsed as unknown as ReliableMessage;
       }
       case 'interact': {
         if (
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
+          !isValidRoundId(parsed.roundId) ||
           !INTERACT_DEVICES.includes(parsed.device) ||
           !isFiniteNumber(parsed.value)
         ) {
@@ -687,7 +731,7 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed as unknown as ReliableMessage;
       }
       case 'fire': {
-        if (!isFiniteNumber(parsed.roundId) || !Number.isInteger(parsed.roundId)) return null;
+        if (!isValidRoundId(parsed.roundId)) return null;
         for (const key of ['x', 'y', 'z', 'dx', 'dy', 'dz']) {
           if (!isFiniteNumber(parsed[key])) return null;
         }
@@ -706,10 +750,11 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
       }
       case 'pellet_evt': {
         if (
-          !isFiniteNumber(parsed.pelletIndex) ||
-          !isFiniteNumber(parsed.collectedCount) ||
-          !isFiniteNumber(parsed.totalCount) ||
-          !isFiniteNumber(parsed.energy)
+          !isIntInRange(parsed.totalCount, 1, MAX_PROTOCOL_PELLETS) ||
+          !isIntInRange(parsed.pelletIndex, 0, parsed.totalCount - 1) ||
+          !isIntInRange(parsed.collectedCount, 0, parsed.totalCount) ||
+          !isFiniteNumber(parsed.energy) ||
+          parsed.energy < 0
         ) {
           return null;
         }
@@ -731,9 +776,7 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         return parsed as unknown as ReliableMessage;
       case 'gameover_evt': {
         if (
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          parsed.roundId < 1 ||
+          !isValidRoundId(parsed.roundId) ||
           (parsed.status !== 'victory' && parsed.status !== 'defeat') ||
           !isFiniteNumber(parsed.lives)
         ) {
@@ -755,9 +798,7 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
       case 'restart_evt': {
         if (
           !isFiniteNumber(parsed.seed) ||
-          !isFiniteNumber(parsed.roundId) ||
-          !Number.isInteger(parsed.roundId) ||
-          parsed.roundId < 1 ||
+          !isValidRoundId(parsed.roundId) ||
           !isValidHostSnapshot(parsed.snapshot)
         ) {
           return null;
@@ -766,7 +807,7 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
       }
       case 'ping':
       case 'pong': {
-        if (!isFiniteNumber(parsed.id) || !isFiniteNumber(parsed.sentAtMs)) return null;
+        if (!isValidSeq(parsed.id) || !isFiniteNumber(parsed.sentAtMs)) return null;
         return parsed as unknown as ReliableMessage;
       }
       default:
