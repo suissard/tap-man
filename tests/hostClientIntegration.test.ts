@@ -616,4 +616,117 @@ describe('Intégration hôte mobile ↔ client VR', () => {
     expect(session.sim().extras.ammo).toBe(0);
     expect(target.stunRemaining).toBeGreaterThan(5.4);
   });
+
+  it('isole complètement deux sessions successives (aucune fuite de munitions, objet, file ou drapeaux)', () => {
+    session.start();
+    session.sim().extras.ammo = 5;
+    session.sim().extras.heldItem = 'teleporter';
+    session.net.latencyMs = 5000;
+    session.advance(0.05);
+    expect(session.net.queue.length).toBeGreaterThan(0);
+    session.triggerNext = true;
+    session.itemNext = true;
+    session.fireNext = true;
+    window.sessionStorage.setItem('fuite-session', '1');
+    window.localStorage.setItem('fuite-local', '1');
+    session.destroy();
+
+    const second = createSession();
+    session = second;
+    expect(second.sim().extras.ammo).toBe(0);
+    expect(second.sim().extras.heldItem).toBeNull();
+    expect(second.net.queue).toHaveLength(0);
+    expect(second.triggerNext).toBe(false);
+    expect(second.itemNext).toBe(false);
+    expect(second.fireNext).toBe(false);
+    expect(second.xr.mazeBuilds).toBe(0);
+    expect(second.clock.now()).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(window.localStorage.length).toBe(0);
+
+    second.start();
+    expect(second.gap()).toBeLessThan(0.02);
+    expect(second.sim().extras.ammo).toBe(0);
+    expect(second.sim().extras.heldItem).toBeNull();
+  });
+
+  it('n’utilise que l’horloge simulée injectée (jamais performance.now réel)', () => {
+    const INJECTED_EPOCH_MS = 10_000_000;
+    session.destroy();
+    const clock = createSimClock(INJECTED_EPOCH_MS);
+    const nowSpy = vi.spyOn(clock, 'now');
+    session = createSession({ clock });
+
+    expect(performance.now()).toBe(INJECTED_EPOCH_MS);
+    expect(nowSpy).toHaveBeenCalled();
+
+    session.net.latencyMs = 100;
+    session.net.connected = true;
+    session.net.peers.host?.onPeerConnected?.('vr');
+    session.net.peers.client?.onPeerConnected?.('host');
+
+    expect(session.net.queue.length).toBeGreaterThan(0);
+    for (const msg of session.net.queue) {
+      expect(msg.at).toBe(INJECTED_EPOCH_MS + 100);
+    }
+
+    // Avant l'échéance simulée (50 ms < 100 ms), la poignée de main n'est pas encore livrée.
+    session.advance(0.05);
+    expect(session.clock.now()).toBeCloseTo(INJECTED_EPOCH_MS + 50, 1);
+    expect(session.xr.mazeBuilds).toBe(0);
+
+    // Une fois l'échéance simulée franchie, les paquets sont livrés et horodatés sur l'horloge injectée.
+    session.advance(0.06);
+    expect(session.xr.mazeBuilds).toBe(1);
+    session.triggerNext = true;
+    session.advance(0.3);
+    expect(session.net.snapshots.length).toBeGreaterThan(0);
+    for (const snap of session.net.snapshots) {
+      expect(snap.hostTimeMs).toBeGreaterThanOrEqual(INJECTED_EPOCH_MS);
+    }
+  });
+
+  it('résiste aux graines pièges historiques (digicode au nord du spawn et salle fermée)', () => {
+    // Graine 181 : digicode placé directement au nord du spawn joueur (échec laser historique).
+    session.destroy();
+    session = createSession({ seed: 181 });
+    session.start();
+    const target = session.sim().ghosts[0];
+    if (!target) throw new Error('fantôme introuvable');
+    const aimYaw = pickClearAimYaw(session.sim(), session.player(), session.input.headHeight);
+    const forward = getForwardVector(aimYaw);
+    const spot = { x: session.player().x + forward.x * 0.9, z: session.player().z + forward.z * 0.9 };
+    session.input.yaw = aimYaw;
+    target.stunRemaining = 0;
+    Object.assign(target, spot);
+    session.sim().player.invincibleRemaining = 1e9;
+    session.sim().extras.ammo = 2;
+    session.advance(0.1);
+    session.fireNext = true;
+    session.advance(0.2);
+    session.fireNext = true;
+    session.advance(0.2);
+    expect(session.sim().extras.ammo).toBe(0);
+    expect(target.stunRemaining).toBeGreaterThan(5.4);
+
+    // Graines 22 et 38 : vault.room en départ (22) ou en arrivée (38) de la boucle naïve du téléporteur.
+    for (const seed of [22, 38]) {
+      session.destroy();
+      session = createSession({ seed });
+      session.start();
+      const tpSpot = findTeleporterSpot(session.sim());
+      if (!tpSpot) throw new Error(`aucune cellule de téléportation pour la graine ${seed}`);
+      for (const p of [session.sim().player, session.player()]) Object.assign(p, tpSpot);
+      session.input.yaw = 0;
+      session.advance(0.3);
+      const before = session.player().z;
+      session.sim().extras.heldItem = 'teleporter';
+      session.advance(0.2);
+      session.itemNext = true;
+      session.advance(0.5);
+      expect(before - session.player().z).toBeCloseTo(4, 1);
+      expect(session.gap()).toBeLessThan(0.02);
+      expect(session.sim().extras.heldItem).toBeNull();
+    }
+  });
 });
