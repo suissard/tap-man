@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_PROTOCOL_ABS_YAW,
+  MAX_PROTOCOL_GHOSTS,
+  MAX_PROTOCOL_PELLETS,
+  MAX_PROTOCOL_SEQ,
   PROTOCOL_VERSION,
   SequenceGuard,
   applyHostSnapshot,
@@ -237,5 +241,84 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
       expect(msg.v).toBe(PROTOCOL_VERSION);
       expect(decodeProtocolMessage(encodeProtocolMessage(msg))).toEqual(msg);
     }
+  });
+
+  it('rejette sans lever les paquets hors bornes sémantiques et accepte les snapshots complets (niveau 5)', () => {
+    const enc = new TextEncoder();
+    const state = createSimState(2026, 1, 5);
+    const level5Snap = buildHostSnapshot(state, 1, false, 1000);
+    // Niveau 5 réel (7 fantômes dans LEVEL_GHOSTS) doit rester accepté.
+    expect(level5Snap.ghosts.length).toBe(7);
+    expect(decodeProtocolMessage(encodeProtocolMessage(level5Snap))).toEqual(level5Snap);
+
+    // 10 000 fantômes et MAX_PROTOCOL_GHOSTS + 1 rejetés sans lever.
+    const oneGhost = level5Snap.ghosts[0];
+    if (!oneGhost) throw new Error('Fantôme manquant');
+    const hugeGhosts = { ...level5Snap, ghosts: Array.from({ length: 10000 }, () => oneGhost) };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(hugeGhosts)))).toBeNull();
+    const tooManyGhosts = {
+      ...level5Snap,
+      ghosts: Array.from({ length: MAX_PROTOCOL_GHOSTS + 1 }, () => oneGhost),
+    };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(tooManyGhosts)))).toBeNull();
+
+    // pelletsMask de 1 Mo, trop long ou non hexadécimal rejetés.
+    const hugeMask = { ...level5Snap, pelletsMask: 'f'.repeat(1024 * 1024) };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(hugeMask)))).toBeNull();
+    const tooLongMask = {
+      ...level5Snap,
+      pelletsTotal: 36,
+      pelletsMask: 'f'.repeat(Math.ceil(36 / 4) + 1),
+    };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(tooLongMask)))).toBeNull();
+    const badHexMask = { ...level5Snap, pelletsTotal: 4, pelletsMask: 'z' };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(badHexMask)))).toBeNull();
+    // decodePelletsMask borne également la lecture directe.
+    expect(decodePelletsMask('f'.repeat(1000), 8)).toHaveLength(8);
+
+    // pellet_evt : pelletIndex négatif, décimal ou hors bornes, et totalCount = 1e9 rejetés.
+    const basePellet = { v: PROTOCOL_VERSION, t: 'pellet_evt', collectedCount: 1, totalCount: 36, energy: 50 };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...basePellet, pelletIndex: -1 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...basePellet, pelletIndex: 1.5 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...basePellet, pelletIndex: 36 })))).toBeNull();
+    expect(
+      decodeProtocolMessage(
+        enc.encode(JSON.stringify({ ...basePellet, pelletIndex: 0, totalCount: 1e9 })),
+      ),
+    ).toBeNull();
+    expect(
+      decodeProtocolMessage(
+        enc.encode(
+          JSON.stringify({ ...basePellet, pelletIndex: 0, totalCount: MAX_PROTOCOL_PELLETS + 1 }),
+        ),
+      ),
+    ).toBeNull();
+    expect(
+      decodeProtocolMessage(enc.encode(JSON.stringify({ ...basePellet, pelletIndex: 0 }))),
+    ).not.toBeNull();
+
+    // movedPellets avec indice hors [0, pelletsTotal) rejeté.
+    const badMoved = { ...level5Snap, movedPellets: [[-1, 2, 2]] };
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify(badMoved)))).toBeNull();
+
+    // yaw et seq hors bornes rejetés sur la pose VR.
+    const validPose: VrPosePacket = {
+      v: PROTOCOL_VERSION,
+      t: 'p',
+      seq: 1,
+      x: 3,
+      z: 3,
+      y: 1.6,
+      yaw: 0.5,
+      standingHeight: 1.65,
+      crouching: false,
+      epoch: 0,
+    };
+    expect(decodeProtocolMessage(encodeProtocolMessage(validPose))).toEqual(validPose);
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...validPose, yaw: MAX_PROTOCOL_ABS_YAW + 1 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...validPose, yaw: -100 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...validPose, seq: -1 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...validPose, seq: 1.5 })))).toBeNull();
+    expect(decodeProtocolMessage(enc.encode(JSON.stringify({ ...validPose, seq: MAX_PROTOCOL_SEQ + 1 })))).toBeNull();
   });
 });
