@@ -1,4 +1,5 @@
 export * from './constants.ts';
+export * from './tuning.ts';
 export * from './types.ts';
 export * from './rng.ts';
 export * from './maze.ts';
