@@ -30,8 +30,8 @@ export interface PeerSessionCallbacks {
   onStatusChange?: (diag: PeerDiagnostics) => void;
   onPeerConnected?: (peerId: string) => void;
   onPeerDisconnected?: (peerId: string) => void;
-  onRealtimeMessage?: (msg: RealtimeMessage) => void;
-  onReliableMessage?: (msg: ReliableMessage) => void;
+  onRealtimeMessage?: (msg: RealtimeMessage, peerId?: string) => void;
+  onReliableMessage?: (msg: ReliableMessage, peerId?: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -40,6 +40,10 @@ const UNRELIABLE_DC_ID = 100;
 const UNRELIABLE_DC_LABEL = 'tapman-realtime';
 const RELAY_TIMEOUT_MS = 10000;
 const PEER_TIMEOUT_MS = 18000;
+/** Délai d'attente de reconnexion après déconnexion d'un pair avant erreur explicite (ms). */
+export const RECONNECT_TIMEOUT_MS = 30000;
+/** Seuil de contre-pression sur le canal temps réel (64 Ko) : au-delà, le paquet est sauté. */
+export const REALTIME_MAX_BUFFERED_BYTES = 64 * 1024;
 
 export interface TurnEnv {
   VITE_TURN_URL?: string;
@@ -99,7 +103,9 @@ export class PeerSession {
   private relayPollTimer: number | null = null;
   private relayTimeoutTimer: number | null = null;
   private peerTimeoutTimer: number | null = null;
+  private dcFallbackTimer: number | null = null;
   private pingTimer: number | null = null;
+  private unsubscribers: Array<() => void> = [];
 
   private readonly callbacks: PeerSessionCallbacks;
 
@@ -145,77 +151,93 @@ export class PeerSession {
       this.reliableAction = room.makeAction<Uint8Array>('reliable');
       this.fallbackRealtimeAction = room.makeAction<Uint8Array>('realtime-fb');
 
-      this.reliableAction.onMessage((payload) => {
-        const msg = decodeProtocolMessage(payload);
-        if (!msg || msg.t === 'p' || msg.t === 's') return;
-        if (msg.t === 'ping') {
-          this.sendReliable({ v: PROTOCOL_VERSION, t: 'pong', id: msg.id, sentAtMs: msg.sentAtMs });
-          return;
-        }
-        if (msg.t === 'pong') {
-          const measured = Math.max(0, Math.round(performance.now() - msg.sentAtMs));
-          this.rttMs = measured;
-          this.emitDiag();
-          return;
-        }
-        this.callbacks.onReliableMessage?.(msg);
-      });
-
-      this.fallbackRealtimeAction.onMessage((payload) => {
-        const msg = decodeProtocolMessage(payload);
-        if (!msg || (msg.t !== 'p' && msg.t !== 's')) return;
-        this.callbacks.onRealtimeMessage?.(msg);
-      });
-
-      room.onPeerJoin(({ peerId }) => {
-        if (this.disposed) return;
-        this.clearPeerTimeout();
-        this.relayTimedOut = false;
-        this.activePeerId = peerId;
-        this.setStatus('handshaking', 'Pair détecté, ouverture des canaux P2P…');
-        this.setupUnreliableChannel(peerId);
-        this.setStatus('connected', 'Connecté en P2P WebRTC.');
-        this.startPingLoop();
-        this.callbacks.onPeerConnected?.(peerId);
-      });
-
-      room.onPeerLeave(({ peerId }) => {
-        if (this.disposed) return;
-        if (this.activePeerId === peerId) {
-          this.activePeerId = null;
-          this.teardownRealtimeChannel();
-          this.stopPingLoop();
-          this.rttMs = null;
-          this.setStatus(
-            'waiting_peer',
-            this.role === 'host'
-              ? 'Le joueur VR s’est déconnecté. En attente de reconnexion…'
-              : 'Hôte mobile déconnecté. En attente de reconnexion…',
-          );
-          this.callbacks.onPeerDisconnected?.(peerId);
-        }
-      });
-
-      room.onError((err) => {
-        if (this.disposed) return;
-        if (err.code === 'room-full') {
-          this.reportError('Salle pleine (2 joueurs maximum). Vérifiez le code.');
-          return;
-        }
-        if (err.code === 'relay-failed') {
-          this.reportError(
-            'Relais public de signalisation inaccessible. Vérifiez la connexion internet ou réessayez.',
-          );
-          return;
-        }
-        if (err.code === 'peer-connect-failed' || err.code === 'handshake-failed') {
-          this.reportError(
-            'Échec de la connexion directe WebRTC (pare-feu / NAT strict). Réessayez sur le même Wi-Fi.',
-          );
-          return;
-        }
-        this.reportError(`Erreur réseau P2P : ${err.message}`);
-      });
+      this.unsubscribers.push(
+        this.reliableAction.onMessage((payload, context) => {
+          if (this.disposed) return;
+          const peerId = context?.peerId;
+          if (!this.activePeerId || peerId !== this.activePeerId) return;
+          const msg = decodeProtocolMessage(payload);
+          if (!msg || msg.t === 'p' || msg.t === 's') return;
+          if (msg.t === 'ping') {
+            this.sendReliable({ v: PROTOCOL_VERSION, t: 'pong', id: msg.id, sentAtMs: msg.sentAtMs });
+            return;
+          }
+          if (msg.t === 'pong') {
+            const measured = Math.max(0, Math.round(performance.now() - msg.sentAtMs));
+            this.rttMs = measured;
+            this.emitDiag();
+            return;
+          }
+          this.callbacks.onReliableMessage?.(msg, peerId);
+        }),
+        this.fallbackRealtimeAction.onMessage((payload, context) => {
+          if (this.disposed) return;
+          const peerId = context?.peerId;
+          if (!this.activePeerId || peerId !== this.activePeerId) return;
+          const msg = decodeProtocolMessage(payload);
+          if (!msg || (msg.t !== 'p' && msg.t !== 's')) return;
+          this.callbacks.onRealtimeMessage?.(msg, peerId);
+        }),
+        room.onPeerJoin(({ peerId }) => {
+          if (this.disposed) return;
+          if (this.activePeerId !== null) {
+            console.warn(
+              `[reseau] onPeerJoin ignoré (${peerId}) : pair actif déjà présent (${this.activePeerId}).`,
+            );
+            return;
+          }
+          this.clearPeerTimeout();
+          this.relayTimedOut = false;
+          this.activePeerId = peerId;
+          this.setStatus('handshaking', 'Pair détecté, ouverture des canaux P2P…');
+          this.setupUnreliableChannel(peerId);
+          this.setStatus('connected', 'Connecté en P2P WebRTC.');
+          this.startPingLoop();
+          this.callbacks.onPeerConnected?.(peerId);
+        }),
+        room.onPeerLeave(({ peerId }) => {
+          if (this.disposed) return;
+          if (this.activePeerId === peerId) {
+            this.activePeerId = null;
+            this.teardownRealtimeChannel();
+            this.stopPingLoop();
+            this.rttMs = null;
+            this.setStatus(
+              'waiting_peer',
+              this.role === 'host'
+                ? 'Le joueur VR s’est déconnecté. En attente de reconnexion…'
+                : 'Hôte mobile déconnecté. En attente de reconnexion…',
+            );
+            this.startPeerTimeout(
+              RECONNECT_TIMEOUT_MS,
+              this.role === 'host'
+                ? 'Le joueur VR ne s’est pas reconnecté après 30 s. Vérifiez la connexion ou réessayez.'
+                : 'L’hôte mobile ne s’est pas reconnecté après 30 s. Vérifiez le code ou réessayez.',
+            );
+            this.callbacks.onPeerDisconnected?.(peerId);
+          }
+        }),
+        room.onError((err) => {
+          if (this.disposed) return;
+          if (err.code === 'room-full') {
+            this.reportError('Salle pleine (2 joueurs maximum). Vérifiez le code.');
+            return;
+          }
+          if (err.code === 'relay-failed') {
+            this.reportError(
+              'Relais public de signalisation inaccessible. Vérifiez la connexion internet ou réessayez.',
+            );
+            return;
+          }
+          if (err.code === 'peer-connect-failed' || err.code === 'handshake-failed') {
+            this.reportError(
+              'Échec de la connexion directe WebRTC (pare-feu / NAT strict). Réessayez sur le même Wi-Fi.',
+            );
+            return;
+          }
+          this.reportError(`Erreur réseau P2P : ${err.message}`);
+        }),
+      );
 
       this.startRelayWatch();
     } catch (err) {
@@ -234,9 +256,13 @@ export class PeerSession {
 
   sendRealtime(msg: RealtimeMessage): void {
     if (!this.activePeerId || this.disposed) return;
-    const encoded = encodeProtocolMessage(msg);
 
     if (this.realtimeChannel && this.realtimeChannel.readyState === 'open') {
+      // Contre-pression : saute l'envoi si le tampon SCTP dépasse le seuil (le prochain snapshot est complet).
+      if (this.realtimeChannel.bufferedAmount > REALTIME_MAX_BUFFERED_BYTES) {
+        return;
+      }
+      const encoded = encodeProtocolMessage(msg);
       try {
         this.realtimeChannel.send(encoded as Uint8Array<ArrayBuffer>);
         return;
@@ -246,6 +272,7 @@ export class PeerSession {
     }
 
     if (this.fallbackRealtimeAction) {
+      const encoded = encodeProtocolMessage(msg);
       void this.fallbackRealtimeAction.send(encoded, { target: this.activePeerId }).catch(() => {
         // Canal temps réel : perte tolérée.
       });
@@ -256,6 +283,14 @@ export class PeerSession {
     this.disposed = true;
     this.clearTimers();
     this.teardownRealtimeChannel();
+    for (const unsub of this.unsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // Désabonnement tolérant.
+      }
+    }
+    this.unsubscribers = [];
     if (this.room) {
       void this.room.leave().catch(() => {
         // Fermeture tolérante.
@@ -288,14 +323,17 @@ export class PeerSession {
       dc.binaryType = 'arraybuffer';
 
       const fallbackTimer = window.setTimeout(() => {
+        if (this.disposed) return;
         if (this.realtimeChannel === dc && dc.readyState !== 'open') {
           this.realtimeMode = 'fallback-action';
           this.emitDiag();
         }
       }, 3000);
+      this.dcFallbackTimer = fallbackTimer;
 
       dc.addEventListener('open', () => {
         window.clearTimeout(fallbackTimer);
+        if (this.dcFallbackTimer === fallbackTimer) this.dcFallbackTimer = null;
         if (this.disposed) return;
         this.realtimeMode = 'unreliable-dc';
         this.emitDiag();
@@ -303,12 +341,16 @@ export class PeerSession {
 
       dc.addEventListener('message', (event: MessageEvent<ArrayBuffer | string>) => {
         if (this.disposed || typeof event.data === 'string') return;
+        if (!this.activePeerId || peerId !== this.activePeerId || this.realtimeChannel !== dc) {
+          return;
+        }
         const msg = decodeProtocolMessage(event.data);
         if (!msg || (msg.t !== 'p' && msg.t !== 's')) return;
-        this.callbacks.onRealtimeMessage?.(msg);
+        this.callbacks.onRealtimeMessage?.(msg, peerId);
       });
 
       dc.addEventListener('error', () => {
+        if (this.disposed) return;
         if (this.realtimeChannel === dc && dc.readyState !== 'open') {
           this.realtimeMode = 'fallback-action';
           this.emitDiag();
@@ -317,6 +359,8 @@ export class PeerSession {
 
       dc.addEventListener('close', () => {
         window.clearTimeout(fallbackTimer);
+        if (this.dcFallbackTimer === fallbackTimer) this.dcFallbackTimer = null;
+        if (this.disposed) return;
         if (this.realtimeChannel === dc) {
           this.realtimeMode = 'fallback-action';
           this.emitDiag();
@@ -331,6 +375,10 @@ export class PeerSession {
   }
 
   private teardownRealtimeChannel(): void {
+    if (this.dcFallbackTimer !== null) {
+      window.clearTimeout(this.dcFallbackTimer);
+      this.dcFallbackTimer = null;
+    }
     if (this.realtimeChannel) {
       try {
         this.realtimeChannel.close();
@@ -384,16 +432,15 @@ export class PeerSession {
     }, RELAY_TIMEOUT_MS);
   }
 
-  private startPeerTimeout(): void {
+  private startPeerTimeout(
+    timeoutMs = PEER_TIMEOUT_MS,
+    errorMessage = `Aucun hôte trouvé pour le code ${this.roomCode}. Vérifiez le code affiché sur le mobile.`,
+  ): void {
     this.clearPeerTimeout();
     this.peerTimeoutTimer = window.setTimeout(() => {
       if (this.disposed || this.activePeerId) return;
-      this.setStatus(
-        'error',
-        `Aucun hôte trouvé pour le code ${this.roomCode}. Vérifiez le code affiché sur le mobile.`,
-      );
-      this.callbacks.onError?.(this.detail);
-    }, PEER_TIMEOUT_MS);
+      this.reportError(errorMessage);
+    }, timeoutMs);
   }
 
   private startPingLoop(): void {
