@@ -29,7 +29,7 @@ export const KNOCKBACK_DURATION = 0.25;
 
 export const FINGER_RADIUS = 0.9;
 export const FINGER_CLEARANCE_Y = 1.25;
-export const FINGER_TELEGRAPH_SECONDS = 0.4;
+export const FINGER_TELEGRAPH_SECONDS = 0.2;
 export const FINGER_OVERHEAT_SECONDS = 4.0;
 
 export const MAX_ENERGY = 100;

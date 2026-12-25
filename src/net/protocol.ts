@@ -149,6 +149,16 @@ export interface WelcomeMessage {
   snapshot: HostSnapshotPacket;
 }
 
+export type FingerCueKind = 'appear' | 'retract';
+
+export interface FingerCueEventMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'finger_cue';
+  kind: FingerCueKind;
+  x: number;
+  z: number;
+}
+
 export interface FingerEventMessage {
   v: typeof PROTOCOL_VERSION;
   t: 'finger_evt';
@@ -220,6 +230,7 @@ export type ReliableMessage =
       value: number;
     }
   | FingerEventMessage
+  | FingerCueEventMessage
   | PelletEventMessage
   | DamageEventMessage
   | ExitEventMessage
@@ -258,6 +269,18 @@ export function createFingerEvent(
   params: Omit<FingerEventMessage, 'v' | 't'>,
 ): FingerEventMessage {
   return { v: PROTOCOL_VERSION, t: 'finger_evt', ...params };
+}
+
+export function createFingerCueEvent(
+  params: Omit<FingerCueEventMessage, 'v' | 't'>,
+): FingerCueEventMessage {
+  return {
+    v: PROTOCOL_VERSION,
+    t: 'finger_cue',
+    kind: params.kind,
+    x: round3(params.x),
+    z: round3(params.z),
+  };
 }
 
 export function createHostStatus(
@@ -747,6 +770,16 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         if (
           (parsed.cmd !== 'down' && parsed.cmd !== 'move' && parsed.cmd !== 'up') ||
           !isValidFingerPhase(parsed.phase) ||
+          !isFiniteNumber(parsed.x) ||
+          !isFiniteNumber(parsed.z)
+        ) {
+          return null;
+        }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'finger_cue': {
+        if (
+          (parsed.kind !== 'appear' && parsed.kind !== 'retract') ||
           !isFiniteNumber(parsed.x) ||
           !isFiniteNumber(parsed.z)
         ) {

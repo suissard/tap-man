@@ -7,7 +7,26 @@ import {
   MAX_ENERGY,
 } from './constants.ts';
 import { DEFAULT_TUNING } from './tuning.ts';
-import type { FingerCommand, FingerState } from './types.ts';
+import type { FingerCommand, FingerPhase, FingerState, SimEvent } from './types.ts';
+
+/**
+ * Détecte une transition d'apparition ou de remontée du doigt actif.
+ * Point unique de vérité utilisé par la simulation pour émettre `finger_appear` / `finger_retract`.
+ */
+export function detectFingerTransitionEvent(
+  prevPhase: FingerPhase,
+  nextPhase: FingerPhase,
+  x: number,
+  z: number,
+): Extract<SimEvent, { type: 'finger_appear' | 'finger_retract' }> | null {
+  if (prevPhase !== 'active' && nextPhase === 'active') {
+    return { type: 'finger_appear', x, z };
+  }
+  if (prevPhase === 'active' && nextPhase !== 'active') {
+    return { type: 'finger_retract', x, z };
+  }
+  return null;
+}
 
 export function createInitialFingerState(radius = DEFAULT_TUNING.fingerRadius): FingerState {
   return {
@@ -68,13 +87,22 @@ export function applyFingerCommand(state: FingerState, command: FingerCommand): 
 }
 
 /**
- * Fait avancer le préavis (0,4 s), la consommation d'énergie, la surchauffe (4 s)
- * et la recharge passive très lente au repos.
+ * Fait avancer le préavis (configurable, 0,2 s par défaut), la consommation d'énergie,
+ * la surchauffe (4 s) et la recharge passive très lente au repos.
  * `freeEnergy` (Doigt Titanesque) suspend la consommation.
  * Retourne vrai si la phase a changé pendant ce pas.
  */
-export function stepFingerAndEnergy(state: FingerState, dt: number, freeEnergy = false): boolean {
+export function stepFingerAndEnergy(
+  state: FingerState,
+  dt: number,
+  freeEnergy = false,
+  telegraphSeconds = FINGER_TELEGRAPH_SECONDS,
+): boolean {
   const safeDt = Math.max(0, dt);
+  const safeTelegraph =
+    Number.isFinite(telegraphSeconds) && telegraphSeconds > 0
+      ? telegraphSeconds
+      : FINGER_TELEGRAPH_SECONDS;
   const prevPhase = state.phase;
 
   if (state.phase === 'telegraph' || state.phase === 'active') {
@@ -92,8 +120,8 @@ export function stepFingerAndEnergy(state: FingerState, dt: number, freeEnergy =
 
     if (state.phase === 'telegraph') {
       state.telegraphElapsed += safeDt;
-      if (state.telegraphElapsed >= FINGER_TELEGRAPH_SECONDS) {
-        state.telegraphElapsed = FINGER_TELEGRAPH_SECONDS;
+      if (state.telegraphElapsed >= safeTelegraph) {
+        state.telegraphElapsed = safeTelegraph;
         state.phase = 'active';
       }
     }

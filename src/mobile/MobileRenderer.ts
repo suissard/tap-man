@@ -1,11 +1,11 @@
 import {
-  FINGER_TELEGRAPH_SECONDS,
   GHOST_RADIUS,
   PLAYER_RADIUS,
   VISION_FOV_RAD,
   VISION_RANGE,
 } from '../sim/constants.ts';
 import { getFingerRadius } from '../sim/finger.ts';
+import { getSimTuning } from '../sim/tuning.ts';
 import { getDynamicCells, sameCell } from '../sim/gadgetLayout.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import { drawGadgets, drawTwinRope, type MapPainter } from './gadgetPainter.ts';
@@ -395,13 +395,14 @@ export class MobileRenderer {
 
     ctx.globalAlpha = 1;
 
-    // Doigt géant (préavis grandissant 0,4 s ou appui actif).
+    // Doigt géant (préavis grandissant configurable ou appui actif).
     if (finger.phase === 'telegraph' || finger.phase === 'active') {
       const fPt = this.worldToScreen(finger.x, finger.z);
       const maxR = getFingerRadius(finger) * scale;
+      const telegraphSeconds = getSimTuning(state).fingerTelegraphSeconds;
 
       if (finger.phase === 'telegraph') {
-        const progress = Math.min(1, finger.telegraphElapsed / FINGER_TELEGRAPH_SECONDS);
+        const progress = Math.min(1, finger.telegraphElapsed / telegraphSeconds);
         ctx.beginPath();
         ctx.arc(fPt.sx, fPt.sy, maxR, 0, Math.PI * 2);
         ctx.strokeStyle = 'rgba(251, 146, 60, 0.7)';

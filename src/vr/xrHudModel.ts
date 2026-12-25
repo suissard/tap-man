@@ -203,6 +203,7 @@ export function computeFingerAlert(
   playerPos: Vec2,
   playerYaw: number,
   finger: FingerState,
+  telegraphSeconds = FINGER_TELEGRAPH_SECONDS,
 ): FingerAlertIndicator | null {
   if (finger.phase !== 'telegraph' && finger.phase !== 'active') {
     return null;
@@ -237,10 +238,14 @@ export function computeFingerAlert(
   const edgeX = maxComp > 1e-6 ? dirX / maxComp : 0;
   const edgeY = maxComp > 1e-6 ? dirY / maxComp : -1;
 
+  const safeTelegraph =
+    Number.isFinite(telegraphSeconds) && telegraphSeconds > 0
+      ? telegraphSeconds
+      : FINGER_TELEGRAPH_SECONDS;
   const urgency =
     finger.phase === 'active'
       ? 1
-      : Math.max(0, Math.min(1, finger.telegraphElapsed / FINGER_TELEGRAPH_SECONDS));
+      : Math.max(0, Math.min(1, finger.telegraphElapsed / safeTelegraph));
   const urgencyBucket: FingerAlertUrgencyBucket =
     finger.phase === 'active'
       ? 'active'

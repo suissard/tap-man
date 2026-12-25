@@ -9,6 +9,9 @@ export const MAX_TUNING_LIVES = 5;
 export const MIN_TUNING_FINGER_RADIUS = 0.4;
 export const MAX_TUNING_FINGER_RADIUS = 1.6;
 
+export const MIN_TUNING_FINGER_TELEGRAPH = 0.05;
+export const MAX_TUNING_FINGER_TELEGRAPH = 1.0;
+
 export const MIN_TUNING_SPEED_FACTOR = 0.3;
 export const MAX_TUNING_SPEED_FACTOR = 2.5;
 
@@ -48,6 +51,7 @@ export const GHOST_SPEED_KEYS: readonly GhostSpeedKey[] = [
 export interface Tuning {
   lives: number;
   fingerRadius: number;
+  fingerTelegraphSeconds: number;
   playerWalkSpeed: number;
   ghostSpeeds: GhostSpeedTuning;
 }
@@ -62,6 +66,7 @@ export interface TuningStorage {
 export const DEFAULT_TUNING: Readonly<Tuning> = {
   lives: C.MAX_LIVES,
   fingerRadius: C.FINGER_RADIUS,
+  fingerTelegraphSeconds: C.FINGER_TELEGRAPH_SECONDS,
   playerWalkSpeed: C.PLAYER_WALK_SPEED,
   ghostSpeeds: {
     stalker: C.STALKER_SPEED,
@@ -111,6 +116,7 @@ export function cloneTuning(tuning: Tuning): Tuning {
   return {
     lives: tuning.lives,
     fingerRadius: tuning.fingerRadius,
+    fingerTelegraphSeconds: tuning.fingerTelegraphSeconds,
     playerWalkSpeed: tuning.playerWalkSpeed,
     ghostSpeeds: { ...tuning.ghostSpeeds },
   };
@@ -166,6 +172,13 @@ export function sanitizeTuning(raw: unknown): Tuning {
     MAX_TUNING_FINGER_RADIUS,
   );
 
+  const fingerTelegraphSeconds = sanitizeFiniteNumber(
+    raw.fingerTelegraphSeconds,
+    DEFAULT_TUNING.fingerTelegraphSeconds,
+    MIN_TUNING_FINGER_TELEGRAPH,
+    MAX_TUNING_FINGER_TELEGRAPH,
+  );
+
   const playerWalkSpeed = sanitizeSpeed(raw.playerWalkSpeed, DEFAULT_TUNING.playerWalkSpeed);
 
   const rawGhosts = isPlainObject(raw.ghostSpeeds) ? raw.ghostSpeeds : {};
@@ -174,6 +187,7 @@ export function sanitizeTuning(raw: unknown): Tuning {
   return {
     lives,
     fingerRadius,
+    fingerTelegraphSeconds,
     playerWalkSpeed,
     ghostSpeeds: {
       stalker: sanitizeSpeed(rawGhosts.stalker, defGhosts.stalker),
@@ -209,6 +223,15 @@ export function isValidTuning(raw: unknown): raw is Tuning {
   if (!isFiniteInBounds(raw.fingerRadius, MIN_TUNING_FINGER_RADIUS, MAX_TUNING_FINGER_RADIUS)) {
     return false;
   }
+  if (
+    !isFiniteInBounds(
+      raw.fingerTelegraphSeconds,
+      MIN_TUNING_FINGER_TELEGRAPH,
+      MAX_TUNING_FINGER_TELEGRAPH,
+    )
+  ) {
+    return false;
+  }
   const walkBounds = getSpeedBounds(DEFAULT_TUNING.playerWalkSpeed);
   if (!isFiniteInBounds(raw.playerWalkSpeed, walkBounds.min, walkBounds.max)) {
     return false;
@@ -228,6 +251,7 @@ export function isTuningEqual(a: Tuning, b: Tuning): boolean {
   if (
     a.lives !== b.lives ||
     a.fingerRadius !== b.fingerRadius ||
+    a.fingerTelegraphSeconds !== b.fingerTelegraphSeconds ||
     a.playerWalkSpeed !== b.playerWalkSpeed
   ) {
     return false;

@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   FINGER_CLEARANCE_Y,
   FINGER_RADIUS,
-  FINGER_TELEGRAPH_SECONDS,
   GHOST_RADIUS,
   WALL_HEIGHT,
 } from '../sim/constants.ts';
@@ -610,7 +609,8 @@ export class VrScene {
       const widen = f.radius / FINGER_RADIUS;
       this.fingerGroup.scale.set(widen, 1, widen);
       if (f.phase === 'telegraph') {
-        const progress = Math.min(1, f.telegraphElapsed / FINGER_TELEGRAPH_SECONDS);
+        const telegraphSeconds = synced.tuning.fingerTelegraphSeconds;
+        const progress = Math.min(1, f.telegraphElapsed / telegraphSeconds);
         const s = Math.max(0.15, progress);
         this.fingerShadowMesh.scale.set(s, s, s);
         this.fingerShadowMat.opacity = 0.25 + progress * 0.5;

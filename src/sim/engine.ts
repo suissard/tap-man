@@ -21,6 +21,7 @@ import {
   addFingerEnergy,
   applyFingerCommand,
   createInitialFingerState,
+  detectFingerTransitionEvent,
   rechargeEnergyFromPellet,
   stepFingerAndEnergy,
 } from './finger.ts';
@@ -173,6 +174,9 @@ export function pauseSimForVrDisconnect(state: SimState): boolean {
 export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEvent | null {
   if (state.status !== 'playing') return null;
   const { finger } = state;
+  const prevPhase = finger.phase;
+  const prevX = finger.x;
+  const prevZ = finger.z;
   const changedEvent = (): SimEvent => ({
     type: 'finger_changed',
     phase: finger.phase,
@@ -191,7 +195,7 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
     applyFingerCommand(finger, cmd);
     finger.phase = 'telegraph';
     finger.telegraphElapsed = 0;
-    return changedEvent();
+    return detectFingerTransitionEvent(prevPhase, finger.phase, prevX, prevZ) ?? changedEvent();
   }
 
   const isTap =
@@ -205,7 +209,8 @@ export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEve
     placeBeacon(state, finger.x, finger.z);
   }
 
-  return applyFingerCommand(finger, cmd) ? changedEvent() : null;
+  if (!applyFingerCommand(finger, cmd)) return null;
+  return detectFingerTransitionEvent(prevPhase, finger.phase, prevX, prevZ) ?? changedEvent();
 }
 
 /** Valide et applique la pose joueur transmise par le client VR. */
@@ -263,15 +268,32 @@ export function stepSimulation(
     stepPlayerKnockback(state.player, state.maze, safeDt);
   }
 
+  const phaseBeforeGadgets = state.finger.phase;
   events.push(...stepExtras(state, safeDt), ...stepGadgets(state, safeDt));
+  const gadgetFingerTransition = detectFingerTransitionEvent(
+    phaseBeforeGadgets,
+    state.finger.phase,
+    state.finger.x,
+    state.finger.z,
+  );
+  if (gadgetFingerTransition) events.push(gadgetFingerTransition);
 
+  const phaseBeforeFinger = state.finger.phase;
   const fingerChanged = stepFingerAndEnergy(
     state.finger,
     safeDt,
     // Panne de lampe : le doigt éclaire le labyrinthe, gratuitement.
     state.extras.titan > 0 || state.gadgets.incident === 'dark',
+    getSimTuning(state).fingerTelegraphSeconds,
   );
   if (fingerChanged) {
+    const transition = detectFingerTransitionEvent(
+      phaseBeforeFinger,
+      state.finger.phase,
+      state.finger.x,
+      state.finger.z,
+    );
+    if (transition) events.push(transition);
     if (state.finger.phase === 'active') events.push(...applyFingerImpact(state));
     events.push({
       type: 'finger_changed',
@@ -282,8 +304,18 @@ export function stepSimulation(
   }
 
   events.push(...stepGhosts(state, safeDt));
+  const phaseBeforeShock = state.finger.phase;
   const shock = applyElectricShock(state);
-  if (shock) events.push(shock);
+  if (shock) {
+    const shockTransition = detectFingerTransitionEvent(
+      phaseBeforeShock,
+      state.finger.phase,
+      state.finger.x,
+      state.finger.z,
+    );
+    if (shockTransition) events.push(shockTransition);
+    events.push(shock);
+  }
 
   // Ramassage des pastilles.
   let collectedCount = state.pellets.filter((p) => p.collected).length;

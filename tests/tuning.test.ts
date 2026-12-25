@@ -102,6 +102,8 @@ describe('1. Non-régression des valeurs par défaut (DEFAULT_TUNING)', () => {
   it('reproduit exactement chaque constante de src/sim/constants.ts', () => {
     expect(DEFAULT_TUNING.lives).toBe(C.MAX_LIVES);
     expect(DEFAULT_TUNING.fingerRadius).toBe(C.FINGER_RADIUS);
+    expect(DEFAULT_TUNING.fingerTelegraphSeconds).toBe(C.FINGER_TELEGRAPH_SECONDS);
+    expect(DEFAULT_TUNING.fingerTelegraphSeconds).toBe(0.2);
     expect(DEFAULT_TUNING.playerWalkSpeed).toBe(C.PLAYER_WALK_SPEED);
 
     expect(DEFAULT_TUNING.ghostSpeeds.stalker).toBe(C.STALKER_SPEED);
@@ -391,6 +393,7 @@ describe('6. Snapshot réseau et HUD casque', () => {
     const custom: Tuning = {
       lives: 5,
       fingerRadius: 1.5,
+      fingerTelegraphSeconds: 0.65,
       playerWalkSpeed: 5.5,
       ghostSpeeds: {
         stalker: 4.8,

@@ -319,6 +319,8 @@ export type SimEvent =
   | { type: 'exit_unlocked' }
   | { type: 'player_damaged'; lives: number; knockbackVx: number; knockbackVz: number; duration: number; invincibleSeconds: number }
   | { type: 'finger_changed'; phase: FingerPhase; x: number; z: number }
+  | { type: 'finger_appear'; x: number; z: number }
+  | { type: 'finger_retract'; x: number; z: number }
   | { type: 'finger_shock' }
   | { type: 'bonus_collected'; kind: BonusKind }
   | { type: 'ghost_eaten'; ghostId: string }

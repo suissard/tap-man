@@ -254,15 +254,16 @@ describe('Indicateur directionnel de doigt hors champ (computeFingerAlert)', () 
   });
 
   it('distingue les phases telegraph_early, telegraph_imminent et active', () => {
+    // Adapté au délai par défaut de 0,2 s (25 % = précoce, 75 % = imminent).
     const early = computeFingerAlert(
       { x: 0, z: 0 },
       0,
-      makeFinger({ phase: 'telegraph', telegraphElapsed: 0.1, x: 4, z: 0 }),
+      makeFinger({ phase: 'telegraph', telegraphElapsed: 0.05, x: 4, z: 0 }),
     );
     const imminent = computeFingerAlert(
       { x: 0, z: 0 },
       0,
-      makeFinger({ phase: 'telegraph', telegraphElapsed: 0.3, x: 4, z: 0 }),
+      makeFinger({ phase: 'telegraph', telegraphElapsed: 0.15, x: 4, z: 0 }),
     );
     const active = computeFingerAlert(
       { x: 0, z: 0 },

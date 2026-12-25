@@ -36,7 +36,7 @@ function makeCorridorMaze(): MazeData {
 }
 
 describe('Doigt géant et accroupissement', () => {
-  it('respecte le préavis de 0,4 s avant de devenir actif', () => {
+  it('respecte le préavis par défaut (0,2 s) avant de devenir actif', () => {
     const finger = createInitialFingerState();
     applyFingerCommand(finger, { type: 'down', x: 7, z: 7 });
     expect(finger.phase).toBe('telegraph');

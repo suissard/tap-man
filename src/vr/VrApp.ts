@@ -1213,7 +1213,13 @@ export class VrApp {
           networkLabel: this.networkLabel,
           comfortLevelLabel: formatComfortLabel(this.comfortLevel),
           fingerAlert: this.player
-            ? computeFingerAlert(this.player, this.player.yaw, this.finger)
+            ? computeFingerAlert(
+                this.player,
+                this.player.yaw,
+                this.finger,
+                this.hudState.snapshot?.tuning.fingerTelegraphSeconds ??
+                  DEFAULT_TUNING.fingerTelegraphSeconds,
+              )
             : null,
         }),
       );
