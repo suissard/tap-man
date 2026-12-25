@@ -14,6 +14,8 @@ import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
 import { GadgetView } from './GadgetView.ts';
 import { LaserGun, type LaserView } from './LaserGun.ts';
+import type { HandPose } from './input.ts';
+import { XrHands } from './XrHands.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
 import { XrPromptPanel } from './XrPromptPanel.ts';
@@ -99,6 +101,7 @@ export class VrScene {
   private readonly bonusMesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
   private readonly decoyMesh: THREE.Mesh;
   private readonly laserGun: LaserGun;
+  private readonly xrHands: XrHands;
   private xrayActive = false;
   private readonly comfortVignette: ComfortVignette;
   private readonly statusTintMesh: THREE.Mesh;
@@ -134,6 +137,7 @@ export class VrScene {
     this.scene.add(this.rig);
 
     this.laserGun = new LaserGun(this.scene, this.rig, this.camera);
+    this.xrHands = new XrHands(this.renderer, this.rig);
     this.xrHud = new XrHudOverlay(this.rig);
     this.promptPanel = new XrPromptPanel(this.rig);
     this.comfortVignette = new ComfortVignette(this.camera);
@@ -663,6 +667,14 @@ export class VrScene {
     this.laserGun.update(view, dt);
   }
 
+  setHandsVisible(visible: boolean): void {
+    this.xrHands.setVisible(visible);
+  }
+
+  updateHands(hands: readonly HandPose[], dt: number): void {
+    this.xrHands.update(hands, dt);
+  }
+
   showLaserBeam(to: Vec2 & { y: number }, onGhost: boolean): void {
     this.laserGun.showBeam(to, onGhost);
   }
@@ -740,6 +752,7 @@ export class VrScene {
     disposeObjectTree(this.fingerGroup);
     for (const mesh of [this.beaconMesh, this.bonusMesh, this.decoyMesh]) disposeObjectTree(mesh);
     this.laserGun.dispose(disposeObjectTree);
+    this.xrHands.dispose();
     this.promptPanel.dispose();
     this.xrHud.dispose();
     this.comfortVignette.dispose();
