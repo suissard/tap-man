@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GATE_FROM_LEVEL, VAULT_CODE_LENGTH, WALL_HEIGHT } from '../sim/constants.ts';
-import { KEYPAD_CLEAR } from '../sim/gadgets.ts';
+import { GATE_FROM_LEVEL, WALL_HEIGHT } from '../sim/constants.ts';
+import { deriveVaultCode, formatRomanDigits } from '../sim/doorCode.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import { computeTwinRope } from '../sim/rope.ts';
 import type { GadgetLayout, GridCell, MazeData, ScreenLock, Vec2, WallMount } from '../sim/types.ts';
@@ -9,14 +9,20 @@ import type { ClientSyncedState } from '../net/protocol.ts';
 import {
   BREAKER_Y,
   CRANK_Y,
-  KEYPAD_KEYS,
-  KEYPAD_PITCH,
-  KEYPAD_Y,
   LEVER_Y,
 } from './gadgetInteraction.ts';
 
-const KEYPAD_PX = 96;
-const KEYPAD_HEADER_PX = 80;
+/** Dimensions et typographie de la plaque de chiffres romains sur la porte verrouillée. */
+export const VAULT_PLAQUE_CONFIG = {
+  pxWidth: 768,
+  pxHeight: 256,
+  widthM: 1.48,
+  heightM: 0.48,
+  centerY: 2.05,
+  fontPx: 96,
+  headerFontPx: 30,
+} as const;
+
 const SKY_WIDTH_PX = 768;
 const SKY_HEIGHT_PX = 960;
 const ROPE_MAX_SEGMENTS = 80;
@@ -44,26 +50,31 @@ function createPanel(pxWidth: number, pxHeight: number, width: number, height: n
   return { ctx, texture, mesh, signature: '' };
 }
 
-function drawKeypad(ctx: CanvasRenderingContext2D, entry: readonly number[]): void {
+/**
+ * Dessine la plaque en chiffres romains lisible sur la porte verrouillée côté VR.
+ * Indice purement visuel (aucune saisie en VR) : taille de police 96 px sur un panneau
+ * de 1,48 m × 0,48 m (glyphes ~18 cm de haut, lisibles à plus de 8 m dans le couloir).
+ */
+export function drawVaultPlaque(ctx: CanvasRenderingContext2D, romanCode: string): void {
   const { width, height } = ctx.canvas;
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#18120c';
   ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(6, 6, width - 12, height - 12);
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(18, 18, width - 36, height - 36);
+
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fde68a';
-  ctx.font = '800 48px system-ui, sans-serif';
-  const shown = Array.from({ length: VAULT_CODE_LENGTH }, (_, i) => entry[i] ?? '–').join(' ');
-  ctx.fillText(shown, width / 2, KEYPAD_HEADER_PX / 2);
-  KEYPAD_KEYS.forEach((key, i) => {
-    if (key === null) return;
-    const x = (i % 3) * KEYPAD_PX;
-    const y = KEYPAD_HEADER_PX + Math.floor(i / 3) * KEYPAD_PX;
-    ctx.fillStyle = key === KEYPAD_CLEAR ? '#7f1d1d' : '#334155';
-    ctx.fillRect(x + 6, y + 6, KEYPAD_PX - 12, KEYPAD_PX - 12);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 54px system-ui, sans-serif';
-    ctx.fillText(key === KEYPAD_CLEAR ? 'C' : String(key), x + KEYPAD_PX / 2, y + KEYPAD_PX / 2 + 3);
-  });
+  ctx.fillStyle = '#f59e0b';
+  ctx.font = `700 ${VAULT_PLAQUE_CONFIG.headerFontPx}px system-ui, sans-serif`;
+  ctx.fillText('CODE PORTE', width / 2, 56);
+
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = `700 ${VAULT_PLAQUE_CONFIG.fontPx}px Georgia, "Times New Roman", serif`;
+  ctx.fillText(romanCode, width / 2, Math.round(height * 0.63), width - 48);
 }
 
 /**
@@ -129,7 +140,8 @@ export class GadgetView {
   readonly group = new THREE.Group();
   private readonly maze: MazeData;
   private readonly layout: GadgetLayout | null;
-  private readonly keypad: CanvasPanel | null = null;
+  private readonly vaultPlaque: CanvasPanel | null = null;
+  private readonly vaultRomanCode: string = '';
   private readonly sky: CanvasPanel;
   private readonly vaultDoor: THREE.Mesh | null = null;
   private readonly gateDoor: THREE.Mesh | null = null;
@@ -180,17 +192,24 @@ export class GadgetView {
     }
     if (layout.vault) {
       this.vaultDoor = this.addDoor(layout.vault.door, '#92400e');
+      this.vaultRomanCode = formatRomanDigits(deriveVaultCode(maze.seed));
       const panel = createPanel(
-        KEYPAD_PX * 3,
-        KEYPAD_HEADER_PX + KEYPAD_PX * 4,
-        KEYPAD_PITCH * 3,
-        KEYPAD_PITCH * (4 + KEYPAD_HEADER_PX / KEYPAD_PX),
+        VAULT_PLAQUE_CONFIG.pxWidth,
+        VAULT_PLAQUE_CONFIG.pxHeight,
+        VAULT_PLAQUE_CONFIG.widthM,
+        VAULT_PLAQUE_CONFIG.heightM,
       );
       const { front } = layout.vault;
-      const lift = (KEYPAD_PITCH * KEYPAD_HEADER_PX) / KEYPAD_PX / 2;
-      panel.mesh.position.set(front.x + front.nx * 0.02, KEYPAD_Y + lift, front.z + front.nz * 0.02);
+      panel.mesh.position.set(
+        front.x + front.nx * 0.03,
+        VAULT_PLAQUE_CONFIG.centerY,
+        front.z + front.nz * 0.03,
+      );
       panel.mesh.rotation.y = Math.atan2(front.nx, front.nz);
-      this.keypad = panel;
+      drawVaultPlaque(panel.ctx, this.vaultRomanCode);
+      panel.signature = this.vaultRomanCode;
+      panel.texture.needsUpdate = true;
+      this.vaultPlaque = panel;
       this.group.add(panel.mesh);
     }
     if (layout.gate) {
@@ -340,14 +359,8 @@ export class GadgetView {
     moveDoor(this.vaultDoor, gadgets.vaultOpen);
     moveDoor(this.gateDoor, gadgets.gateOpen);
 
-    if (this.keypad) {
-      this.keypad.mesh.visible = !gadgets.vaultOpen;
-      const signature = gadgets.entry.join('');
-      if (signature !== this.keypad.signature || this.keypad.texture.version === 0) {
-        this.keypad.signature = signature;
-        drawKeypad(this.keypad.ctx, gadgets.entry);
-        this.keypad.texture.needsUpdate = true;
-      }
+    if (this.vaultPlaque) {
+      this.vaultPlaque.mesh.visible = !gadgets.vaultOpen;
     }
 
     if (this.crankArm) this.crankArm.rotation.z = crankHandAngle ?? gadgets.crankAngle;
@@ -414,7 +427,7 @@ export class GadgetView {
 
   /** Textures à libérer ; géométries et matériaux partent avec le labyrinthe. */
   dispose(): void {
-    this.keypad?.texture.dispose();
+    this.vaultPlaque?.texture.dispose();
     this.sky.texture.dispose();
   }
 }

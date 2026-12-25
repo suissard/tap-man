@@ -127,7 +127,7 @@ export class GadgetInteraction {
   private leverWasHeld = false;
 
   update(input: GadgetInteractionInput): GadgetInteractionResult {
-    const { maze, gadgets, player, ray, dt } = input;
+    const { maze, gadgets, player, dt } = input;
     const result: GadgetInteractionResult = {
       sends: [],
       focus: null,
@@ -139,13 +139,9 @@ export class GadgetInteraction {
     if (!layout) return result;
 
     if (layout.vault && !gadgets.vaultOpen) {
+      // Plaque visuelle en chiffres romains côté VR : aucune saisie ni ouverture depuis le casque.
       const { front } = layout.vault;
-      const key = ray ? keypadKeyAt(ray, front) : null;
       if (Math.hypot(player.x - front.x, player.z - front.z) <= FOCUS_RANGE) result.focus = 'keypad';
-      if (key !== null && input.fire) {
-        result.sends.push({ device: 'keypad', value: key });
-        result.consumesFire = true;
-      }
     }
 
     const targets: Target[] = [];

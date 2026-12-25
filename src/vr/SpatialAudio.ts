@@ -1,4 +1,6 @@
+import { synthesizeFingerCue, type FingerSoundKind } from '../audio/fingerSounds.ts';
 import type { ClientSyncedState } from '../net/protocol.ts';
+import { FINGER_CLEARANCE_Y } from '../sim/constants.ts';
 import type { GhostKind, Vec2 } from '../sim/types.ts';
 import type { KeyValueStorage } from './comfort.ts';
 
@@ -135,6 +137,31 @@ export class SpatialAudio {
       osc.stop(at + duration + 0.02);
       osc.onended = () => gain.disconnect();
     }
+  }
+
+  /**
+   * Joue le son d'apparition (bruit sourd) ou de remontée du doigt, spatialisé à sa position 3D.
+   * Respecte le réglage muet et se replie silencieusement si l'AudioContext n'est pas prêt.
+   */
+  playFingerCue(kind: FingerSoundKind, x: number, z: number): void {
+    const { ctx, master } = this;
+    if (!ctx || !master || !this.enabled) return;
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 1.5;
+    panner.rolloffFactor = 1.5;
+    const now = ctx.currentTime;
+    if ('positionX' in panner && panner.positionX) {
+      panner.positionX.setValueAtTime(x, now);
+      panner.positionY.setValueAtTime(FINGER_CLEARANCE_Y, now);
+      panner.positionZ.setValueAtTime(z, now);
+    } else {
+      const legacy = panner as unknown as { setPosition?(px: number, py: number, pz: number): void };
+      legacy.setPosition?.(x, FINGER_CLEARANCE_Y, z);
+    }
+    panner.connect(master);
+    synthesizeFingerCue(ctx, panner, kind, () => panner.disconnect());
   }
 
   /** Place l'auditeur sur la tête et chaque voix sur sa source. */

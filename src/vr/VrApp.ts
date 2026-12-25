@@ -18,7 +18,6 @@ import {
   DEFAULT_TUNING,
   INCIDENT_LABELS,
   NETWORK_SYNC_INTERVAL,
-  VAULT_CODE_LENGTH,
   applyGadgetCells,
   castLaser,
   computeJoystickStep,
@@ -123,8 +122,8 @@ const GADGET_HINTS: Readonly<Record<InteractDevice, Record<'vr' | 'sim', string>
     sim: 'Levier : maintenez E pendant que le mobile appuie sur la dalle',
   },
   keypad: {
-    vr: 'Demandez le code au mobile, puis visez les touches',
-    sim: 'Demandez le code au mobile, puis cliquez sur les touches',
+    vr: 'Porte verrouillée : dictez les chiffres romains au mobile',
+    sim: 'Porte verrouillée : dictez les chiffres romains au mobile',
   },
 };
 
@@ -590,6 +589,9 @@ export class VrApp {
         this.hudState = applyPelletEvent(this.hudState, msg.pelletIndex, msg.energy);
         this.audio.play('pellet');
         break;
+      case 'finger_cue':
+        this.audio.playFingerCue(msg.kind, msg.x, msg.z);
+        break;
       case 'damage_evt':
         this.damageFlashRemaining = DAMAGE_FLASH_SECONDS;
         this.audio.play('damage');
@@ -897,9 +899,6 @@ export class VrApp {
     if ((is.vaultOpen && !was.vaultOpen) || (is.gateOpen && !was.gateOpen)) {
       this.audio.play('unlock');
       this.showToast('Porte ouverte : un bonus vous attend');
-    } else if (!is.vaultOpen && was.entry.length === VAULT_CODE_LENGTH - 1 && is.entry.length === 0) {
-      this.audio.play('wrong');
-      this.showToast('Code refusé');
     }
     if (now.movedPellets.some(([i, x, z]) => {
       const old = before.movedPellets.find(([j]) => j === i);

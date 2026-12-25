@@ -312,7 +312,9 @@ describe('Gestes VR', () => {
     };
   }
 
-  it('chaque touche du clavier est visable depuis le couloir', () => {
+  // Adapté au changement de règle : la porte verrouillée n'a plus de clavier cliquable en VR
+  // (plaque en chiffres romains purement visuelle) ; s'approcher affiche l'indice sans envoyer d'action.
+  it('approcher la porte verrouillée en VR signale la plaque romaine sans envoyer de saisie', () => {
     const { state, layout } = game();
     const { front } = must(layout.vault);
     const right = mountRight(front);
@@ -328,10 +330,9 @@ describe('Gestes VR', () => {
       };
       expect(keypadKeyAt(ray, front)).toBe(key);
       expect(keypadKeyAt({ ...ray, dx: -ray.dx, dz: -ray.dz }, front)).toBeNull();
-      if (key === null) return;
       standAt(state, front);
       const result = new GadgetInteraction().update(input(state, { ray, fire: true }));
-      expect(result).toMatchObject({ consumesFire: true, sends: [{ device: 'keypad', value: key }] });
+      expect(result).toMatchObject({ focus: 'keypad', consumesFire: false, sends: [] });
     });
   });
 
