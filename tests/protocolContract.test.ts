@@ -4,6 +4,7 @@ import {
   buildHostSnapshot,
   createDamageEvent,
   createExitEvent,
+  createFingerCueEvent,
   createFingerEvent,
   createGameOverEvent,
   createHostStatus,
@@ -72,6 +73,11 @@ describe('Contrat protocole hôte mobile -> client VR', () => {
       createFingerEvent: createFingerEvent({
         cmd: 'down',
         phase: 'telegraph',
+        x: 3,
+        z: 3,
+      }).t,
+      createFingerCueEvent: createFingerCueEvent({
+        kind: 'appear',
         x: 3,
         z: 3,
       }).t,

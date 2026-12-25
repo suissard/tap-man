@@ -67,7 +67,8 @@ export function drawGadgets(p: MapPainter, state: SimState): void {
     drawBlock(p, layout.vault.door, cs, '#92400e', '#fbbf24');
     const center = gridToWorld(layout.vault.door.col, layout.vault.door.row, cs);
     const { sx, sy } = p.toScreen(center.x, center.z);
-    drawText(p, gadgets.vaultCode.join(''), sx, sy, cs * p.scale * 0.42, '#fef3c7');
+    // Ne jamais afficher le code en clair sur la carte : le joueur VR le lit en chiffres romains.
+    drawText(p, '🔒', sx, sy, cs * p.scale * 0.48, '#fef3c7');
   }
 
   if (layout.crank) drawMount(p, layout.crank, '⚙', '#fde68a');

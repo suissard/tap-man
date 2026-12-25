@@ -93,10 +93,16 @@ export class MobileRenderer {
   }
 
   /** Position monde sous le pointeur, murs compris (`null` hors du plateau). */
-  canvasPointToPlane(clientX: number, clientY: number): Vec2 | null {
+  canvasPointToPlane(clientX: number, clientY: number, maze?: MazeData): Vec2 | null {
     const rect = this.canvas.getBoundingClientRect();
-    const { scale, offsetX, offsetY } = this.metrics;
-    if (rect.width <= 0 || scale <= 0) return null;
+    const rawW = Math.floor(rect.width);
+    const rawH = Math.floor(rect.height);
+    if (rawW <= 0 || rawH <= 0) return null;
+    const transform = maze
+      ? computeViewTransform(Math.max(100, rawW), Math.max(100, rawH), maze)
+      : this.metrics;
+    const { scale, offsetX, offsetY } = transform;
+    if (scale <= 0) return null;
     return {
       x: (clientX - rect.left - offsetX) / scale,
       z: (clientY - rect.top - offsetY) / scale,

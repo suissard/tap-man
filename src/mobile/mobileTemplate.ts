@@ -1,12 +1,13 @@
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
 
 export const MOBILE_HELP_TEXT =
-  'Appui long : doigt géant (0,4 s de préavis) · Tap bref : balise (et bruit) · Glisser un mur violet : le déplacer.';
+  'Appui long : doigt géant · Tap bref : balise (et bruit) · Glisser un mur violet : le déplacer · Toucher la porte dorée : saisir le code.';
 
 export interface MobileTemplateOptions {
   roomCode: string;
   simUrl: string;
   desktopSession: boolean;
+  audioLabel: string;
 }
 
 /** Structure HTML de l'interface mobile hôte. */
@@ -37,6 +38,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
             <div class="energy-track"><div class="energy-fill" id="energy-fill"></div></div>
             <span id="energy-text">100%</span>
           </div>
+          <button class="btn btn-small" id="btn-audio" type="button" title="Activer ou couper le son" aria-label="Activer ou couper le son">${options.audioLabel}</button>
           <button class="btn btn-small" id="btn-tuning" type="button" title="Réglages de la partie" aria-label="Réglages de la partie">⚙ Réglages</button>
           <button class="btn btn-small" id="btn-restart" type="button">Rejouer</button>
         </div>
@@ -83,6 +85,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
         </div>
 
         <div class="overlay overlay-fixed hidden" id="tuning-overlay" role="dialog" aria-modal="true" aria-labelledby="tuning-title"></div>
+        <div class="overlay overlay-fixed hidden" id="door-code-overlay" role="dialog" aria-modal="true" aria-labelledby="door-code-title"></div>
       </div>
 
       <div class="mobile-footer">

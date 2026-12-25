@@ -1,8 +1,16 @@
+import {
+  AudioBus,
+  loadMobileAudioEnabled,
+  saveMobileAudioEnabled,
+  type AudioPreferenceStorage,
+  type SoundBus,
+} from '../audio/AudioBus.ts';
 import { PeerSession, type PeerDiagnostics } from '../net/peerSession.ts';
 import {
   SequenceGuard,
   buildHostSnapshot,
   createDamageEvent,
+  createFingerCueEvent,
   createGameOverEvent,
   createHostStatus,
   createPelletEvent,
@@ -36,6 +44,7 @@ import {
   saveTuning,
   slideWall,
   stepSimulation,
+  submitVaultCode,
   type SimEvent,
   type SimState,
   type Tuning,
@@ -45,6 +54,7 @@ import {
   VrInactivityGuard,
   buildModeUrl,
 } from '../sessionPolicy.ts';
+import { DoorCodeModal, isVaultDoorAt } from './DoorCodeModal.ts';
 import { LockScreen } from './LockScreen.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 import { PointerGestureController } from './PointerGestureController.ts';
@@ -62,6 +72,18 @@ function generateCryptoSeed(): number {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
   return (buf[0] ?? 1) >>> 0;
+}
+
+function safeLocalStorage(): AudioPreferenceStorage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatMobileAudioLabel(enabled: boolean): string {
+  return enabled ? 'Son : activé' : 'Son : coupé';
 }
 
 /**
@@ -96,17 +118,20 @@ export class MobileApp {
   private wakeLock: WakeLockSentinel | null = null;
 
   private session!: PeerSession;
+  private readonly audio: SoundBus;
   private readonly renderer: MobileRenderer;
   private readonly gestureController: PointerGestureController;
   private readonly slideGesture: WallSlideGesture;
   private readonly lockScreen: LockScreen;
   private readonly tuningPanel: TuningPanel;
+  private readonly doorCodeModal: DoorCodeModal;
 
   private readonly statusBadgeEl: HTMLElement;
   private readonly statusBannerEl: HTMLElement;
   private readonly statusBannerTextEl: HTMLElement;
   private readonly resumeBtnEl: HTMLButtonElement;
   private readonly retryNetBtnEl: HTMLButtonElement;
+  private readonly audioBtnEl: HTMLButtonElement;
   private readonly levelEl: HTMLElement;
   private readonly effectsEl: HTMLElement;
   private readonly livesEl: HTMLElement;
@@ -123,14 +148,17 @@ export class MobileApp {
   private readonly onVisibilityChangeBound = () => this.handleVisibilityChange();
   private readonly onPageHideBound = () => this.handlePageHide();
   private readonly onWindowBlurBound = () => this.handleWindowBlur();
+  private readonly onUnlockAudioBound = () => this.audio.unlock();
+  private readonly onVaultDoorTapBound = (event: PointerEvent) => this.handleVaultDoorTap(event);
 
-  constructor(root: HTMLElement, desktopSession = false, startLevel = 1) {
+  constructor(root: HTMLElement, desktopSession = false, startLevel = 1, audioBus?: SoundBus) {
     this.root = root;
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
     this.inactivityGuard = new VrInactivityGuard(desktopSession);
     this.runner = new FixedStepRunner(undefined, desktopSession ? DESKTOP_MAX_FRAME_DT : MAX_FRAME_DT);
     this.tuning = loadTuning();
+    this.audio = audioBus ?? new AudioBus(loadMobileAudioEnabled(safeLocalStorage()));
     // Après un rechargement de l'onglet, reprend la même salle et la même partie.
     const saved = loadSavedGame();
     if (saved) {
@@ -152,6 +180,7 @@ export class MobileApp {
       roomCode: this.roomCode,
       simUrl,
       desktopSession: this.desktopSession,
+      audioLabel: formatMobileAudioLabel(this.audio.isEnabled()),
     });
 
     this.statusBadgeEl = this.mustEl('net-badge');
@@ -159,6 +188,7 @@ export class MobileApp {
     this.statusBannerTextEl = this.mustEl('mobile-banner-text');
     this.resumeBtnEl = this.mustEl('btn-resume') as HTMLButtonElement;
     this.retryNetBtnEl = this.mustEl('btn-retry-net') as HTMLButtonElement;
+    this.audioBtnEl = this.mustEl('btn-audio') as HTMLButtonElement;
     this.levelEl = this.mustEl('hud-level');
     this.effectsEl = this.mustEl('hud-effects');
     this.livesEl = this.mustEl('hud-lives');
@@ -183,9 +213,25 @@ export class MobileApp {
         this.sendSnapshotNow();
       },
     );
+    // Avant le doigt géant : toucher la porte verrouillée ouvre la plaque de saisie du code.
+    this.doorCodeModal = new DoorCodeModal({
+      overlayEl: this.mustEl('door-code-overlay'),
+      onSubmit: (input) => {
+        this.audio.unlock();
+        const result = submitVaultCode(this.simState, input);
+        if (result.accepted) {
+          this.dispatchSimEvents(result.events);
+          return true;
+        }
+        this.audio.playDoorError();
+        navigator.vibrate?.([30, 40, 30]);
+        return false;
+      },
+    });
+    this.canvasEl.addEventListener('pointerdown', this.onVaultDoorTapBound);
     // Avant le doigt géant : un geste commencé sur un mur coulissant lui est réservé.
     this.slideGesture = new WallSlideGesture(this.canvasEl, {
-      toPlane: (clientX, clientY) => this.renderer.canvasPointToPlane(clientX, clientY),
+      toPlane: (clientX, clientY) => this.renderer.canvasPointToPlane(clientX, clientY, this.simState.maze),
       getState: () => this.simState,
       onSlide: (index) => {
         if (slideWall(this.simState, index)) navigator.vibrate?.(50);
@@ -197,33 +243,45 @@ export class MobileApp {
       target: this.canvasEl,
       clientToWorld: (clientX, clientY) =>
         this.renderer.canvasPointToWorld(clientX, clientY, this.simState.maze),
-      canStart: () => !this.pausedForBackground && this.simState.status === 'playing',
+      canStart: () =>
+        !this.pausedForBackground &&
+        this.simState.status === 'playing' &&
+        !this.doorCodeModal.isOpen() &&
+        !this.tuningPanel.isOpen(),
       callbacks: {
         onFingerDown: (pt) => {
-          handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
+          this.audio.unlock();
+          const evt = handleFingerCommand(this.simState, { type: 'down', x: pt.x, z: pt.z });
+          if (evt) this.dispatchSimEvents([evt]);
           this.sendSnapshotNow();
         },
         onFingerMove: (pt) => {
-          handleFingerCommand(this.simState, { type: 'move', x: pt.x, z: pt.z });
+          const evt = handleFingerCommand(this.simState, { type: 'move', x: pt.x, z: pt.z });
+          if (evt) this.dispatchSimEvents([evt]);
         },
         onFingerUp: () => {
-          handleFingerCommand(this.simState, {
+          const evt = handleFingerCommand(this.simState, {
             type: 'up',
             x: this.simState.finger.x,
             z: this.simState.finger.z,
           });
+          if (evt) this.dispatchSimEvents([evt]);
           this.sendSnapshotNow();
         },
         onFingerCancel: () => {
-          handleFingerCommand(this.simState, {
+          const evt = handleFingerCommand(this.simState, {
             type: 'cancel',
             x: this.simState.finger.x,
             z: this.simState.finger.z,
           });
+          if (evt) this.dispatchSimEvents([evt]);
           this.sendSnapshotNow();
         },
       },
     });
+
+    this.root.addEventListener('pointerdown', this.onUnlockAudioBound);
+    this.audioBtnEl.addEventListener('click', () => this.toggleAudio());
 
     this.tuningPanel = new TuningPanel({
       overlayEl: this.mustEl('tuning-overlay'),
@@ -271,9 +329,13 @@ export class MobileApp {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.canvasEl.removeEventListener('pointerdown', this.onVaultDoorTapBound);
+    this.root.removeEventListener('pointerdown', this.onUnlockAudioBound);
     this.gestureController.destroy();
     this.slideGesture.destroy();
+    this.doorCodeModal.destroy();
     this.tuningPanel.destroy();
+    this.audio.dispose();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
     window.removeEventListener('blur', this.onWindowBlurBound);
@@ -516,13 +578,40 @@ export class MobileApp {
     this.updateHud();
   }
 
+  private toggleAudio(): void {
+    const nextEnabled = !this.audio.isEnabled();
+    this.audio.unlock();
+    this.audio.setEnabled(nextEnabled);
+    saveMobileAudioEnabled(nextEnabled, safeLocalStorage());
+    this.audioBtnEl.textContent = formatMobileAudioLabel(nextEnabled);
+  }
+
+  private handleVaultDoorTap(event: PointerEvent): void {
+    if (
+      this.pausedForBackground ||
+      this.simState.status !== 'playing' ||
+      isTouchBlocked(this.simState) ||
+      this.doorCodeModal.isOpen() ||
+      this.tuningPanel.isOpen()
+    ) {
+      return;
+    }
+    const point = this.renderer.canvasPointToPlane(event.clientX, event.clientY, this.simState.maze);
+    if (!point || !isVaultDoorAt(this.simState, point)) return;
+    event.stopImmediatePropagation();
+    this.audio.unlock();
+    this.resetGestureState();
+    this.doorCodeModal.open();
+  }
+
   private resetGestureState(): void {
     this.gestureController.reset();
-    handleFingerCommand(this.simState, {
+    const evt = handleFingerCommand(this.simState, {
       type: 'cancel',
       x: this.simState.finger.x,
       z: this.simState.finger.z,
     });
+    if (evt) this.dispatchSimEvents([evt]);
   }
 
   private handleVrPaused(): void {
@@ -570,6 +659,18 @@ export class MobileApp {
             navigator.vibrate?.([150, 60, 150]);
           }
           break;
+        case 'finger_appear':
+          this.audio.playFingerAppear();
+          this.session.sendReliable(
+            createFingerCueEvent({ kind: 'appear', x: evt.x, z: evt.z }),
+          );
+          break;
+        case 'finger_retract':
+          this.audio.playFingerRetract();
+          this.session.sendReliable(
+            createFingerCueEvent({ kind: 'retract', x: evt.x, z: evt.z }),
+          );
+          break;
         case 'finger_shock':
           // Le geste en cours est perdu : il faut reposer le doigt après la décharge.
           this.gestureController.reset();
@@ -588,7 +689,12 @@ export class MobileApp {
           this.sendSnapshotNow();
           break;
         case 'incident_ended':
+          navigator.vibrate?.([60, 40, 60]);
+          this.sendSnapshotNow();
+          break;
         case 'door_opened':
+          if (evt.door === 'vault') this.doorCodeModal.close();
+          this.audio.playDoorUnlock();
           navigator.vibrate?.([60, 40, 60]);
           this.sendSnapshotNow();
           break;
@@ -673,6 +779,7 @@ export class MobileApp {
   /** Nouvelle manche ; `levelStep` vaut 1 pour passer au niveau suivant après une victoire. */
   private restartGame(levelStep = 0): void {
     this.resetGestureState();
+    this.doorCodeModal.close();
     const newSeed = generateCryptoSeed();
     this.roundId += 1;
     const level = Math.min(MAX_LEVEL, this.simState.level + levelStep);
@@ -762,9 +869,10 @@ export class MobileApp {
     if (gadgets.incident) {
       parts.push(`⚠ ${INCIDENT_LABELS[gadgets.incident]} ${Math.ceil(gadgets.incidentRemaining)} s`);
     }
-    // Panne d'écran : le code doit rester caché, il est affiché sur la carte sinon.
-    if (!gadgets.vaultOpen && !isTouchBlocked(this.simState)) {
-      parts.push(`🔒 Code porte : ${gadgets.vaultCode.join('')}`);
+    // État neutre uniquement : le code n'est jamais affiché en clair côté mobile
+    // (le joueur VR le lit en chiffres romains sur la porte).
+    if (maze.gadgets?.vault && !gadgets.vaultOpen && !isTouchBlocked(this.simState)) {
+      parts.push('🔒 Porte verrouillée');
     }
     if (maze.gadgets?.gate && level >= GATE_FROM_LEVEL && gadgets.leverHeld) {
       parts.push('Levier tenu : appuyez sur la dalle !');

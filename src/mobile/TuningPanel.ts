@@ -1,8 +1,10 @@
 import {
   DEFAULT_TUNING,
   MAX_TUNING_FINGER_RADIUS,
+  MAX_TUNING_FINGER_TELEGRAPH,
   MAX_TUNING_LIVES,
   MIN_TUNING_FINGER_RADIUS,
+  MIN_TUNING_FINGER_TELEGRAPH,
   MIN_TUNING_LIVES,
   cloneTuning,
   getSpeedBounds,
@@ -57,6 +59,10 @@ export function formatSpeedValue(value: number, unit: 'm/s' | '×' = 'm/s'): str
   return unit === '×' ? `${formatted}×` : `${formatted} m/s`;
 }
 
+export function formatSecondsValue(value: number): string {
+  return `${value.toFixed(2).replace('.', ',')} s`;
+}
+
 export interface TuningPanelOptions {
   overlayEl: HTMLElement;
   initialTuning: Tuning;
@@ -78,6 +84,8 @@ export class TuningPanel {
   private livesValueEl!: HTMLElement;
   private fingerInput!: HTMLInputElement;
   private fingerValueEl!: HTMLElement;
+  private fingerTelegraphInput!: HTMLInputElement;
+  private fingerTelegraphValueEl!: HTMLElement;
   private walkInput!: HTMLInputElement;
   private walkValueEl!: HTMLElement;
   private readonly ghostInputs = new Map<GhostSpeedKey, HTMLInputElement>();
@@ -200,6 +208,21 @@ export class TuningPanel {
 
             <div class="tuning-row">
               <div class="tuning-row-head">
+                <label for="tuning-finger-telegraph">Délai d’apparition du doigt</label>
+                <output class="tuning-value" id="tuning-finger-telegraph-val" for="tuning-finger-telegraph"></output>
+              </div>
+              <input
+                class="tuning-slider"
+                id="tuning-finger-telegraph"
+                type="range"
+                min="${MIN_TUNING_FINGER_TELEGRAPH}"
+                max="${MAX_TUNING_FINGER_TELEGRAPH}"
+                step="0.01"
+              />
+            </div>
+
+            <div class="tuning-row">
+              <div class="tuning-row-head">
                 <label for="tuning-walk">Vitesse du joueur</label>
                 <output class="tuning-value" id="tuning-walk-val" for="tuning-walk"></output>
               </div>
@@ -231,6 +254,8 @@ export class TuningPanel {
     this.livesValueEl = this.mustEl<HTMLElement>('tuning-lives-val');
     this.fingerInput = this.mustEl<HTMLInputElement>('tuning-finger');
     this.fingerValueEl = this.mustEl<HTMLElement>('tuning-finger-val');
+    this.fingerTelegraphInput = this.mustEl<HTMLInputElement>('tuning-finger-telegraph');
+    this.fingerTelegraphValueEl = this.mustEl<HTMLElement>('tuning-finger-telegraph-val');
     this.walkInput = this.mustEl<HTMLInputElement>('tuning-walk');
     this.walkValueEl = this.mustEl<HTMLElement>('tuning-walk-val');
 
@@ -247,6 +272,8 @@ export class TuningPanel {
     this.livesInput.addEventListener('change', onControlUpdate);
     this.fingerInput.addEventListener('input', onControlUpdate);
     this.fingerInput.addEventListener('change', onControlUpdate);
+    this.fingerTelegraphInput.addEventListener('input', onControlUpdate);
+    this.fingerTelegraphInput.addEventListener('change', onControlUpdate);
     this.walkInput.addEventListener('input', onControlUpdate);
     this.walkInput.addEventListener('change', onControlUpdate);
 
@@ -284,6 +311,7 @@ export class TuningPanel {
     const next = sanitizeTuning({
       lives: Number.parseInt(this.livesInput.value, 10),
       fingerRadius: diameterCmToFingerRadius(Number.parseFloat(this.fingerInput.value)),
+      fingerTelegraphSeconds: Number.parseFloat(this.fingerTelegraphInput.value),
       playerWalkSpeed: Number.parseFloat(this.walkInput.value),
       ghostSpeeds,
     });
@@ -296,6 +324,7 @@ export class TuningPanel {
   private syncControls(): void {
     this.livesInput.value = String(this.tuning.lives);
     this.fingerInput.value = String(fingerRadiusToDiameterCm(this.tuning.fingerRadius));
+    this.fingerTelegraphInput.value = String(this.tuning.fingerTelegraphSeconds);
     this.walkInput.value = String(this.tuning.playerWalkSpeed);
 
     for (const meta of GHOST_SPEED_CONTROLS) {
@@ -311,6 +340,9 @@ export class TuningPanel {
   private syncValueLabels(): void {
     this.livesValueEl.textContent = formatLivesValue(this.tuning.lives);
     this.fingerValueEl.textContent = formatDiameterCm(this.tuning.fingerRadius);
+    this.fingerTelegraphValueEl.textContent = formatSecondsValue(
+      this.tuning.fingerTelegraphSeconds,
+    );
     this.walkValueEl.textContent = formatSpeedValue(this.tuning.playerWalkSpeed, 'm/s');
 
     for (const meta of GHOST_SPEED_CONTROLS) {

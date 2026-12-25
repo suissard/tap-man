@@ -145,10 +145,11 @@ describe('7. UI des réglages côté hôte mobile', () => {
     expect(overlay.querySelector('#tuning-finger-val')?.textContent).toBe(
       `${fingerRadiusToDiameterCm(DEFAULT_TUNING.fingerRadius)} cm`,
     );
+    expect(overlay.querySelector('#tuning-finger-telegraph-val')?.textContent).toBe('0,20 s');
     expect(overlay.querySelector('#tuning-walk-val')?.textContent).toBe('3,80 m/s');
     expect(overlay.querySelector('#tuning-ghost-stalker-val')?.textContent).toBe('2,40 m/s');
     expect(overlay.querySelectorAll('input[type="range"]').length).toBe(
-      3 + GHOST_SPEED_CONTROLS.length,
+      4 + GHOST_SPEED_CONTROLS.length,
     );
 
     // Modifie vies (5), diamètre (300 cm -> rayon 1,5 m), vitesse joueur et Rôdeur.

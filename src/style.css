@@ -816,6 +816,95 @@ input {
   flex: 1;
 }
 
+/* --- Plaque de saisie du code de la salle forte (mobile) --- */
+.door-code-modal {
+  width: min(360px, 100%);
+  gap: 0.75rem;
+}
+
+.door-code-hint {
+  font-size: 0.86rem;
+}
+
+.door-code-slots {
+  display: flex;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+.door-code-slot {
+  width: 3rem;
+  height: 3.4rem;
+  display: grid;
+  place-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.75rem;
+  font-weight: 800;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: #080c18;
+  color: var(--muted);
+}
+
+.door-code-slot.filled {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
+.door-code-error {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.6);
+  color: #fda4af;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.door-code-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  touch-action: manipulation;
+}
+
+.door-code-key {
+  min-height: 3.35rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.06s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.door-code-key:hover {
+  border-color: var(--accent);
+  background: #24335d;
+}
+
+.door-code-key:active {
+  transform: scale(0.96);
+  background: #1e3a8a;
+}
+
+.door-code-key-fn {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.door-code-actions {
+  margin-top: 0.15rem;
+}
+
+.door-code-actions .btn {
+  flex: 1;
+}
+
 @media (max-width: 440px) {
   .hud-bar {
     padding: 0.45rem 0.6rem;
