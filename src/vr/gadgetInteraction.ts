@@ -28,11 +28,34 @@ const SEND_INTERVAL = 0.12;
 /** Simulateur : tours de manivelle par seconde avec E maintenu. */
 const SIM_CRANK_TURNS_PER_SEC = 1;
 
-/** Main suivie, en repère monde. */
+/** Main suivie, en repère monde (manette ou suivi des mains). */
 export interface WorldHand extends Vec2 {
   hand: XRHandedness;
   y: number;
+  /** Prise active (`squeeze` sur manette ou poing fermé en suivi des mains). */
   grip: boolean;
+  /** Alias optionnel exposé par `HandPose`. */
+  grab?: boolean;
+}
+
+/** Source unique de lecture de l'état de prise d'une main (manette ou suivi des mains). */
+export function isHandGrabbing(hand: Pick<WorldHand, 'grip' | 'grab'>): boolean {
+  return Boolean(hand.grip || hand.grab);
+}
+
+/**
+ * Point d'entrée unique de l'action de prise d'objet tenu (`heldItem`).
+ * Alimenté indifféremment par `squeeze` (manette), poing fermé (suivi des mains)
+ * ou touche `E` (simulateur), sauf si la prise vient d'être consommée par un mécanisme au contact.
+ */
+export function dispatchGrabUseAction(
+  useItemPressed: boolean,
+  useConsumedByGadget: boolean,
+  onUseHeldItem: () => void,
+): boolean {
+  if (!useItemPressed || useConsumedByGadget) return false;
+  onUseHeldItem();
+  return true;
 }
 
 export interface GadgetInteractionInput {
@@ -207,8 +230,9 @@ export class GadgetInteraction {
     result.focus = near[0]?.device ?? result.focus;
 
     for (const hand of input.hands) {
-      const pressed = hand.grip && !this.gripDown.get(hand.hand);
-      this.gripDown.set(hand.hand, hand.grip);
+      const grabbing = isHandGrabbing(hand);
+      const pressed = grabbing && !this.gripDown.get(hand.hand);
+      this.gripDown.set(hand.hand, grabbing);
       if (!pressed || this.grab) continue;
       const target = near.find((t) => distance(hand, t) <= GRAB_RADIUS);
       if (!target) continue;
@@ -220,7 +244,7 @@ export class GadgetInteraction {
     if (!grab) return null;
     const hand = input.hands.find((h) => h.hand === grab.hand);
     const target = near.find((t) => t.device === grab.device);
-    if (!hand?.grip || !target || distance(hand, target) > RELEASE_RADIUS) {
+    if (!hand || !isHandGrabbing(hand) || !target || distance(hand, target) > RELEASE_RADIUS) {
       this.grab = null;
       return null;
     }

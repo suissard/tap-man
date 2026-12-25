@@ -10,6 +10,8 @@ export interface VrDomOptions {
   comfortLabel: string;
   audioLabel: string;
   seatedLabel: string;
+  handsLabel: string;
+  handLocoLabel: string;
 }
 
 export interface VrDomHudInput {
@@ -36,6 +38,8 @@ export class VrDom {
   readonly comfortBtnEl: HTMLButtonElement;
   readonly audioBtnEl: HTMLButtonElement;
   readonly seatedBtnEl: HTMLButtonElement;
+  readonly handsBtnEl: HTMLButtonElement;
+  readonly handLocoBtnEl: HTMLButtonElement;
   readonly recenterBtnEl: HTMLButtonElement;
   readonly calibrateBtnEl: HTMLButtonElement;
   readonly readyEnterBtnEl: HTMLButtonElement;
@@ -76,7 +80,7 @@ export class VrDom {
     const hintText =
       options.mode === 'sim'
         ? 'WASD / ZQSD : déplacer · Souris (ou ←/→) : regarder · Clic / F : tirer · C : accroupir · E : objet · K : calibrer · R : recentrer · M : mode assis · V : confort · N : son · H : HUD 3D'
-        : 'Joystick : déplacer · Stick droit : snap-turn · Clic stick : recentrer · Baissez la tête (≤ 70 %) : accroupir · Gâchette : démarrer / tirer · Grip : objet · A/X : confort · B/Y : calibrer';
+        : 'Manettes : stick déplacer / snap-turn · gâchette tirer · grip agripper · A/X confort · B/Y calibrer | Mains : pincement gauche avancer · pincement droit tirer · poing agripper';
 
     root.innerHTML = `
       <div class="${shellClass}">
@@ -102,6 +106,8 @@ export class VrDom {
             <button class="btn btn-small" id="btn-comfort" type="button">${options.comfortLabel}</button>
             <button class="btn btn-small" id="btn-audio" type="button">${options.audioLabel}</button>
             <button class="btn btn-small" id="btn-seated" type="button">${options.seatedLabel}</button>
+            <button class="btn btn-small" id="btn-hands" type="button">${options.handsLabel}</button>
+            <button class="btn btn-small" id="btn-hand-loco" type="button">${options.handLocoLabel}</button>
             <button class="btn btn-small" id="btn-recenter" type="button">Recentrer</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
@@ -187,6 +193,8 @@ export class VrDom {
     this.comfortBtnEl = this.must<HTMLButtonElement>('#btn-comfort');
     this.audioBtnEl = this.must<HTMLButtonElement>('#btn-audio');
     this.seatedBtnEl = this.must<HTMLButtonElement>('#btn-seated');
+    this.handsBtnEl = this.must<HTMLButtonElement>('#btn-hands');
+    this.handLocoBtnEl = this.must<HTMLButtonElement>('#btn-hand-loco');
     this.recenterBtnEl = this.must<HTMLButtonElement>('#btn-recenter');
     this.calibrateBtnEl = this.must<HTMLButtonElement>('#btn-calibrate');
     this.vignetteEl = this.must('#vr-vignette');

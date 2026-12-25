@@ -47,7 +47,17 @@ import {
   type ComfortLevel,
   type KeyValueStorage,
 } from './comfort.ts';
-import { GadgetInteraction, type GadgetInteractionResult } from './gadgetInteraction.ts';
+import {
+  GadgetInteraction,
+  dispatchGrabUseAction,
+  type GadgetInteractionResult,
+} from './gadgetInteraction.ts';
+import {
+  loadHandLocomotionEnabled,
+  loadHandsVisible,
+  saveHandLocomotionEnabled,
+  saveHandsVisible,
+} from './handTracking.ts';
 import {
   applyAuthoritativeWelcome,
   applyDamageEvent,
@@ -66,6 +76,7 @@ import {
 import {
   SimInputAdapter,
   WebXrInputAdapter,
+  type HandPose,
   type VrInputFrame,
   type VrInputSource,
 } from './input.ts';
@@ -137,12 +148,22 @@ function safeGetLocalStorage(): KeyValueStorage | null {
   }
 }
 
+const EMPTY_HANDS: readonly HandPose[] = [];
+
 function formatAudioLabel(enabled: boolean): string {
   return enabled ? 'Son : activé' : 'Son : coupé';
 }
 
 function formatSeatedLabel(seated: boolean): string {
   return seated ? 'Mode : Assis' : 'Mode : Debout';
+}
+
+function formatHandsLabel(visible: boolean): string {
+  return visible ? 'Mains : visibles' : 'Mains : masquées';
+}
+
+function formatHandLocoLabel(enabled: boolean): string {
+  return enabled ? 'Pincement : avance' : 'Pincement : fixe';
 }
 
 /** Résumé « objet tenu · effets actifs » du HUD, à la seconde près. */
@@ -201,6 +222,8 @@ export class VrApp {
   private calibration: CalibrationCountdown | null = null;
   private lastInput: VrInputFrame | null = null;
   private seatedMode: boolean;
+  private handsVisible: boolean;
+  private handLocomotionEnabled: boolean;
   private seatedHeight = DEFAULT_SEATED_HEIGHT_M;
   private roomScale: RoomScaleState = createRoomScaleState();
   /** Axe du couloir de départ, cible du recentrage. */
@@ -250,9 +273,12 @@ export class VrApp {
     this.mode = mode;
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
-    this.comfortLevel = loadComfortLevel(safeGetLocalStorage());
-    this.seatedMode = loadSeatedMode(safeGetLocalStorage());
-    this.audio = new SpatialAudio(loadAudioEnabled(safeGetLocalStorage()));
+    const storage = safeGetLocalStorage();
+    this.comfortLevel = loadComfortLevel(storage);
+    this.seatedMode = loadSeatedMode(storage);
+    this.handsVisible = loadHandsVisible(storage);
+    this.handLocomotionEnabled = loadHandLocomotionEnabled(storage);
+    this.audio = new SpatialAudio(loadAudioEnabled(storage));
 
     this.dom = new VrDom(root, {
       mode,
@@ -261,12 +287,16 @@ export class VrApp {
       comfortLabel: formatComfortLabel(this.comfortLevel),
       audioLabel: formatAudioLabel(this.audio.isEnabled()),
       seatedLabel: formatSeatedLabel(this.seatedMode),
+      handsLabel: formatHandsLabel(this.handsVisible),
+      handLocoLabel: formatHandLocoLabel(this.handLocomotionEnabled),
     });
     this.sceneView = new VrScene(this.dom.canvasHostEl);
+    this.sceneView.setHandsVisible?.(this.handsVisible);
     this.input =
       mode === 'sim'
         ? new SimInputAdapter(this.sceneView.renderer.domElement)
         : new WebXrInputAdapter(this.sceneView.renderer);
+    this.input.setHandLocomotionEnabled?.(this.handLocomotionEnabled);
 
     const { dom } = this;
     // Les navigateurs n'autorisent le son qu'après un geste de l'utilisateur.
@@ -281,6 +311,8 @@ export class VrApp {
     dom.comfortBtnEl.addEventListener('click', () => this.cycleComfortLevel());
     dom.audioBtnEl.addEventListener('click', () => this.toggleAudio());
     dom.seatedBtnEl.addEventListener('click', () => this.toggleSeatedMode());
+    dom.handsBtnEl.addEventListener('click', () => this.toggleHandsVisible());
+    dom.handLocoBtnEl.addEventListener('click', () => this.toggleHandLocomotion());
     dom.recenterBtnEl.addEventListener('click', () => this.recenterView(this.lastInput));
     dom.calibrateBtnEl.addEventListener('click', () => this.recalibrateInGame());
     dom.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
@@ -343,7 +375,7 @@ export class VrApp {
       const xrSession = await navigator.xr.requestSession('immersive-vr', {
         // Indispensable : sans elle, la hauteur du casque (accroupissement) est inconnue.
         requiredFeatures: ['local-floor'],
-        optionalFeatures: ['bounded-floor'],
+        optionalFeatures: ['bounded-floor', 'hand-tracking'],
       });
       await this.sceneView.renderer.xr.setSession(xrSession);
       this.detachXrSessionListeners();
@@ -757,6 +789,20 @@ export class VrApp {
     this.updateHud();
   }
 
+  private toggleHandsVisible(): void {
+    this.handsVisible = !this.handsVisible;
+    saveHandsVisible(this.handsVisible, safeGetLocalStorage());
+    this.sceneView.setHandsVisible?.(this.handsVisible);
+    this.dom.handsBtnEl.textContent = formatHandsLabel(this.handsVisible);
+  }
+
+  private toggleHandLocomotion(): void {
+    this.handLocomotionEnabled = !this.handLocomotionEnabled;
+    saveHandLocomotionEnabled(this.handLocomotionEnabled, safeGetLocalStorage());
+    this.input.setHandLocomotionEnabled?.(this.handLocomotionEnabled);
+    this.dom.handLocoBtnEl.textContent = formatHandLocoLabel(this.handLocomotionEnabled);
+  }
+
   /** Démarre ou reprend la partie si elle attend le joueur VR. */
   private confirmStart(): void {
     const status = this.hudState.snapshot?.status;
@@ -943,6 +989,7 @@ export class VrApp {
     if (this.maze && this.player) {
       this.stepLocalPlayer(input, this.player, this.maze, dt, safeNowMs);
     }
+    this.sceneView.updateHands?.(input.hands ?? EMPTY_HANDS, dt);
     this.updateLaser(input, fire, dt);
     this.updateOverlays(input, dt, safeNowMs);
     this.sceneView.render();
@@ -962,7 +1009,7 @@ export class VrApp {
       }
     } else {
       if (input.triggerPressed) this.confirmStart();
-      if (input.useItemPressed && !useConsumed) this.useHeldItem();
+      dispatchGrabUseAction(input.useItemPressed, useConsumed, () => this.useHeldItem());
       if (input.calibratePressed) this.recalibrateInGame();
     }
     if (input.toggleSeatedPressed) this.toggleSeatedMode();
