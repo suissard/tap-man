@@ -138,6 +138,7 @@ describe('7. UI des réglages côté hôte mobile', () => {
 
     const livesInput = mustQuery<HTMLInputElement>(overlay, '#tuning-lives');
     const fingerInput = mustQuery<HTMLInputElement>(overlay, '#tuning-finger');
+    const telegraphInput = mustQuery<HTMLInputElement>(overlay, '#tuning-finger-telegraph');
     const walkInput = mustQuery<HTMLInputElement>(overlay, '#tuning-walk');
     const stalkerInput = mustQuery<HTMLInputElement>(overlay, '#tuning-ghost-stalker');
 
@@ -157,6 +158,8 @@ describe('7. UI des réglages côté hôte mobile', () => {
     livesInput.dispatchEvent(new Event('input', { bubbles: true }));
     fingerInput.value = '300';
     fingerInput.dispatchEvent(new Event('input', { bubbles: true }));
+    telegraphInput.value = '0.75';
+    telegraphInput.dispatchEvent(new Event('input', { bubbles: true }));
     walkInput.value = '5.5';
     walkInput.dispatchEvent(new Event('input', { bubbles: true }));
     stalkerInput.value = '4.8';
@@ -164,6 +167,7 @@ describe('7. UI des réglages côté hôte mobile', () => {
 
     expect(overlay.querySelector('#tuning-lives-val')?.textContent).toBe('5 vies');
     expect(overlay.querySelector('#tuning-finger-val')?.textContent).toBe('300 cm');
+    expect(overlay.querySelector('#tuning-finger-telegraph-val')?.textContent).toBe('0,75 s');
     expect(overlay.querySelector('#tuning-walk-val')?.textContent).toBe('5,50 m/s');
     expect(overlay.querySelector('#tuning-ghost-stalker-val')?.textContent).toBe('4,80 m/s');
 
@@ -171,6 +175,7 @@ describe('7. UI des réglages côté hôte mobile', () => {
     if (!latest) throw new Error('Aucun événement onChange');
     expect(latest.lives).toBe(5);
     expect(latest.fingerRadius).toBeCloseTo(1.5, 5);
+    expect(latest.fingerTelegraphSeconds).toBeCloseTo(0.75, 5);
     expect(latest.playerWalkSpeed).toBeCloseTo(5.5, 5);
     expect(latest.ghostSpeeds.stalker).toBeCloseTo(4.8, 5);
 
@@ -185,6 +190,7 @@ describe('7. UI des réglages côté hôte mobile', () => {
     expect(fingerInput.value).toBe('180');
     expect(overlay.querySelector('#tuning-lives-val')?.textContent).toBe('3 vies');
     expect(overlay.querySelector('#tuning-finger-val')?.textContent).toBe('180 cm');
+    expect(overlay.querySelector('#tuning-finger-telegraph-val')?.textContent).toBe('0,20 s');
     expect(overlay.querySelector('#tuning-ghost-stalker-val')?.textContent).toBe('2,40 m/s');
 
     panel.destroy();

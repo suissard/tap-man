@@ -10,6 +10,7 @@ import {
   buildHostSnapshot,
   createDamageEvent,
   createExitEvent,
+  createFingerCueEvent,
   createFingerEvent,
   createGameOverEvent,
   createHostStatus,
@@ -224,6 +225,16 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
       createFingerEvent({
         cmd: 'down',
         phase: 'telegraph',
+        x: 5,
+        z: 7,
+      }),
+      createFingerCueEvent({
+        kind: 'appear',
+        x: 5,
+        z: 7,
+      }),
+      createFingerCueEvent({
+        kind: 'retract',
         x: 5,
         z: 7,
       }),

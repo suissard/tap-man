@@ -7,7 +7,7 @@ import {
   type HostSnapshotPacket,
 } from '../src/net/protocol.ts';
 import * as C from '../src/sim/constants.ts';
-import { createSimState, markVrConnected, markVrReady, stepSimulation } from '../src/sim/engine.ts';
+import { createSimState, handleFingerCommand, markVrConnected, markVrReady, stepSimulation } from '../src/sim/engine.ts';
 import { getFingerRadius } from '../src/sim/finger.ts';
 import { stepGhosts } from '../src/sim/ghosts.ts';
 import { gridToWorld } from '../src/sim/maze.ts';
@@ -17,8 +17,10 @@ import {
   DEFAULT_TUNING,
   GHOST_SPEED_KEYS,
   MAX_TUNING_FINGER_RADIUS,
+  MAX_TUNING_FINGER_TELEGRAPH,
   MAX_TUNING_LIVES,
   MIN_TUNING_FINGER_RADIUS,
+  MIN_TUNING_FINGER_TELEGRAPH,
   MIN_TUNING_LIVES,
   TUNING_STORAGE_KEY,
   cloneTuning,
@@ -176,12 +178,19 @@ describe('2. sanitizeTuning — robustesse, bornes et absence d’exception', ()
     const partial = sanitizeTuning({
       lives: 4.6,
       fingerRadius: 0.2,
+      fingerTelegraphSeconds: 2.5,
       ghostSpeeds: { stalker: 4.8 },
     });
     expect(partial.lives).toBe(MAX_TUNING_LIVES);
     expect(partial.fingerRadius).toBe(MIN_TUNING_FINGER_RADIUS);
+    expect(partial.fingerTelegraphSeconds).toBe(MAX_TUNING_FINGER_TELEGRAPH);
     expect(partial.ghostSpeeds.stalker).toBe(4.8);
     expect(partial.playerWalkSpeed).toBe(DEFAULT_TUNING.playerWalkSpeed);
+
+    expect(sanitizeTuning({ fingerTelegraphSeconds: 0.001 }).fingerTelegraphSeconds).toBe(
+      MIN_TUNING_FINGER_TELEGRAPH,
+    );
+    expect(sanitizeTuning({ fingerTelegraphSeconds: Number.NaN }).fingerTelegraphSeconds).toBe(0.2);
   });
 });
 
@@ -341,6 +350,42 @@ describe('4. Le moteur respecte les réglages (vies, rayon du doigt, vitesse jou
     const verdict = gate.submit(gateState, { ...pose0, x: pose0.x - 7.0 }, 0, 2000);
     expect(verdict).toBe('accepted');
   });
+
+  it('respecte fingerTelegraphSeconds de manière déterministe (1,0 s lent vs 0,05 s quasi immédiat)', () => {
+    const slow = makeControlledState({
+      ...cloneTuning(DEFAULT_TUNING),
+      fingerTelegraphSeconds: 1.0,
+    });
+    const fast = makeControlledState({
+      ...cloneTuning(DEFAULT_TUNING),
+      fingerTelegraphSeconds: 0.05,
+    });
+
+    handleFingerCommand(slow, { type: 'down', x: slow.player.x, z: slow.player.z });
+    handleFingerCommand(fast, { type: 'down', x: fast.player.x, z: fast.player.z });
+
+    // Après 0,05 s (3 pas à 60 Hz = 0,05 s exact) : fast est actif, slow reste en préavis.
+    for (let i = 0; i < 3; i += 1) {
+      stepSimulation(slow, 1 / 60);
+      stepSimulation(fast, 1 / 60);
+    }
+    expect(fast.finger.phase).toBe('active');
+    expect(slow.finger.phase).toBe('telegraph');
+
+    // Jusqu'à 0,95 s (54 pas supplémentaires, total 57/60 = 0,95 s) : slow toujours en préavis.
+    for (let i = 0; i < 54; i += 1) {
+      stepSimulation(slow, 1 / 60);
+    }
+    expect(slow.finger.phase).toBe('telegraph');
+
+    // À 1,0 s (3 pas de plus = 60/60 = 1,0 s) : slow devient actif.
+    const eventsAtOneSec = [];
+    for (let i = 0; i < 3; i += 1) {
+      eventsAtOneSec.push(...stepSimulation(slow, 1 / 60));
+    }
+    expect(slow.finger.phase).toBe('active');
+    expect(eventsAtOneSec.filter((e) => e.type === 'finger_appear')).toHaveLength(1);
+  });
 });
 
 describe('5. Vitesses des fantômes — mesure déterministe', () => {
@@ -428,6 +473,10 @@ describe('6. Snapshot réseau et HUD casque', () => {
     const badPacket = { ...packet, tuning: { ...custom, lives: 99 } };
     expect(
       decodeProtocolMessage(new TextEncoder().encode(JSON.stringify(badPacket))),
+    ).toBeNull();
+    const badTelegraph = { ...packet, tuning: { ...custom, fingerTelegraphSeconds: 5 } };
+    expect(
+      decodeProtocolMessage(new TextEncoder().encode(JSON.stringify(badTelegraph))),
     ).toBeNull();
     const missingTuning = { ...packet } as Record<string, unknown>;
     delete missingTuning.tuning;
