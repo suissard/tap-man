@@ -3,13 +3,27 @@ import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constan
 import { isHeadsetResting } from '../sim/crouch.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 import type { ControllerAim } from './aim.ts';
+import {
+  createInitialHandGestureState,
+  evaluateHandJoints,
+  type HandGestureState,
+} from './handTracking.ts';
+
+export type HandInputKind = 'controller' | 'hand';
 
 export interface HandPose {
   hand: XRHandedness;
   x: number;
   y: number;
   z: number;
+  /** Vrai quand la main agrippe (`squeeze` sur manette, poing en suivi des mains). */
   grip: boolean;
+  /** Alias explicite de la prise (identique à `grip`). */
+  grab?: boolean;
+  /** Pincement pouce/index (suivi des mains ; `false` sur manette). */
+  pinch?: boolean;
+  /** Famille de la source XR ayant produit cette pose. */
+  sourceKind?: HandInputKind;
 }
 
 export interface VrInputFrame {
@@ -69,6 +83,8 @@ export interface VrInputSource {
   ): VrInputFrame;
   setStandingHeight(height: number): void;
   setYaw?(yaw: number): void;
+  /** Active ou désactive la locomotion par pincement en suivi des mains (sans effet hors WebXR). */
+  setHandLocomotionEnabled?(enabled: boolean): void;
   /** Retour haptique (sans effet hors manettes VR). */
   pulse(intensity: number, durationMs: number): void;
   dispose(): void;
@@ -310,10 +326,11 @@ const SNAP_TURN_ACTIVATE = 0.7;
 const SNAP_TURN_RELEASE = 0.3;
 
 /**
- * Adaptateur WebXR natif pour casque VR (Meta Quest Browser, etc.).
- * Lit la hauteur réelle du casque (`camera.position.y`), le yaw, les joysticks
- * (translation + snap-turn ±30° sur manette droite si présente), les boutons et la visée de la manette armée.
- * Le fusil est dans la main droite ; presser l'autre gâchette le change de main sans tirer.
+ * Adaptateur WebXR natif pour casque VR conforme au standard WebXR (manettes et suivi des mains).
+ * Traite trois familles de `XRInputSource` sans détection de casque :
+ * - manette (`source.gamepad`) : gâchette, squeeze/prise, joysticks (translation + snap-turn ±30°) ;
+ * - suivi des mains (`source.hand`) : pincement avec hystérésis, prise (poing), locomotion main gauche ;
+ * - source inconnue : ignorée proprement sans interrompre la boucle.
  */
 export class WebXrInputAdapter implements VrInputSource {
   readonly mode = 'vr' as const;
@@ -321,8 +338,12 @@ export class WebXrInputAdapter implements VrInputSource {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
   private readonly quatScratch = new THREE.Quaternion();
+  private readonly controllersScratch: XRInputSource[] = [];
+  private readonly handSourcesScratch: XRInputSource[] = [];
   private readonly triggerDownByHand = new Map<XRHandedness, boolean>();
+  private readonly handGestureByHand = new Map<XRHandedness, HandGestureState>();
   private gunHand: XRHandedness = 'right';
+  private handLocomotionEnabled = true;
   private lastItemDown = false;
   private lastCalibrateDown = false;
   private lastComfortDown = false;
@@ -340,6 +361,14 @@ export class WebXrInputAdapter implements VrInputSource {
     this.standingHeight = Math.max(0.8, Math.min(2.4, height));
   }
 
+  setHandLocomotionEnabled(enabled: boolean): void {
+    this.handLocomotionEnabled = enabled;
+  }
+
+  isHandLocomotionEnabled(): boolean {
+    return this.handLocomotionEnabled;
+  }
+
   sample(
     _dt: number,
     standingHeight: number,
@@ -349,6 +378,7 @@ export class WebXrInputAdapter implements VrInputSource {
     this.standingHeight = standingHeight;
     const session = this.renderer.xr.getSession();
     if (!session) {
+      this.handGestureByHand.clear();
       return {
         moveForward: 0,
         moveRight: 0,
@@ -418,6 +448,7 @@ export class WebXrInputAdapter implements VrInputSource {
     let snapTurnDelta = 0;
     let rightStickX = 0;
     let hasLeftGamepad = false;
+    let hasRightSource = false;
     let triggerPressed = false;
     let firePressed = false;
     let itemDown = false;
@@ -426,19 +457,34 @@ export class WebXrInputAdapter implements VrInputSource {
     let recenterDown = false;
     const deadzone = 0.15;
 
+    const controllers = this.controllersScratch;
+    const handSources = this.handSourcesScratch;
+    controllers.length = 0;
+    handSources.length = 0;
+
     for (const source of session.inputSources) {
-      if (source.handedness === 'left' && source.gamepad) {
-        hasLeftGamepad = true;
-        break;
+      if (source.gamepad) {
+        controllers.push(source);
+        if (source.handedness === 'left') hasLeftGamepad = true;
+        if (source.handedness === 'right') hasRightSource = true;
+      } else if (source.hand) {
+        handSources.push(source);
+        if (source.handedness === 'right') hasRightSource = true;
       }
+      // Toute autre source (ni gamepad ni hand) est ignorée proprement.
     }
 
-    const armed = [...session.inputSources].filter((source) => source.gamepad);
-    // Une seule manette allumée : elle porte forcément le fusil.
-    const onlyHand = armed.length === 1 ? armed[0]?.handedness : undefined;
-    if (onlyHand) this.gunHand = onlyHand;
+    // Une seule source active (manette ou main) : elle porte forcément la visée.
+    const totalSources = controllers.length + handSources.length;
+    if (totalSources === 1) {
+      const onlyHand = controllers[0]?.handedness ?? handSources[0]?.handedness;
+      if (onlyHand && onlyHand !== 'none') this.gunHand = onlyHand;
+    }
 
-    for (const source of armed) {
+    const hands: HandPose[] = [];
+
+    // 1. Famille manettes (`source.gamepad`) — comportement identique à l'existant.
+    for (const source of controllers) {
       const gp = source.gamepad;
       if (!gp) continue;
       const hand = source.handedness;
@@ -449,7 +495,9 @@ export class WebXrInputAdapter implements VrInputSource {
         else this.gunHand = hand;
       }
       this.triggerDownByHand.set(hand, triggerDown);
-      if (gp.buttons[1]?.pressed) itemDown = true;
+
+      const squeeze = gp.buttons[1]?.pressed ?? false;
+      if (squeeze) itemDown = true;
       if (gp.buttons[4]?.pressed) comfortDown = true;
       if (gp.buttons[5]?.pressed) calibrateDown = true;
       if (gp.buttons[3]?.pressed) recenterDown = true;
@@ -460,14 +508,29 @@ export class WebXrInputAdapter implements VrInputSource {
 
       if (hasLeftGamepad && source.handedness === 'right') {
         rightStickX = axX;
-        continue;
+      } else {
+        if (Math.abs(axX) > deadzone && Math.abs(axX) >= Math.abs(moveRight)) {
+          moveRight = axX;
+        }
+        if (Math.abs(axY) > deadzone && Math.abs(axY) >= Math.abs(moveForward)) {
+          moveForward = -axY;
+        }
       }
 
-      if (Math.abs(axX) > deadzone && Math.abs(axX) >= Math.abs(moveRight)) {
-        moveRight = axX;
-      }
-      if (Math.abs(axY) > deadzone && Math.abs(axY) >= Math.abs(moveForward)) {
-        moveForward = -axY;
+      const space = source.gripSpace ?? source.targetRaySpace;
+      const pose = space && frame && refSpace ? frame.getPose?.(space, refSpace) : null;
+      if (pose) {
+        const { x, y, z } = pose.transform.position;
+        hands.push({
+          hand,
+          x,
+          y,
+          z,
+          grip: squeeze,
+          grab: squeeze,
+          pinch: false,
+          sourceKind: 'controller',
+        });
       }
     }
 
@@ -482,18 +545,76 @@ export class WebXrInputAdapter implements VrInputSource {
       this.snapTurnArmed = true;
     }
 
-    const gunSource = armed.find((source) => source.handedness === this.gunHand);
-    const aim = gunSource && frame && refSpace ? this.readAim(gunSource, frame, refSpace) : null;
+    // 2. Famille suivi des mains (`source.hand`) — géométrie des articulations WebXR.
+    for (const source of handSources) {
+      const xrHand = source.hand;
+      if (!xrHand) continue;
+      const hand = source.handedness;
+      const prevState = this.handGestureByHand.get(hand) ?? createInitialHandGestureState();
+      const jointSample = evaluateHandJoints(xrHand, frame, refSpace, prevState);
+      this.handGestureByHand.set(hand, jointSample.state);
 
-    const hands: HandPose[] = [];
-    for (const source of armed) {
-      const space = source.gripSpace ?? source.targetRaySpace;
-      const pose = space && frame && refSpace ? frame.getPose?.(space, refSpace) : null;
-      if (!pose) continue;
-      const { x, y, z } = pose.transform.position;
-      const grip = source.gamepad?.buttons[1]?.pressed ?? false;
-      hands.push({ hand: source.handedness, x, y, z, grip });
+      const pinchRising = jointSample.pinch && !prevState.pinching;
+      if (jointSample.grab) itemDown = true;
+
+      if (hand === 'left') {
+        // Locomotion sans manette : pincement main gauche maintenu = avance dans la direction du regard.
+        if (
+          this.handLocomotionEnabled &&
+          jointSample.pinch &&
+          moveForward === 0 &&
+          moveRight === 0
+        ) {
+          moveForward = 1;
+        }
+        if (pinchRising && !hasRightSource) {
+          triggerPressed = true;
+        }
+      } else if (pinchRising) {
+        triggerPressed = true;
+        if (hand === this.gunHand || controllers.length === 0) {
+          this.gunHand = hand;
+          firePressed = true;
+        } else {
+          this.gunHand = hand;
+        }
+      }
+
+      let pos = jointSample.position;
+      if (!pos && source.targetRaySpace && frame && refSpace) {
+        const rayPose = frame.getPose?.(source.targetRaySpace, refSpace);
+        if (rayPose) {
+          const p = rayPose.transform.position;
+          pos = { x: p.x, y: p.y, z: p.z };
+        }
+      }
+      if (pos) {
+        hands.push({
+          hand,
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          grip: jointSample.grab,
+          grab: jointSample.grab,
+          pinch: jointSample.pinch,
+          sourceKind: 'hand',
+        });
+      }
     }
+
+    // Nettoie l'état d'hystérésis des mains disparues de la session.
+    if (this.handGestureByHand.size > 0) {
+      for (const trackedHand of this.handGestureByHand.keys()) {
+        if (!handSources.some((source) => source.handedness === trackedHand)) {
+          this.handGestureByHand.delete(trackedHand);
+        }
+      }
+    }
+
+    const gunSource =
+      controllers.find((source) => source.handedness === this.gunHand) ??
+      handSources.find((source) => source.handedness === this.gunHand);
+    const aim = gunSource && frame && refSpace ? this.readAim(gunSource, frame, refSpace) : null;
 
     const useItemPressed = itemDown && !this.lastItemDown;
     this.lastItemDown = itemDown;
