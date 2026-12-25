@@ -108,7 +108,10 @@ Propriétés garanties par les tests :
 
 - **Dans le casque :** front montant sur les boutons `A/X` (`buttons[4]`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
 - **Hors casque / simulateur bureau (`?mode=sim`) :** touche `V` (confort), bouton `#btn-comfort` dans la barre `.vr-hud`, et touche `H` pour prévisualiser le panneau HUD 3D dans la scène.
-- **Persistance :** clé `localStorage` `tapman.vr.comfortLevel`, lue/écrite avec protection `try/catch`. Cette donnée reste strictement locale : elle n'entre jamais dans la seed, le RNG, la simulation ni le protocole réseau.
+- **Suivi des mains et représentation 3D (`src/vr/XrHands.ts`, `src/vr/handTracking.ts`) :**
+  - Les modèles de mains (`XRHandModelFactory` sur `handSpace`, et main générique low-poly 72 triangles sur `gripSpace` pour les manettes) conservent `renderOrder: 0` et `depthTest: true` : ils ne masquent donc jamais `XrHudOverlay` (`1000`, `depthTest: false`) ni `XrPromptPanel` (`1001`, `depthTest: false`).
+  - Deux préférences locales complémentaires sont exposées dans la barre `.vr-hud` : `#btn-hands` (`tapman.vr.handsVisible`, affiche/masque les mains VR) et `#btn-hand-loco` (`tapman.vr.handLocomotion`, active/coupe l'avance par pincement main gauche en suivi des mains).
+- **Persistance :** clés `localStorage` `tapman.vr.comfortLevel`, `tapman.vr.handsVisible` et `tapman.vr.handLocomotion`, lues/écrites avec protection `try/catch`. Ces données restent strictement locales : elles n'entrent jamais dans la seed, le RNG, la simulation ni le protocole réseau.
 
 ---
 
