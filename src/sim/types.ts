@@ -93,6 +93,12 @@ export interface GadgetsPublicState {
 
 export interface GadgetsState extends GadgetsPublicState {
   vaultCode: number[];
+  /** Vrai uniquement juste après un téléporteur vers l'intérieur de la salle forte fermée. */
+  vaultTeleportRescue: boolean;
+  /** Nombre total de tentatives de code saisies sur l'hôte mobile. */
+  vaultUnlockedAttempts: number;
+  /** Vrai si la dernière tentative de code sur l'hôte mobile a échoué. */
+  vaultCodeError: boolean;
   leverRemaining: number;
   sliderCooldown: number;
   crankBudget: number;

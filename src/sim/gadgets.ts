@@ -20,8 +20,8 @@ import {
   SLIDER_COOLDOWN_SECONDS,
   SLIDER_ENERGY_COST,
   VAULT_BONUS_SECONDS,
-  VAULT_CODE_LENGTH,
 } from './constants.ts';
+import { checkDoorCode, deriveVaultCode } from './doorCode.ts';
 import { BONUS_KINDS } from './extras.ts';
 import { addFingerEnergy, getFingerRadius } from './finger.ts';
 import { applyGadgetCells, sameCell } from './gadgetLayout.ts';
@@ -63,7 +63,6 @@ const TURN = Math.PI * 2;
 
 export function createGadgetsState(maze: MazeData, level: number): GadgetsState {
   const layout = maze.gadgets;
-  const rng = createRng((maze.seed ^ 0x27d4eb2f) >>> 0);
   return {
     incident: null,
     incidentRemaining: 0,
@@ -76,7 +75,10 @@ export function createGadgetsState(maze: MazeData, level: number): GadgetsState 
     leverHeld: false,
     sliders: level >= SLIDERS_FROM_LEVEL ? (layout?.sliders.map(() => false) ?? []) : [],
     crankAngle: 0,
-    vaultCode: Array.from({ length: VAULT_CODE_LENGTH }, () => rng.nextInt(10)),
+    vaultCode: deriveVaultCode(maze.seed),
+    vaultTeleportRescue: false,
+    vaultUnlockedAttempts: 0,
+    vaultCodeError: false,
     leverRemaining: 0,
     sliderCooldown: 0,
     crankBudget: TURN,
@@ -176,9 +178,16 @@ function stepDoors(state: SimState, dt: number): SimEvent[] {
 
   const { vault, gate } = maze.gadgets ?? { vault: null, gate: null };
   const playerCell = worldToGrid(player.x, player.z, maze.cellSize);
-  // Entré par téléporteur : la porte s'ouvre de l'intérieur, jamais de joueur enfermé.
-  if (vault && !gadgets.vaultOpen && sameCell(vault.room, playerCell)) {
-    events.push(openDoor(state, 'vault', vault));
+  // Plus d'ouverture par proximité : seule l'entrée par téléporteur ouvre la salle forte
+  // de l'intérieur afin qu'un joueur ne reste jamais enfermé.
+  if (vault && !gadgets.vaultOpen) {
+    if (gadgets.vaultTeleportRescue && sameCell(vault.room, playerCell)) {
+      gadgets.vaultTeleportRescue = false;
+      gadgets.vaultCodeError = false;
+      events.push(openDoor(state, 'vault', vault));
+    } else if (!sameCell(vault.room, playerCell)) {
+      gadgets.vaultTeleportRescue = false;
+    }
   }
   if (gate && !gadgets.gateOpen) {
     const slab = gridToWorld(gate.slab.col, gate.slab.row, maze.cellSize);
@@ -265,20 +274,35 @@ export function interactWithGadget(
       return [];
     }
     case 'keypad': {
-      const { vault } = layout;
-      if (!vault || gadgets.vaultOpen || !isPlayerNear(state, vault.front)) return [];
-      if (value === KEYPAD_CLEAR) {
-        gadgets.entry = [];
-        return [];
-      }
-      if (!Number.isInteger(value) || value < 0 || value > 9) return [];
-      gadgets.entry = [...gadgets.entry, value];
-      if (gadgets.entry.length < VAULT_CODE_LENGTH) return [];
-      const correct = gadgets.entry.every((digit, i) => digit === gadgets.vaultCode[i]);
-      gadgets.entry = [];
-      return correct ? [openDoor(state, 'vault', vault)] : [];
+      // Autorité exclusive de l'hôte mobile : l'invité VR lit les chiffres romains sur la porte
+      // mais ne peut plus ouvrir la salle forte par lui-même (`submitVaultCode` côté mobile).
+      return [];
     }
   }
+}
+
+/**
+ * Validation autoritaire côté hôte mobile d'un code saisi pour ouvrir la salle forte.
+ * - Code exact : ouvre la porte (`vaultOpen = true`), dépose le bonus, émet `door_opened`.
+ * - Code erroné : incrémente les tentatives, marque l'erreur, aucun changement d'état du monde.
+ */
+export function submitVaultCode(
+  state: SimState,
+  input: string,
+): { accepted: boolean; events: SimEvent[] } {
+  const { gadgets, maze } = state;
+  const vault = maze.gadgets?.vault;
+  if (state.status !== 'playing' || !vault || gadgets.vaultOpen) {
+    return { accepted: false, events: [] };
+  }
+  gadgets.vaultUnlockedAttempts += 1;
+  if (!checkDoorCode(input, gadgets.vaultCode)) {
+    gadgets.vaultCodeError = true;
+    return { accepted: false, events: [] };
+  }
+  gadgets.vaultCodeError = false;
+  gadgets.vaultTeleportRescue = false;
+  return { accepted: true, events: [openDoor(state, 'vault', vault)] };
 }
 
 /** Le mobile touche une case de l'écran verrouillé ; une erreur remet la saisie à zéro. */

@@ -18,7 +18,7 @@ import {
   XRAY_SECONDS,
 } from './constants.ts';
 import { gridToWorld, isInsideGrid, isWallAtCell, isWallAtWorld, worldToGrid } from './maze.ts';
-import { isGadgetCell } from './gadgetLayout.ts';
+import { isGadgetCell, sameCell } from './gadgetLayout.ts';
 import { emitNoise } from './noise.ts';
 import { createRng } from './rng.ts';
 import { getSimTuning } from './tuning.ts';
@@ -202,6 +202,13 @@ export function consumeHeldItem(state: SimState, yaw: number): HeldItemKind | nu
     player.knockbackRemaining = 0;
     state.poseEpoch += 1;
     extras.heldItem = null;
+    const vault = maze.gadgets?.vault;
+    if (vault && !state.gadgets.vaultOpen) {
+      const destCell = worldToGrid(target.x, target.z, maze.cellSize);
+      if (sameCell(vault.room, destCell)) {
+        state.gadgets.vaultTeleportRescue = true;
+      }
+    }
     return 'teleporter';
   }
 

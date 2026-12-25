@@ -14,6 +14,7 @@ export * from './extras.ts';
 export * from './ghosts.ts';
 export * from './laser.ts';
 export * from './gadgetLayout.ts';
+export * from './doorCode.ts';
 export * from './gadgets.ts';
 export * from './noise.ts';
 export * from './rope.ts';

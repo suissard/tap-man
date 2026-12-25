@@ -7,13 +7,14 @@ import {
   MAX_ENERGY,
   SLIDER_ENERGY_COST,
 } from '../src/sim/constants.ts';
+import { consumeHeldItem } from '../src/sim/extras.ts';
 import { createSimState, handleFingerCommand, stepSimulation } from '../src/sim/engine.ts';
 import {
-  KEYPAD_CLEAR,
   interactWithGadget,
   pressLockKey,
   slideWall,
   startIncident,
+  submitVaultCode,
 } from '../src/sim/gadgets.ts';
 import { applyGadgetCells, getDynamicCells } from '../src/sim/gadgetLayout.ts';
 import { generateMaze, gridToWorld, isMazeConnected, isWallAtCell } from '../src/sim/maze.ts';
@@ -168,28 +169,55 @@ describe('Pannes', () => {
 });
 
 describe('Portes', () => {
-  it('le bon code ouvre la porte et dépose un bonus, un mauvais code est effacé', () => {
+  // Adapté au changement de règle : seul l'hôte mobile valide le code (`submitVaultCode`) ;
+  // l'invité VR lit les chiffres romains et ne peut plus ouvrir via `interactWithGadget('keypad')`.
+  it('le bon code ouvre la porte côté hôte et dépose un bonus, un mauvais code laisse l’état inchangé', () => {
     const { state, layout } = game();
     const vault = must(layout.vault);
-    standAt(state, vault.front);
     const { vaultCode } = state.gadgets;
-    for (const digit of vaultCode) interactWithGadget(state, 'keypad', (digit + 1) % 10);
-    expect(state.gadgets).toMatchObject({ vaultOpen: false, entry: [] });
-    interactWithGadget(state, 'keypad', 5);
-    interactWithGadget(state, 'keypad', KEYPAD_CLEAR);
-    expect(state.gadgets.entry).toEqual([]);
-    const events = vaultCode.flatMap((digit) => interactWithGadget(state, 'keypad', digit));
-    expect(events).toEqual([{ type: 'door_opened', door: 'vault' }]);
+    const wrongCode = vaultCode.map((digit) => (digit + 1) % 10).join('');
+
+    // Autorité : l'invité VR ne peut pas ouvrir la porte par lui-même.
+    standAt(state, vault.front);
+    expect(vaultCode.flatMap((digit) => interactWithGadget(state, 'keypad', digit))).toEqual([]);
+    expect(state.gadgets.vaultOpen).toBe(false);
+
+    // Code erroné côté mobile : refusé, aucun changement d'état du labyrinthe ni de bonus.
+    const rejected = submitVaultCode(state, wrongCode);
+    expect(rejected).toEqual({ accepted: false, events: [] });
+    expect(state.gadgets).toMatchObject({ vaultOpen: false, vaultCodeError: true });
+    expect(isWallAtCell(state.maze, vault.door.col, vault.door.row)).toBe(true);
+    expect(state.extras.bonus).toBeNull();
+
+    // Code exact côté mobile : ouvre la porte, émet `door_opened` et dépose un bonus.
+    const accepted = submitVaultCode(state, vaultCode.join(''));
+    expect(accepted).toEqual({ accepted: true, events: [{ type: 'door_opened', door: 'vault' }] });
+    expect(state.gadgets).toMatchObject({ vaultOpen: true, vaultCodeError: false });
     expect(isWallAtCell(state.maze, vault.door.col, vault.door.row)).toBe(false);
     expect(state.extras.bonus).toMatchObject(gridToWorld(vault.room.col, vault.room.row));
   });
 
-  it('un joueur téléporté dans la salle fermée n’y reste pas enfermé', () => {
+  // Adapté au changement de règle : entrer simplement dans la pièce n'ouvre plus la porte ;
+  // seule l'entrée effective par téléporteur (`consumeHeldItem`) débloque de l'intérieur.
+  it('un joueur téléporté dans la salle fermée n’y reste pas enfermé, mais la proximité seule n’ouvre plus', () => {
     const { state, layout } = game();
     const vault = must(layout.vault);
+
+    // Proximité / présence sans téléporteur : la porte reste verrouillée.
     Object.assign(state.player, gridToWorld(vault.room.col, vault.room.row));
     stepSimulation(state, DT);
+    expect(state.gadgets.vaultOpen).toBe(false);
+
+    // Entrée via le téléporteur depuis l'extérieur face à la porte : ouvre de l'intérieur.
+    Object.assign(state.player, gridToWorld(vault.front.cell.col, vault.front.cell.row));
+    state.extras.heldItem = 'teleporter';
+    const dirX = vault.room.col - vault.door.col;
+    const dirZ = vault.room.row - vault.door.row;
+    const yawIntoVault = Math.atan2(-dirX, -dirZ);
+    expect(consumeHeldItem(state, yawIntoVault)).toBe('teleporter');
+    const events = stepSimulation(state, DT);
     expect(state.gadgets.vaultOpen).toBe(true);
+    expect(events).toContainEqual({ type: 'door_opened', door: 'vault' });
   });
 
   it('double interrupteur : il faut le levier et la dalle en même temps', () => {
