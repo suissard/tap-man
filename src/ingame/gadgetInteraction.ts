@@ -25,8 +25,8 @@ const HANDLE_DEPTH = 0.22;
 const BREAKER_LIFT = 0.18;
 const BREAKER_HOLD_SECONDS = 0.6;
 const SEND_INTERVAL = 0.12;
-/** Simulateur : tours de manivelle par seconde avec E maintenu. */
-const SIM_CRANK_TURNS_PER_SEC = 1;
+/** Hors casque : tours de manivelle par seconde, action maintenue. */
+const HELD_CRANK_TURNS_PER_SEC = 1;
 
 /** Main suivie, en repère monde (manette ou suivi des mains). */
 export interface WorldHand extends Vec2 {
@@ -46,14 +46,14 @@ export function isHandGrabbing(hand: Pick<WorldHand, 'grip' | 'grab'>): boolean 
 /**
  * Point d'entrée unique de l'action de prise d'objet tenu (`heldItem`).
  * Alimenté indifféremment par `squeeze` (manette), poing fermé (suivi des mains)
- * ou touche `E` (simulateur), sauf si la prise vient d'être consommée par un mécanisme au contact.
+ * ou action (clic droit, `E`, bouton tactile), sauf si la prise vient d'être consommée par un mécanisme au contact.
  */
 export function dispatchGrabUseAction(
-  useItemPressed: boolean,
+  actionPressed: boolean,
   useConsumedByGadget: boolean,
   onUseHeldItem: () => void,
 ): boolean {
-  if (!useItemPressed || useConsumedByGadget) return false;
+  if (!actionPressed || useConsumedByGadget) return false;
   onUseHeldItem();
   return true;
 }
@@ -65,8 +65,8 @@ export interface GadgetInteractionInput {
   player: Vec2 & { yaw: number };
   ray: LaserRay | null;
   fire: boolean;
-  /** Touche E maintenue (simulateur). */
-  useHeld: boolean;
+  /** Action maintenue (hors casque). */
+  actionHeld: boolean;
   hands: readonly WorldHand[];
   xrActive: boolean;
   dt: number;
@@ -110,8 +110,8 @@ export function keypadKeyAt(ray: LaserRay, front: WallMount): number | null {
 }
 
 /**
- * Traduit gestes VR et touches du simulateur en actions sur les mécanismes.
- * Manette : saisir au grip puis tourner, lever ou tenir. Simulateur : regarder et maintenir E.
+ * Traduit gestes VR et action maintenue en commandes sur les mécanismes.
+ * Manette : saisir au grip puis tourner, lever ou tenir. À l'écran : regarder et maintenir l'action.
  */
 export class GadgetInteraction {
   private grab: {
@@ -159,7 +159,7 @@ export class GadgetInteraction {
 
     const held = input.xrActive
       ? this.updateHands(input, near, result)
-      : this.updateKeyboard(input, near, result);
+      : this.updateHeldAction(input, near, result);
 
     this.sendTimer += dt;
     if (this.sendTimer >= SEND_INTERVAL) {
@@ -175,7 +175,7 @@ export class GadgetInteraction {
     return result;
   }
 
-  private updateKeyboard(
+  private updateHeldAction(
     input: GadgetInteractionInput,
     near: readonly Target[],
     result: GadgetInteractionResult,
@@ -194,11 +194,11 @@ export class GadgetInteraction {
     }
     result.focus = target.device;
     result.consumesUse = true;
-    if (!input.useHeld) {
+    if (!input.actionHeld) {
       this.holdTime = 0;
       return null;
     }
-    if (target.device === 'crank') this.turned += SIM_CRANK_TURNS_PER_SEC * Math.PI * 2 * dt;
+    if (target.device === 'crank') this.turned += HELD_CRANK_TURNS_PER_SEC * Math.PI * 2 * dt;
     if (target.device === 'breaker') {
       const before = this.holdTime;
       this.holdTime += dt;

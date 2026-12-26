@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../src/sim/constants.ts';
-import { SimInputAdapter, WebXrInputAdapter } from '../src/vr/input.ts';
+import { KeyboardMouseDevice } from '../src/ingame/input/keyboardMouse.ts';
+import { ScreenInput } from '../src/ingame/input/screen.ts';
+import { WebXrInputAdapter } from '../src/ingame/input/webxr.ts';
 
 interface MockInputSource {
   handedness: XRHandedness;
@@ -157,8 +159,8 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
       ],
     };
     const f1 = adapter.sample(1 / 60, 1.65, xrFrame, 0);
-    expect(f1.triggerPressed).toBe(true);
-    expect(f1.useItemPressed).toBe(true);
+    expect(f1.confirmPressed).toBe(true);
+    expect(f1.actionPressed).toBe(true);
     expect(f1.calibratePressed).toBe(true);
     expect(f1.comfortCyclePressed).toBe(true);
     expect(f1.recenterPressed).toBe(true);
@@ -232,8 +234,8 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
   });
 });
 
-describe('SimInputAdapter (happy-dom)', () => {
-  let adapter: SimInputAdapter | null = null;
+describe('Clavier et souris (happy-dom)', () => {
+  let adapter: ScreenInput | null = null;
   let host: HTMLElement | null = null;
 
   afterEach(() => {
@@ -246,7 +248,7 @@ describe('SimInputAdapter (happy-dom)', () => {
   it('gère les déplacements clavier, les bascules d’actions, setYaw, la souris et blur', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
-    adapter = new SimInputAdapter(host);
+    adapter = new ScreenInput([new KeyboardMouseDevice(host)]);
     adapter.setStandingHeight(1.7);
 
     // Touches de mouvement et rotation de secours.
@@ -296,9 +298,9 @@ describe('SimInputAdapter (happy-dom)', () => {
 
     // Glisser-cliquer souris + setYaw qui remet yaw et pitch à la cible.
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight' }));
-    host.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100 }));
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100 }));
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: 150, clientY: 120 }));
-    window.dispatchEvent(new MouseEvent('pointerup'));
+    window.dispatchEvent(new MouseEvent('mouseup'));
     const looked = adapter.sample(0.016, 1.7);
     expect(looked.yaw).not.toBe(0);
     expect(looked.pitch).not.toBe(0);
@@ -318,10 +320,10 @@ describe('SimInputAdapter (happy-dom)', () => {
   it('tire avec F, ou au clic une fois la souris capturée (le premier clic ne tire pas)', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
-    adapter = new SimInputAdapter(host);
+    adapter = new ScreenInput([new KeyboardMouseDevice(host)]);
     let locked: Element | null = null;
     Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => locked });
-    const click = () => host?.dispatchEvent(new MouseEvent('pointerdown', { button: 0 }));
+    const click = () => host?.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
 
     click();
     expect(adapter.sample(0.016, 1.7).firePressed).toBe(false);
@@ -332,6 +334,37 @@ describe('SimInputAdapter (happy-dom)', () => {
     locked = null;
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' }));
     expect(adapter.sample(0.016, 1.7).firePressed).toBe(true);
+    Reflect.deleteProperty(document, 'pointerLockElement');
+  });
+
+  it('le clic droit déclenche puis maintient l’action, sans empêcher de tirer ni ouvrir de menu', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    adapter = new ScreenInput([new KeyboardMouseDevice(host)]);
+    const target = host;
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => target });
+
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
+    expect(adapter.sample(0.016, 1.7)).toMatchObject({
+      actionPressed: true,
+      confirmPressed: true,
+      actionHeld: true,
+      firePressed: false,
+    });
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0 }));
+    expect(adapter.sample(0.016, 1.7)).toMatchObject({
+      actionPressed: false,
+      actionHeld: true,
+      firePressed: true,
+    });
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+    expect(adapter.sample(0.016, 1.7).actionHeld).toBe(true);
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
+    expect(adapter.sample(0.016, 1.7).actionHeld).toBe(false);
+
+    const menu = new MouseEvent('contextmenu', { cancelable: true });
+    target.dispatchEvent(menu);
+    expect(menu.defaultPrevented).toBe(true);
     Reflect.deleteProperty(document, 'pointerLockElement');
   });
 });

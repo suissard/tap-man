@@ -1,6 +1,6 @@
 # Tap-Man
 
-Jeu coopératif asymétrique en Web App : **VR (WebXR)** côté « Coureur », **mobile (Canvas 2D)** côté « Main », reliés **en P2P WebRTC** — **sans serveur de jeu** (build 100 % statique).
+Jeu coopératif asymétrique en Web App : **vue à la première personne (casque VR, ordinateur ou téléphone)** côté « Coureur », **mobile (Canvas 2D)** côté « Main », reliés **en P2P WebRTC** — **sans serveur de jeu** (build 100 % statique).
 
 Le cahier des charges complet est dans [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).
 L'architecture technique détaillée est dans [`docs/architecture.md`](docs/architecture.md).
@@ -19,6 +19,7 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-22-audit-corrections.md`](docs/comptes-rendus/2026-12-22-audit-corrections.md)
 - [`docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md`](docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md)
 - [`docs/comptes-rendus/2026-12-26-design-mobile.md`](docs/comptes-rendus/2026-12-26-design-mobile.md)
+- [`docs/comptes-rendus/2026-12-26-vue-en-jeu.md`](docs/comptes-rendus/2026-12-26-vue-en-jeu.md)
 
 ## État
 
@@ -63,7 +64,7 @@ npm run preview  # Prévisualiser le build statique dist/
 
 ## Tester sans casque VR (deux onglets sur un seul écran)
 
-Le mode `?mode=sim` utilise **exactement le même code de simulation et le même réseau P2P** que le mode WebXR ; seul l'adaptateur d'entrée (`SimInputAdapter`) remplace le casque et les manettes.
+Le mode `?mode=play` utilise **exactement le même code de simulation et le même réseau P2P** sur casque, ordinateur et téléphone ; seules les entrées (`src/ingame/input/`) changent.
 
 Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibilityState = 'hidden'`. Sans exemption explicite, l'hôte mobile se met en pause pour protéger un vrai smartphone (écran verrouillé / arrière-plan), et le client VR signale `vr_inactive`. Pour tester dans deux onglets d'un même navigateur, il faut donc activer **explicitement** le mode **session de bureau** avec `?desktop=1` (ou la case à cocher sur l'écran d'accueil).
 
@@ -76,40 +77,45 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
    npm run dev
    ```
 2. **Onglet 1 — Mobile (Hôte)** : ouvrir `http://localhost:5173/?mode=mobile&desktop=1`
-   *(ou ouvrir `http://localhost:5173/`, cocher **Mode session de bureau (`?desktop=1`)**, puis cliquer sur **« Créer la partie (Mobile) »**)*.
+   *(ou ouvrir `http://localhost:5173/`, cocher **Mode session de bureau (`?desktop=1`)**, puis cliquer sur **« Créer la partie »**)*.
    - **À l'écran** :
      - Bandeau discret en haut : **`Session de bureau — pause d’arrière-plan désactivée`**.
      - **Salon d'attente** au centre : fantôme animé, **code de salle à 4 caractères** (ex. `F8K2`), boutons **Copier** et **QR code**.
-     - Badge **`En attente du joueur VR`** en bas (aucun fantôme ne bouge).
+     - Badge **`En attente du coureur`** en bas (aucun fantôme ne bouge).
      - `❤️❤️❤️` et la barre des pastilles `0/<N>` en haut.
-3. **Onglet 2 — VR simulé (Client)** : depuis l'onglet 1, cliquer sur **« Ouvrir simulateur VR »** *(le lien propage automatiquement `&code=<CODE>&desktop=1`)* ; ou ouvrir manuellement `http://localhost:5173/?mode=sim&desktop=1` et saisir le code à 4 caractères.
+3. **Onglet 2 — Coureur (Client)** : depuis l'onglet 1, cliquer sur **« Ouvrir la vue du coureur »** *(le lien propage automatiquement `&code=<CODE>&desktop=1`)* ; ou ouvrir manuellement `http://localhost:5173/?mode=play&desktop=1` et saisir le code à 4 caractères.
    - **À l'écran** :
      - Bandeau discret en haut : **`Session de bureau — pause d’arrière-plan désactivée`**.
      - Badge réseau **`Connecté`** (vert), badge de partie **`En attente`**.
-     - Overlay **`En attente de démarrage`** avec les boutons **« Entrer en VR / Démarrer »** et **« Calibrer et démarrer »**.
+     - Overlay **`En attente de démarrage`** avec le bouton **« Démarrer »** (et **« Entrer en VR »** si un casque est disponible).
      - `❤️❤️❤️` et `Pastilles : 0/<N>`.
      - L'onglet 1 (mobile) désormais en arrière-plan **ne se met pas en pause** grâce à `?desktop=1`.
    - *(Note : la signalisation utilise les relais Nostr publics via Trystero. Si aucun relais ne répond, un message d'erreur explicite s'affiche au bout de 10 s.)*
-4. **Lancer la partie** : dans l'onglet 2, cliquer sur **« Entrer en VR / Démarrer »** (ou **« Calibrer et démarrer »**).
+4. **Lancer la partie** : dans l'onglet 2, cliquer sur **« Démarrer »**.
    - **À l'écran** :
      - L'overlay de démarrage disparaît.
-     - Le badge passe au vert (**`En cours`** côté VR, **`VR connecté · En cours`** côté mobile).
+     - Le badge passe au vert (**`En cours`** côté VR, **`Coureur connecté · En cours`** côté mobile).
      - Les fantômes se mettent en mouvement ; se déplacer avec `WASD` / `ZQSD` permet de ramasser les pastilles et de voir le compteur de pastilles augmenter des deux côtés.
 5. **Tester le doigt géant et la vue hôte** : rebasculer sur l'onglet 1 (mobile) et maintenir le clic sur la carte 2D.
    - **À l'écran** :
-     - L'onglet 2 (simulateur VR) en arrière-plan **ne met pas la partie en pause** (`vr_inactive` ignoré + keepalive réseau actif en mode bureau).
+     - L'onglet 2 (coureur) en arrière-plan **ne met pas la partie en pause** (`vr_inactive` ignoré + keepalive réseau actif en mode bureau).
      - On voit le joueur, son cône de vision, les fantômes, les pastilles restantes, l'ombre de préavis (`0,2 s`) puis le doigt géant et la jauge d'énergie qui diminue.
 
-### Contrôles du simulateur (`?mode=sim&desktop=1`)
-- **Déplacement** : `WASD` (QWERTY) ou `ZQSD` (AZERTY) — basé sur `event.code` — ou flèches haut/bas.
-- **Regarder** : cliquer dans la scène (verrouillage souris / PointerLock) ou cliquer-glisser. Les flèches `←` / `→` pivotent également la vue en secours.
-- **Tirer au laser** : clic gauche une fois la souris capturée (le premier clic la capture), ou touche `F`.
-- **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, vitesse `-40 %`, silencieux).
-- **Recalibrer** : touche `K`.
-- **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
-- **Actionner un mécanisme** (manivelle, disjoncteur, levier) : lui faire face et maintenir `E`. **Clavier de porte** : viser une touche et tirer (clic ou `F`), sans dépenser de munition.
-- **Recentrer la vue** : touche `R` ; **mode assis** : touche `M`.
-- **Couper / remettre le son** : touche `N`.
+### Commandes du coureur
+
+La même adresse `?mode=play` sert à tous les appareils ; les commandes affichées suivent celui que le joueur utilise.
+
+| Intention | Casque VR | Clavier et souris | Écran tactile |
+| :--- | :--- | :--- | :--- |
+| Se déplacer | Stick gauche, marche réelle | `WASD` / `ZQSD`, flèches haut/bas | Manche gauche |
+| Regarder | Tête, stick droit (paliers) | Souris, flèches `←` / `→` | Manche droit, ou glisser sur l'écran |
+| Tirer | Gâchette | **Clic gauche** (ou `F`) | Bouton **Tir** |
+| Action : objet tenu, ou mécanisme regardé (maintenir) | Grip | **Clic droit** (ou `E`) | Bouton **Action**, qui affiche ce qu'il fera |
+| S'accroupir | S'accroupir | `C` | Bouton **S'accroupir** |
+
+- Le premier clic dans la scène capture la souris ; `Échap` la libère.
+- Autres touches : `K` recalibrer, `R` recentrer, `M` mode assis, `V` confort, `N` son, `H` aperçu du HUD 3D.
+- Les anciens liens `?mode=vr` et `?mode=sim` ouvrent cette même vue.
 - **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; glisser aussitôt trace un chemin de lumière ; glisser un mur violet le déplace.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
@@ -125,7 +131,7 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
 2. Déployer le dossier `dist/` sur un hébergement statique HTTPS (GitHub Pages, Netlify, Vercel, Cloudflare Pages) — aucun serveur Node n'est nécessaire en production.
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
-4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=vr` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
+4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=play` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
 5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu ou saisit un mécanisme à portée de main (tourner la manivelle, relever le disjoncteur, tenir le levier), **A/X** change le confort, **B/Y** recalibre la taille et le **clic du joystick** recentre la vue. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.

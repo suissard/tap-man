@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { XRHandModelFactory } from 'three/examples/jsm/webxr/XRHandModelFactory.js';
-import type { HandPose } from './input.ts';
+import type { HandPose } from './input/types.ts';
 
 /** Profil effectif d'un modèle de main en suivi des mains WebXR. */
 export type HandModelProfile = 'mesh' | 'spheres' | 'none';

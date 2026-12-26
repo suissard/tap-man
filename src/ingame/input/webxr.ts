@@ -1,325 +1,14 @@
 import * as THREE from 'three';
-import { DEFAULT_STANDING_HEIGHT, SIM_CROUCH_HEIGHT_RATIO } from '../sim/constants.ts';
-import { isHeadsetResting } from '../sim/crouch.ts';
-import { normalizeAngle } from '../sim/vision.ts';
-import type { ControllerAim } from './aim.ts';
+import { DEFAULT_STANDING_HEIGHT } from '../../sim/constants.ts';
+import { isHeadsetResting } from '../../sim/crouch.ts';
+import { normalizeAngle } from '../../sim/vision.ts';
+import type { ControllerAim } from '../aim.ts';
 import {
   createInitialHandGestureState,
   evaluateHandJoints,
   type HandGestureState,
-} from './handTracking.ts';
-
-export type HandInputKind = 'controller' | 'hand';
-
-export interface HandPose {
-  hand: XRHandedness;
-  x: number;
-  y: number;
-  z: number;
-  /** Vrai quand la main agrippe (`squeeze` sur manette, poing en suivi des mains). */
-  grip: boolean;
-  /** Alias explicite de la prise (identique à `grip`). */
-  grab?: boolean;
-  /** Pincement pouce/index (suivi des mains ; `false` sur manette). */
-  pinch?: boolean;
-  /** Famille de la source XR ayant produit cette pose. */
-  sourceKind?: HandInputKind;
-}
-
-export interface VrInputFrame {
-  moveForward: number;
-  moveRight: number;
-  yaw: number;
-  /** Orientation locale horizontale de la tête dans le repère du rig (rad). */
-  headLocalYaw: number;
-  /** Position locale X de la caméra dans le repère du rig (m). */
-  camLocalX: number;
-  /** Position locale Z de la caméra dans le repère du rig (m). */
-  camLocalZ: number;
-  /** Vrai si `XRViewerPose` a été lue sur la frame XR courante. */
-  hasValidXrPose: boolean;
-  pitch: number;
-  /** Hauteur réelle mesurée du casque (sans repli silencieux vers `standingHeight`). */
-  headHeight: number;
-  /** Vrai si la hauteur mesurée indique un casque posé (<= 0,60 m ou invalide). */
-  headsetResting: boolean;
-  /** Gâchette / touche E : confirme le démarrage ou la reprise. */
-  triggerPressed: boolean;
-  /** Gâchette de la main armée / clic gauche ou touche F : tir laser. */
-  firePressed: boolean;
-  /** Grip / touche E : utilise l'objet tenu. */
-  useItemPressed: boolean;
-  /** Touche E maintenue (simulateur) : actionne le mécanisme regardé. */
-  useHeld?: boolean;
-  /** Mains suivies et état de leur grip, dans le repère du rig. */
-  hands?: HandPose[];
-  /** Visée de la manette armée, ou `null` (simulateur, manette non suivie). */
-  aim: ControllerAim | null;
-  /** Bouton B/Y / touche K : calibrage. */
-  calibratePressed: boolean;
-  /** Touche N (simulateur) : active ou coupe le son. */
-  toggleAudioPressed?: boolean;
-  /** Front montant du geste de changement de réglage de confort anti-cinétose. */
-  comfortCyclePressed: boolean;
-  /** Front montant de la commande de recentrage (clic stick en XR, touche `R` en sim). */
-  recenterPressed: boolean;
-  /** Bascule optionnelle d'aperçu du HUD 3D en mode simulateur bureau (`KeyH`). */
-  toggleHud3dPressed?: boolean;
-  /** Bascule du mode assis en simulateur bureau (`KeyM`). */
-  toggleSeatedPressed?: boolean;
-  /** Incrément discret de rotation (snap-turn) demandé sur cette frame en radians. */
-  snapTurnDelta: number;
-  /** Vrai uniquement en mode WebXR (la caméra XR contrôle elle-même position et rotation locale). */
-  xrActive: boolean;
-}
-
-export interface VrInputSource {
-  readonly mode: 'vr' | 'sim';
-  sample(
-    dt: number,
-    standingHeight: number,
-    xrFrame?: XRFrame | null,
-    rigYawOffset?: number,
-  ): VrInputFrame;
-  setStandingHeight(height: number): void;
-  setYaw?(yaw: number): void;
-  /** Active ou désactive la locomotion par pincement en suivi des mains (sans effet hors WebXR). */
-  setHandLocomotionEnabled?(enabled: boolean): void;
-  /** Retour haptique (sans effet hors manettes VR). */
-  pulse(intensity: number, durationMs: number): void;
-  dispose(): void;
-}
-
-/**
- * Adaptateur bureau pour `?mode=sim`.
- * Utilise le même moteur de mouvement (`stepPlayerMovement`) et le même réseau que WebXR :
- * - `KeyW`/`KeyA`/`KeyS`/`KeyD` (couvre à la fois WASD QWERTY et ZQSD AZERTY via `event.code`).
- * - Flèches haut/bas pour avancer/reculer, gauche/droite pour pivoter (secours sans souris).
- * - Souris (PointerLock au clic sur la scène ou glisser-cliquer) pour regarder.
- * - `C` pour basculer debout / accroupi.
- * - Clic gauche (souris capturée) ou `F` pour tirer au centre de l'écran.
- * - `K` pour recalibrer la hauteur debout.
- */
-export class SimInputAdapter implements VrInputSource {
-  readonly mode = 'sim' as const;
-
-  private readonly targetEl: HTMLElement;
-  private readonly keys = new Set<string>();
-  private yaw = 0;
-  private pitch = 0;
-  private crouched = false;
-  private calibrateQueued = false;
-  private triggerQueued = false;
-  private fireQueued = false;
-  private toggleAudioQueued = false;
-  private comfortCycleQueued = false;
-  private recenterQueued = false;
-  private toggleHud3dQueued = false;
-  private toggleSeatedQueued = false;
-  private standingHeight = DEFAULT_STANDING_HEIGHT;
-  private dragging = false;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
-
-  private readonly onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
-  private readonly onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
-  private readonly onMouseMoveBound = (e: MouseEvent) => this.handleMouseMove(e);
-  private readonly onPointerDownBound = (e: PointerEvent) => this.handlePointerDown(e);
-  private readonly onPointerUpBound = () => {
-    this.dragging = false;
-  };
-  private readonly onBlurBound = () => {
-    this.keys.clear();
-    this.dragging = false;
-  };
-
-  constructor(targetEl: HTMLElement) {
-    this.targetEl = targetEl;
-    window.addEventListener('keydown', this.onKeyDownBound);
-    window.addEventListener('keyup', this.onKeyUpBound);
-    window.addEventListener('mousemove', this.onMouseMoveBound);
-    window.addEventListener('pointerup', this.onPointerUpBound);
-    window.addEventListener('blur', this.onBlurBound);
-    this.targetEl.addEventListener('pointerdown', this.onPointerDownBound);
-  }
-
-  setStandingHeight(height: number): void {
-    this.standingHeight = Math.max(0.8, Math.min(2.4, height));
-  }
-
-  setYaw(yaw: number): void {
-    this.yaw = normalizeAngle(yaw);
-    this.pitch = 0;
-  }
-
-  sample(
-    dt: number,
-    standingHeight: number,
-    _xrFrame?: XRFrame | null,
-    _rigYawOffset = 0,
-  ): VrInputFrame {
-    this.standingHeight = standingHeight;
-
-    let moveForward = 0;
-    let moveRight = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
-    if (this.keys.has('KeyD')) moveRight += 1;
-    if (this.keys.has('KeyA')) moveRight -= 1;
-
-    // Rotation clavier de secours (utile sur pavé tactile ou sans PointerLock).
-    const turnSpeed = 2.0;
-    if (this.keys.has('ArrowLeft')) this.yaw = normalizeAngle(this.yaw + turnSpeed * dt);
-    if (this.keys.has('ArrowRight')) this.yaw = normalizeAngle(this.yaw - turnSpeed * dt);
-
-    const calibratePressed = this.calibrateQueued;
-    this.calibrateQueued = false;
-    const triggerPressed = this.triggerQueued;
-    this.triggerQueued = false;
-    const firePressed = this.fireQueued;
-    this.fireQueued = false;
-    const toggleAudioPressed = this.toggleAudioQueued;
-    this.toggleAudioQueued = false;
-    const comfortCyclePressed = this.comfortCycleQueued;
-    this.comfortCycleQueued = false;
-    const recenterPressed = this.recenterQueued;
-    this.recenterQueued = false;
-    const toggleHud3dPressed = this.toggleHud3dQueued;
-    this.toggleHud3dQueued = false;
-    const toggleSeatedPressed = this.toggleSeatedQueued;
-    this.toggleSeatedQueued = false;
-
-    const headHeight = this.crouched
-      ? this.standingHeight * SIM_CROUCH_HEIGHT_RATIO
-      : this.standingHeight;
-
-    return {
-      moveForward,
-      moveRight,
-      yaw: this.yaw,
-      headLocalYaw: this.yaw,
-      camLocalX: 0,
-      camLocalZ: 0,
-      hasValidXrPose: false,
-      pitch: this.pitch,
-      headHeight,
-      headsetResting: false,
-      triggerPressed,
-      firePressed,
-      useItemPressed: triggerPressed,
-      useHeld: this.keys.has('KeyE'),
-      aim: null,
-      calibratePressed,
-      toggleAudioPressed,
-      comfortCyclePressed,
-      recenterPressed,
-      toggleHud3dPressed,
-      toggleSeatedPressed,
-      snapTurnDelta: 0,
-      xrActive: false,
-    };
-  }
-
-  pulse(): void {
-    // Pas de manette en simulateur.
-  }
-
-  dispose(): void {
-    window.removeEventListener('keydown', this.onKeyDownBound);
-    window.removeEventListener('keyup', this.onKeyUpBound);
-    window.removeEventListener('mousemove', this.onMouseMoveBound);
-    window.removeEventListener('pointerup', this.onPointerUpBound);
-    window.removeEventListener('blur', this.onBlurBound);
-    this.targetEl.removeEventListener('pointerdown', this.onPointerDownBound);
-    if (document.pointerLockElement === this.targetEl) {
-      document.exitPointerLock?.();
-    }
-  }
-
-  private handleKeyDown(e: KeyboardEvent): void {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (e.code === 'KeyC' && !e.repeat) {
-      this.crouched = !this.crouched;
-      return;
-    }
-    if (e.code === 'KeyK' && !e.repeat) {
-      this.calibrateQueued = true;
-      return;
-    }
-    if (e.code === 'KeyE' && !e.repeat) {
-      this.keys.add(e.code);
-      this.triggerQueued = true;
-      return;
-    }
-    if (e.code === 'KeyF' && !e.repeat) {
-      this.fireQueued = true;
-      return;
-    }
-    if (e.code === 'KeyN' && !e.repeat) {
-      this.toggleAudioQueued = true;
-      return;
-    }
-    if (e.code === 'KeyV' && !e.repeat) {
-      this.comfortCycleQueued = true;
-      return;
-    }
-    if (e.code === 'KeyH' && !e.repeat) {
-      this.toggleHud3dQueued = true;
-      return;
-    }
-    if (e.code === 'KeyM' && !e.repeat) {
-      this.toggleSeatedQueued = true;
-      return;
-    }
-    if (e.code === 'KeyR' && !e.repeat) {
-      this.recenterQueued = true;
-      return;
-    }
-    this.keys.add(e.code);
-  }
-
-  private handleKeyUp(e: KeyboardEvent): void {
-    this.keys.delete(e.code);
-  }
-
-  private handlePointerDown(e: PointerEvent): void {
-    if (e.button !== 0) return;
-    // Le premier clic capture la souris ; les suivants tirent.
-    if (document.pointerLockElement === this.targetEl) {
-      this.fireQueued = true;
-      return;
-    }
-    this.dragging = true;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
-    try {
-      const res = this.targetEl.requestPointerLock?.() as unknown as Promise<void> | undefined;
-      res?.catch?.(() => {});
-    } catch {
-      // PointerLock refusé : le glisser-cliquer prend le relais.
-    }
-  }
-
-  private handleMouseMove(e: MouseEvent): void {
-    let dx: number;
-    let dy: number;
-    if (document.pointerLockElement === this.targetEl) {
-      dx = e.movementX;
-      dy = e.movementY;
-    } else if (this.dragging) {
-      dx = e.clientX - this.lastPointerX;
-      dy = e.clientY - this.lastPointerY;
-      this.lastPointerX = e.clientX;
-      this.lastPointerY = e.clientY;
-    } else {
-      return;
-    }
-
-    const sensitivity = 0.0028;
-    this.yaw = normalizeAngle(this.yaw - dx * sensitivity);
-    this.pitch = Math.max(-1.15, Math.min(1.15, this.pitch - dy * sensitivity));
-  }
-}
+} from '../handTracking.ts';
+import type { HandPose, PlayerInputFrame, PlayerInputSource } from './types.ts';
 
 const SNAP_TURN_RAD = Math.PI / 6; // ±30°
 const SNAP_TURN_ACTIVATE = 0.7;
@@ -332,8 +21,8 @@ const SNAP_TURN_RELEASE = 0.3;
  * - suivi des mains (`source.hand`) : pincement avec hystérésis, prise (poing), locomotion main gauche ;
  * - source inconnue : ignorée proprement sans interrompre la boucle.
  */
-export class WebXrInputAdapter implements VrInputSource {
-  readonly mode = 'vr' as const;
+export class WebXrInputAdapter implements PlayerInputSource {
+  readonly scheme = 'xr' as const;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly dirScratch = new THREE.Vector3();
@@ -374,7 +63,7 @@ export class WebXrInputAdapter implements VrInputSource {
     standingHeight: number,
     xrFrame?: XRFrame | null,
     rigYawOffset = 0,
-  ): VrInputFrame {
+  ): PlayerInputFrame {
     this.standingHeight = standingHeight;
     const session = this.renderer.xr.getSession();
     if (!session) {
@@ -390,9 +79,10 @@ export class WebXrInputAdapter implements VrInputSource {
         pitch: 0,
         headHeight: this.standingHeight,
         headsetResting: false,
-        triggerPressed: false,
+        confirmPressed: false,
         firePressed: false,
-        useItemPressed: false,
+        actionPressed: false,
+        actionHeld: false,
         aim: null,
         calibratePressed: false,
         comfortCyclePressed: false,
@@ -449,7 +139,7 @@ export class WebXrInputAdapter implements VrInputSource {
     let rightStickX = 0;
     let hasLeftGamepad = false;
     let hasRightSource = false;
-    let triggerPressed = false;
+    let confirmPressed = false;
     let firePressed = false;
     let itemDown = false;
     let calibrateDown = false;
@@ -490,7 +180,7 @@ export class WebXrInputAdapter implements VrInputSource {
       const hand = source.handedness;
       const triggerDown = gp.buttons[0]?.pressed ?? false;
       if (triggerDown && !this.triggerDownByHand.get(hand)) {
-        triggerPressed = true;
+        confirmPressed = true;
         if (hand === this.gunHand) firePressed = true;
         else this.gunHand = hand;
       }
@@ -568,10 +258,10 @@ export class WebXrInputAdapter implements VrInputSource {
           moveForward = 1;
         }
         if (pinchRising && !hasRightSource) {
-          triggerPressed = true;
+          confirmPressed = true;
         }
       } else if (pinchRising) {
-        triggerPressed = true;
+        confirmPressed = true;
         if (hand === this.gunHand || controllers.length === 0) {
           this.gunHand = hand;
           firePressed = true;
@@ -616,7 +306,7 @@ export class WebXrInputAdapter implements VrInputSource {
       handSources.find((source) => source.handedness === this.gunHand);
     const aim = gunSource && frame && refSpace ? this.readAim(gunSource, frame, refSpace) : null;
 
-    const useItemPressed = itemDown && !this.lastItemDown;
+    const actionPressed = itemDown && !this.lastItemDown;
     this.lastItemDown = itemDown;
     const calibratePressed = calibrateDown && !this.lastCalibrateDown;
     this.lastCalibrateDown = calibrateDown;
@@ -636,9 +326,10 @@ export class WebXrInputAdapter implements VrInputSource {
       pitch: 0,
       headHeight,
       headsetResting,
-      triggerPressed,
+      confirmPressed,
       firePressed,
-      useItemPressed,
+      actionPressed,
+      actionHeld: itemDown,
       hands,
       aim,
       calibratePressed,

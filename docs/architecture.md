@@ -9,8 +9,8 @@ src/
 ├── sim/        # Cœur de simulation pur, déterministe (ZÉRO Three.js, ZÉRO DOM, ZÉRO Math.random)
 ├── net/        # Protocole binaire/JSON typé + session P2P WebRTC double canal (Trystero)
 ├── mobile/     # Hôte mobile autoritaire (boucle fixe 60 Hz + rendu Canvas 2D + doigt tactile)
-├── vr/         # Client VR unifié Three.js WebXR & simulateur bureau (?mode=sim)
-└── main.ts     # Routeur par paramètres d'URL (?mode=mobile | ?mode=vr | ?mode=sim)
+├── ingame/     # Vue du coureur Three.js : casque WebXR, clavier-souris, tactile (?mode=play)
+└── main.ts     # Routeur par paramètres d'URL (?mode=mobile | ?mode=play)
 ```
 
 Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.random` et tout import de `three` dans `src/sim/`.
@@ -25,12 +25,26 @@ Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.rando
 | IA des fantômes, colonnes de lumière, bonus | **Mobile (Hôte)** | Cohérence unique entre la vue 2D et la vue VR |
 | Doigt géant, énergie, surchauffe (`4 s`) | **Mobile (Hôte)** | Réactivité tactile et autorité anti-désync |
 | Ramassage pastilles, déblocage sortie, vies, fin de partie | **Mobile (Hôte)** | Arbitrage autoritaire des événements critiques |
-| Déplacement joueur + état d'accroupissement | **Casque VR / Sim (Client)** | **Zéro latence locale** (indispensable contre la cinétose) |
+| Déplacement joueur + état d'accroupissement | **Coureur (Client)** | **Zéro latence locale** (indispensable contre la cinétose) |
 
-### Moteur unique partagé entre WebXR et `?mode=sim`
-Le client VR (`VrApp.ts`) appelle **la même fonction** `stepPlayerMovement()` (`src/sim/player.ts`) que les tests Vitest, que le mode soit WebXR ou `?mode=sim`. Seul l'adaptateur d'entrée (`VrInputSource` dans `src/vr/input.ts`) change :
-- `WebXrInputAdapter` : lit `camera.position.y`, l'orientation du casque, les axes joystick (`axes[2/3]`, deadzone `0.15`), la gâchette (tir), les autres boutons et la visée de la manette (`targetRaySpace`).
-- `SimInputAdapter` : lit `WASD`/`ZQSD` (`event.code`), la souris (PointerLock ou glisser-cliquer), les flèches en secours, `C` pour s'accroupir et `K` pour recalibrer.
+### Une seule logique, plusieurs moyens de contrôle
+
+```text
+appareil ──► PlayerInputFrame ──► PlayerInteractions ──► InGameApp ──► hôte (arbitre)
+ (input/)      (intentions)        (règles, pur)         (envoi, affichage)
+```
+
+- **`src/ingame/input/`** traduit chaque appareil en `PlayerInputFrame` (avancer, regarder, `firePressed`, `actionPressed`, `actionHeld`…), sans rien connaître du jeu :
+  - `WebXrInputAdapter` (`webxr.ts`) : casque, manettes et suivi des mains ;
+  - `KeyboardMouseDevice` (`keyboardMouse.ts`) : clic gauche pour tirer, clic droit pour l'action ;
+  - `TouchDevice` (`touch.ts`) : deux manches, boutons de tir, d'action et d'accroupissement ;
+  - `ScreenInput` (`screen.ts`) cumule clavier-souris et tactile, et tient orientation et posture ;
+  - `PlayerInput` (`playerInput.ts`) donne la main au casque pendant la session immersive, à l'écran sinon.
+- **`src/ingame/PlayerInteractions.ts`** décide de l'effet des intentions : mécanisme regardé ou saisi, objet tenu, tir, munitions. Aucun autre fichier ne porte ces règles.
+- **`src/ingame/controlHints.ts`** regroupe les textes qui dépendent de l'appareil.
+- Le déplacement passe toujours par `stepPlayerMovement()` (`src/sim/player.ts`).
+
+Pour ajouter un moyen de contrôle (manette de jeu, par exemple), il suffit d'écrire un `ScreenDevice` et de l'ajouter dans `PlayerInput`.
 
 ---
 
@@ -83,7 +97,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - **`SequenceGuard`** filtre les paquets dupliqués ou reçus dans le désordre (`seq <= lastSeq`) et compte les écarts estimés comme perdus.
 
 ### Canal fiable (événements critiques)
-- `hello` (`role: 'vr' | 'sim'`, `code`) / `welcome` (`seed`, `code`, `roundId`, `paused`, `snapshot`)
+- `hello` (`role: 'vr' | 'sim'` : casque ou écran, `code`) / `welcome` (`seed`, `code`, `roundId`, `paused`, `snapshot`)
 - `vr_ready` (`roundId`, `trigger: 'enter_vr' | 'calibrate' | 'manual'`)
 - `vr_inactive` (`roundId`, `reason: 'hidden' | 'pagehide' | 'xr_ended'`)
 - `finger_evt` (`cmd: 'down' | 'move' | 'up'`, `phase`, `x`, `z`)
@@ -111,7 +125,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `computeGadgetLayout` place manivelle, disjoncteurs, portes et murs coulissants à partir du labyrinthe seul : `maze.gadgets` est donc identique des deux côtés, sans rien transmettre. Aucune position des murs ne coupe le labyrinthe en deux.
 - `applyGadgetCells(maze, état)` reporte portes et murs dans `maze.cells`, chez l'hôte comme chez le client (à chaque snapshot). Collisions, vision, chemins et laser en tiennent compte sans code particulier.
 - Le code de la porte n'est jamais envoyé au casque.
-- `src/vr/gadgetInteraction.ts` (pur, testé) traduit les gestes en messages `interact` ; `src/vr/GadgetView.ts` les affiche.
+- `src/ingame/gadgetInteraction.ts` (pur, testé) traduit les gestes en messages `interact` ; `src/ingame/GadgetView.ts` les affiche.
 
 ---
 
@@ -122,7 +136,7 @@ Sur smartphone, si l'onglet mobile est masqué ou l'écran verrouillé, le navig
 - Dès le passage en arrière-plan : pause de la simulation, relâchement forcé du doigt géant, réinitialisation de `FixedStepRunner` (évite tout saut temporel au retour), envoi de `host_status { paused: true, reason: 'background' }`.
 - Au retour au premier plan : bannière d'avertissement explicite avec bouton **« Reprendre la partie »** qui envoie `host_status { paused: false }`.
 - Demande silencieuse de `navigator.wakeLock.request('screen')` si le navigateur le supporte (contexte HTTPS).
-- Côté client VR (`VrApp`), un **watchdog** alerte le joueur si aucun snapshot de l'hôte n'est reçu pendant plus de **`1,6 s`**.
+- Côté client VR (`InGameApp`), un **watchdog** alerte le joueur si aucun snapshot de l'hôte n'est reçu pendant plus de **`1,6 s`**.
 
 ---
 
@@ -137,7 +151,7 @@ Le client est maître de son mouvement ; l'hôte valide. `RemotePoseGate` (`src/
 ## 8. Repères VR
 
 - Le yaw transmis est l'orientation physique du casque **plus** le décalage des rotations par paliers.
-- Un pas réel déplace le joueur dans le labyrinthe, collisions comprises (`src/vr/locomotion.ts`, voir `docs/locomotion.md`) ; le rig reste fixe en espace libre.
+- Un pas réel déplace le joueur dans le labyrinthe, collisions comprises (`src/ingame/locomotion.ts`, voir `docs/locomotion.md`) ; le rig reste fixe en espace libre.
 - La posture (taille calibrée, accroupissement) appartient au client et n'est jamais écrasée par un snapshot.
 - `deriveXrPrompt` choisit l'unique message affiché dans le casque (connexion, pause, calibrage, fin de partie, bonus).
 

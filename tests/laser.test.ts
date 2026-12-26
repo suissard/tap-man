@@ -5,8 +5,8 @@ import { LASER_STUN_SECONDS } from '../src/sim/constants.ts';
 import { createSimState, stepSimulation } from '../src/sim/engine.ts';
 import { castLaser, fireLaser, type LaserRay } from '../src/sim/laser.ts';
 import type { GhostState, SimState } from '../src/sim/types.ts';
-import { computeCameraRay, computeControllerRay } from '../src/vr/aim.ts';
-import { WebXrInputAdapter } from '../src/vr/input.ts';
+import { computeCameraRay, computeControllerRay } from '../src/ingame/aim.ts';
+import { WebXrInputAdapter } from '../src/ingame/input/webxr.ts';
 
 /** Arène ouverte de 15×15 cellules, un seul Traqueur 6 m devant le joueur (vers -Z). */
 function arena(): { state: SimState; ghost: GhostState; ray: LaserRay } {

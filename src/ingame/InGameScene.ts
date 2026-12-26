@@ -16,7 +16,7 @@ import { LaserGun, type LaserView } from './LaserGun.ts';
 import { LightColumns } from './LightColumns.ts';
 import { LightningBolt, buildBoltPath } from './LightningBolt.ts';
 import { SkyGiant } from './SkyGiant.ts';
-import type { HandPose } from './input.ts';
+import type { HandPose } from './input/types.ts';
 import { XrHands } from './XrHands.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
 import type { XrHudRenderData } from './xrHudModel.ts';
@@ -77,13 +77,24 @@ export function disposeObjectTree(root: THREE.Object3D): void {
   });
 }
 
+const BASE_FOV_DEG = 75;
+const MIN_HORIZONTAL_FOV_DEG = 58;
+const MAX_VERTICAL_FOV_DEG = 95;
+
+/** Champ vertical (degrés), élargi en portrait pour garder assez de vision latérale. */
+export function verticalFov(aspect: number): number {
+  const halfWidth = Math.tan((MIN_HORIZONTAL_FOV_DEG * Math.PI) / 360);
+  const needed = (Math.atan(halfWidth / Math.max(0.1, aspect)) * 360) / Math.PI;
+  return Math.min(MAX_VERTICAL_FOV_DEG, Math.max(BASE_FOV_DEG, needed));
+}
+
 /**
- * Scène Three.js low-poly optimisée pour WebXR (72–90 FPS) et le simulateur bureau.
+ * Scène Three.js low-poly optimisée pour WebXR (72–90 FPS) et le jeu à l'écran.
  * - Murs regroupés en un seul `InstancedMesh`.
  * - Ombre projective circulaire au sol pour le préavis du doigt géant.
  * - Doigt géant écrasé jusqu'au sol, poussière à l'impact et éclats des fantômes tués.
  */
-export class VrScene {
+export class InGameScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
@@ -146,11 +157,13 @@ export class VrScene {
     this.scene.fog = new THREE.Fog('#090f20', 6, 22);
 
     this.camera = new THREE.PerspectiveCamera(
-      75,
+      BASE_FOV_DEG,
       (hostEl.clientWidth || window.innerWidth) / Math.max(1, hostEl.clientHeight || window.innerHeight),
       0.08,
       60,
     );
+    this.camera.fov = verticalFov(this.camera.aspect);
+    this.camera.updateProjectionMatrix();
     this.camera.rotation.order = 'YXZ';
 
     this.rig = new THREE.Group();
@@ -869,6 +882,7 @@ export class VrScene {
     const w = parent?.clientWidth || window.innerWidth;
     const h = Math.max(1, parent?.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
+    this.camera.fov = verticalFov(this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }

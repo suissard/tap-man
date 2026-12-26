@@ -12,14 +12,14 @@ La fonctionnalité `dom-overlay` n'a **pas** été demandée : son support est i
 
 - **Ancrage :** le pivot de `XrHudOverlay` est attaché au `rig` (`this.rig.add(this.pivot)`), le **même parent** que la caméra, jamais au repère monde. Le panneau ne reste donc jamais coincé derrière un mur lorsque le joueur avance ou pivote.
 - **Priorité de rendu :** `depthTest: false`, `depthWrite: false`, `toneMapped: false`, `frustumCulled: false`, `renderOrder: 1000` (rendu après la scène, le vignettage de confort à `900` et le retour d'état à `950`).
-- **Zéro redessin par frame :** `computeXrHudSignature(data)` génère une chaîne déterministe représentant l'état affiché. Tant qu'elle est identique, le canvas `800×314` n'est pas redessiné et `texture.needsUpdate` reste à `false`. Le même principe s'applique au HUD DOM via `lastDomHudSignature` dans `VrApp.ts` (éliminant les ~900 écritures/s en boucle d'animation).
+- **Zéro redessin par frame :** `computeXrHudSignature(data)` génère une chaîne déterministe représentant l'état affiché. Tant qu'elle est identique, le canvas `800×314` n'est pas redessiné et `texture.needsUpdate` reste à `false`. Le même principe s'applique au HUD DOM via `lastDomHudSignature` dans `InGameApp.ts` (éliminant les ~900 écritures/s en boucle d'animation).
 - **Lissage du suivi tête :** à chaque frame, `pivot.position` suit la position locale de la caméra dans le `rig`, et `pivot.quaternion` interpole (`slerp`) vers l'orientation de la tête avec un facteur exponentiel borné (`computeFollowAlpha(dt)`), évitant la sensation désagréable d'un HUD « collé à la figure ».
 
 ---
 
 ## 2. Dimensionnement et ergonomie visuelle
 
-Les valeurs ci-dessous sont calculées par la fonction pure `computeHudPanelMetrics(distanceMeters)` dans [`src/vr/xrHudModel.ts`](../src/vr/xrHudModel.ts) pour une distance nominale de **1,6 m** :
+Les valeurs ci-dessous sont calculées par la fonction pure `computeHudPanelMetrics(distanceMeters)` dans [`src/ingame/xrHudModel.ts`](../src/ingame/xrHudModel.ts) pour une distance nominale de **1,6 m** :
 
 | Paramètre | Constante / Formule | Valeur à 1,6 m |
 | :--- | :--- | ---: |
@@ -52,7 +52,7 @@ Les valeurs ci-dessous sont calculées par la fonction pure `computeHudPanelMetr
 
 ## 3. Alerte directionnelle « doigt hors champ »
 
-Calculée par `computeFingerAlert(playerPos, playerYaw, finger)` dans [`src/vr/xrHudModel.ts`](../src/vr/xrHudModel.ts) à partir de l'état `finger` déjà synchronisé :
+Calculée par `computeFingerAlert(playerPos, playerYaw, finger)` dans [`src/ingame/xrHudModel.ts`](../src/ingame/xrHudModel.ts) à partir de l'état `finger` déjà synchronisé :
 
 - **Condition d'affichage :** `finger.phase === 'telegraph'` ou `'active'`, et angle relatif `|angleDeg| > 35°` (`FINGER_OFFSCREEN_THRESHOLD_DEG = 35`) par rapport à l'axe du regard (avec une tolérance flottante `1e-9` sur la borne exacte).
 - **Orientation et bord :**
@@ -69,7 +69,7 @@ Calculée par `computeFingerAlert(playerPos, playerYaw, finger)` dans [`src/vr/x
 
 ## 4. Vignettage de confort anti-cinétose et snap-turn
 
-### Formule pure (`src/vr/comfort.ts`)
+### Formule pure (`src/ingame/comfort.ts`)
 
 `computeVignetteOpacity(speed, angularSpeed, settings)` (sans Three.js ni DOM) combine la vitesse horizontale réelle et la vitesse angulaire artificielle :
 
@@ -101,14 +101,14 @@ Propriétés garanties par les tests :
 ### Rendu stéréo, snap-turn et séparation stricte des retours visuels
 
 - **`ComfortVignette` (`renderOrder: 900`)** : quad attaché directement à la caméra, noir neutre en dégradé radial (centre totalement dégagé jusqu'à `r = 0,26`, protégeant le cône central du HUD `±12°`).
-- **Snap-turn WebXR (`src/vr/input.ts`)** : lorsque deux manettes (`left` et `right`) sont détectées, la translation est sur la manette gauche et le stick droit effectue une rotation discrète par paliers de `±30°` (seuil d'activation `0,7`, réarmement `< 0,3`).
+- **Snap-turn WebXR (`src/ingame/input/`)** : lorsque deux manettes (`left` et `right`) sont détectées, la translation est sur la manette gauche et le stick droit effectue une rotation discrète par paliers de `±30°` (seuil d'activation `0,7`, réarmement `< 0,3`).
 - **Retours d'état distincts (`statusTintMesh`, `renderOrder: 950`)** : l'accroupissement (teinte périphérique cyan `#38bdf8`) et les dégâts (pulsation rouge `#f43f5e`) restent un quad totalement séparé du vignettage noir de confort, afin que le joueur distingue immédiatement « je bouge vite » de « je suis accroupi » ou « je viens d'être touché ».
 
 ### Accès dans le casque et persistance
 
 - **Dans le casque :** front montant sur les boutons `A/X` (`buttons[4]`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
-- **Hors casque / simulateur bureau (`?mode=sim`) :** touche `V` (confort), bouton `#btn-comfort` dans la barre `.vr-hud`, et touche `H` pour prévisualiser le panneau HUD 3D dans la scène.
-- **Suivi des mains et représentation 3D (`src/vr/XrHands.ts`, `src/vr/handTracking.ts`) :**
+- **Hors casque / simulateur bureau (`?mode=play`) :** touche `V` (confort), bouton `#btn-comfort` dans la barre `.vr-hud`, et touche `H` pour prévisualiser le panneau HUD 3D dans la scène.
+- **Suivi des mains et représentation 3D (`src/ingame/XrHands.ts`, `src/ingame/handTracking.ts`) :**
   - Les modèles de mains (`XRHandModelFactory` sur `handSpace`, et main générique low-poly 72 triangles sur `gripSpace` pour les manettes) conservent `renderOrder: 0` et `depthTest: true` : ils ne masquent donc jamais `XrHudOverlay` (`1000`, `depthTest: false`) ni `XrPromptPanel` (`1001`, `depthTest: false`).
   - Deux préférences locales complémentaires sont exposées dans la barre `.vr-hud` : `#btn-hands` (`tapman.vr.handsVisible`, affiche/masque les mains VR) et `#btn-hand-loco` (`tapman.vr.handLocomotion`, active/coupe l'avance par pincement main gauche en suivi des mains).
 - **Persistance :** clés `localStorage` `tapman.vr.comfortLevel`, `tapman.vr.handsVisible` et `tapman.vr.handLocomotion`, lues/écrites avec protection `try/catch`. Ces données restent strictement locales : elles n'entrent jamais dans la seed, le RNG, la simulation ni le protocole réseau.
@@ -120,5 +120,5 @@ Propriétés garanties par les tests :
 | Phase / Mode | Affichage actif |
 | :--- | :--- |
 | Hors session XR — saisie du code, écran « Prêt à démarrer », game over hors casque | HUD DOM et modales existantes (`.vr-hud`, `#join-overlay`, `#vr-ready-overlay`, `#vr-gameover-overlay`, `.vr-vignette`). |
-| Simulateur bureau (`?mode=sim`) | HUD DOM actif (optimisé par signature) + vignettage de confort WebGL actif + aperçu optionnel du HUD 3D via `H`. |
+| Simulateur bureau (`?mode=play`) | HUD DOM actif (optimisé par signature) + vignettage de confort WebGL actif + aperçu optionnel du HUD 3D via `H`. |
 | **En session `immersive-vr`** | Classe CSS `.vr-shell.xr-active` ajoutée : `.vr-hud`, `.vr-controls-hint`, `.vr-crosshair`, `.vr-vignette` et `.banner` sont masqués. Seuls le **HUD 3D (`XrHudOverlay`)**, le **vignettage de confort (`ComfortVignette`)** et le **retour d'état (`statusTintMesh`)** sont rendus dans la scène. |

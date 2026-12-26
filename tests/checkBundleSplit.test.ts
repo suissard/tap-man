@@ -37,11 +37,11 @@ describe('Script check-bundle-split.mjs', () => {
       const assetsDir = path.join(tmpDir, 'assets');
       fs.mkdirSync(assetsDir, { recursive: true });
       fs.writeFileSync(path.join(assetsDir, 'index-fake.js'), 'console.log("entry");');
-      fs.writeFileSync(path.join(assetsDir, 'VrApp-fake.js'), 'export class WebGLRenderer {}');
+      fs.writeFileSync(path.join(assetsDir, 'InGameApp-fake.js'), 'export class WebGLRenderer {}');
       fs.writeFileSync(
         path.join(tmpDir, 'index.html'),
         `<!doctype html><html><head>
-          <link rel="modulepreload" href="./assets/VrApp-fake.js">
+          <link rel="modulepreload" href="./assets/InGameApp-fake.js">
           <script type="module" src="./assets/index-fake.js"></script>
         </head><body></body></html>`,
       );
@@ -57,7 +57,7 @@ describe('Script check-bundle-split.mjs', () => {
           <script type="module" src="./assets/index-fake.js"></script>
         </head><body></body></html>`,
       );
-      fs.writeFileSync(path.join(assetsDir, 'index-fake.js'), 'import"./VrApp-fake.js";');
+      fs.writeFileSync(path.join(assetsDir, 'index-fake.js'), 'import"./InGameApp-fake.js";');
       const staticRes = cp.spawnSync('node', [scriptPath, tmpDir], { encoding: 'utf8' });
       expect(staticRes.status).not.toBe(0);
       expect(staticRes.stderr).toContain('importe statiquement');

@@ -4,7 +4,7 @@ import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import type { HostSnapshotPacket, RealtimeMessage, ReliableMessage } from '../src/net/protocol.ts';
 import type { PlayerState, SimState, Vec2 } from '../src/sim/types.ts';
-import type { VrInputFrame } from '../src/vr/input.ts';
+import type { PlayerInputFrame } from '../src/ingame/input/types.ts';
 
 interface SimClock {
   now(): number;
@@ -40,7 +40,7 @@ interface HarnessBinding {
 }
 
 /**
- * Vrais `MobileApp` et `VrApp` reliés par un réseau simulé (latence, pertes, coupures).
+ * Vrais `MobileApp` et `InGameApp` reliés par un réseau simulé (latence, pertes, coupures).
  * Seuls WebGL et WebRTC sont remplacés.
  *
  * Chaque session créée par `createSession()` possède sa propre horloge injectée, sa propre
@@ -107,8 +107,8 @@ vi.mock('../src/net/peerSession.ts', () => ({
   },
 }));
 
-vi.mock('../src/vr/VrScene.ts', () => ({
-  VrScene: class {
+vi.mock('../src/ingame/InGameScene.ts', () => ({
+  InGameScene: class {
     private readonly binding: HarnessBinding;
     renderer: {
       domElement: HTMLCanvasElement;
@@ -150,14 +150,14 @@ import { isGadgetCell } from '../src/sim/gadgetLayout.ts';
 import { gridToWorld } from '../src/sim/maze.ts';
 import { findShortestPath } from '../src/sim/pathfinding.ts';
 import { getForwardVector } from '../src/sim/vision.ts';
-import { VrApp } from '../src/vr/VrApp.ts';
-import { computeCameraRay } from '../src/vr/aim.ts';
-import { keypadKeyAt } from '../src/vr/gadgetInteraction.ts';
+import { InGameApp } from '../src/ingame/InGameApp.ts';
+import { computeCameraRay } from '../src/ingame/aim.ts';
+import { keypadKeyAt } from '../src/ingame/gadgetInteraction.ts';
 
 interface Internals {
   simState: SimState;
   player: PlayerState;
-  input: { sample: () => VrInputFrame };
+  input: { sample: () => PlayerInputFrame };
   calibratedHeight: number | null;
 }
 
@@ -185,11 +185,11 @@ interface SessionOptions {
 
 interface IntegrationSession {
   readonly host: MobileApp;
-  readonly client: VrApp;
+  readonly client: InGameApp;
   readonly clock: SimClock;
   readonly net: NetBridge;
   readonly xr: XrBridge;
-  readonly input: VrInputFrame;
+  readonly input: PlayerInputFrame;
   waypoints: Vec2[];
   triggerNext: boolean;
   itemNext: boolean;
@@ -252,12 +252,12 @@ function createSession(options: SessionOptions = {}): IntegrationSession {
   document.body.append(hostRoot, clientRoot);
 
   const host = new MobileApp(hostRoot);
-  const client = new VrApp(clientRoot, 'sim', 'ABCD');
+  const client = new InGameApp(clientRoot, 'ABCD');
   // Le code saisi doit être celui de l'hôte (vérifié à la poignée de main).
   const code = (host as unknown as { roomCode: string }).roomCode;
   (client as unknown as { connectedCode: string }).connectedCode = code;
 
-  const input: VrInputFrame = {
+  const input: PlayerInputFrame = {
     moveForward: 0,
     moveRight: 0,
     yaw: 0,
@@ -269,9 +269,10 @@ function createSession(options: SessionOptions = {}): IntegrationSession {
     hasValidXrPose: false,
     headsetResting: false,
     recenterPressed: false,
-    triggerPressed: false,
+    confirmPressed: false,
     firePressed: false,
-    useItemPressed: false,
+    actionPressed: false,
+    actionHeld: false,
     aim: null,
     calibratePressed: false,
     comfortCyclePressed: false,
@@ -306,9 +307,9 @@ function createSession(options: SessionOptions = {}): IntegrationSession {
         for (const m of due) m.deliver();
 
         // Dirige le joueur vers le prochain point de passage.
-        input.triggerPressed = session.triggerNext;
+        input.confirmPressed = session.triggerNext;
         session.triggerNext = false;
-        input.useItemPressed = session.itemNext;
+        input.actionPressed = session.itemNext;
         session.itemNext = false;
         input.firePressed = session.fireNext;
         session.fireNext = false;

@@ -4,6 +4,7 @@ import {
   HostBackgroundGuard,
   VrActivityGuard,
   buildModeUrl,
+  parseAppMode,
   parseDesktopSessionFlag,
 } from '../src/sessionPolicy.ts';
 import {
@@ -122,13 +123,13 @@ describe('Politique de session de bureau et cycle de vie WebXR', () => {
     expect(parseDesktopSessionFlag(new URLSearchParams('mode=sim&code=ABCD&desktop=1'))).toBe(true);
 
     expect(buildModeUrl('mobile')).toBe('?mode=mobile');
-    expect(buildModeUrl('sim', { code: 'ABCD' })).toBe('?mode=sim&code=ABCD');
-    expect(buildModeUrl('sim', { code: 'ABCD', desktopSession: false })).toBe('?mode=sim&code=ABCD');
-    expect(buildModeUrl('sim', { code: 'ABCD', desktopSession: true })).toBe(
-      '?mode=sim&code=ABCD&desktop=1',
+    expect(buildModeUrl('play', { code: 'ABCD' })).toBe('?mode=play&code=ABCD');
+    expect(buildModeUrl('play', { code: 'ABCD', desktopSession: false })).toBe('?mode=play&code=ABCD');
+    expect(buildModeUrl('play', { code: 'ABCD', desktopSession: true })).toBe(
+      '?mode=play&code=ABCD&desktop=1',
     );
-    expect(buildModeUrl('vr', { desktopSession: true, basePath: 'https://example.test/' })).toBe(
-      'https://example.test/?mode=vr&desktop=1',
+    expect(buildModeUrl('play', { desktopSession: true, basePath: 'https://example.test/' })).toBe(
+      'https://example.test/?mode=play&desktop=1',
     );
 
     // Aucun changement de visibilité ne peut activer desktopSession.
@@ -204,5 +205,15 @@ describe('Politique de session de bureau et cycle de vie WebXR', () => {
       inactiveReason: null,
       needsBackgroundKeepalive: false,
     });
+  });
+});
+
+describe('Mode demandé par l’URL', () => {
+  it('ouvre la vue commune pour play et pour les anciens liens vr et sim', () => {
+    const mode = (query: string) => parseAppMode(new URLSearchParams(query));
+    expect(['mode=play', 'mode=vr', 'mode=sim'].map(mode)).toEqual(['play', 'play', 'play']);
+    expect(mode('mode=mobile')).toBe('mobile');
+    expect(mode('')).toBeNull();
+    expect(mode('mode=autre')).toBeNull();
   });
 });

@@ -40,8 +40,8 @@ import {
   applySnapshotUpdate,
   createInitialVrHudState,
   deriveVrHudView,
-} from '../src/vr/hudState.ts';
-import { deriveXrHudRenderData, formatLivesReadout } from '../src/vr/xrHudModel.ts';
+} from '../src/ingame/hudState.ts';
+import { deriveXrHudRenderData, formatLivesReadout } from '../src/ingame/xrHudModel.ts';
 
 class MemoryStorage implements TuningStorage {
   readonly data = new Map<string, string>();

@@ -1,6 +1,6 @@
 # Pause d'inactivité VR — Déclencheurs, différences casque / simulateur et seuils
 
-Ce document précise le fonctionnement de la pause d'inactivité VR côté hôte mobile (`src/sessionPolicy.ts`, `src/mobile/MobileApp.ts`) et son lien avec l'émission continue de pose côté client (`src/vr/VrApp.ts`).
+Ce document précise le fonctionnement de la pause d'inactivité VR côté hôte mobile (`src/sessionPolicy.ts`, `src/mobile/MobileApp.ts`) et son lien avec l'émission continue de pose côté client (`src/ingame/InGameApp.ts`).
 
 ---
 

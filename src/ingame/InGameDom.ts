@@ -2,9 +2,10 @@ import type { PeerDiagnostics } from '../net/peerSession.ts';
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
 import type { VrHudView } from './hudState.ts';
+import type { TouchElements } from './input/touch.ts';
+import type { ControlScheme } from './input/types.ts';
 
-export interface VrDomOptions {
-  mode: 'vr' | 'sim';
+export interface InGameDomOptions {
   desktopSession: boolean;
   prefilledCode: string;
   comfortLabel: string;
@@ -14,7 +15,7 @@ export interface VrDomOptions {
   handLocoLabel: string;
 }
 
-export interface VrDomHudInput {
+export interface InGameDomHudInput {
   view: VrHudView;
   hostPaused: boolean;
   xrSupported: boolean;
@@ -26,10 +27,13 @@ export interface VrDomHudInput {
   /** Munitions laser, `null` tant qu'aucune partie n'est chargée. */
   ammo: number | null;
   effectsText: string;
+  /** Bouton d'action tactile : ce qu'il ferait, et s'il y a quelque chose à faire. */
+  actionLabel: string;
+  actionReady: boolean;
 }
 
-/** Tout le DOM du client VR (hors scène 3D) : structure, HUD bureau, bannières et modales. */
-export class VrDom {
+/** Tout le DOM de la vue en jeu (hors scène 3D) : HUD, commandes tactiles, bannières, modales. */
+export class InGameDom {
   readonly shellEl: HTMLElement;
   readonly canvasHostEl: HTMLElement;
   readonly codeInputEl: HTMLInputElement;
@@ -43,11 +47,12 @@ export class VrDom {
   readonly recenterBtnEl: HTMLButtonElement;
   readonly calibrateBtnEl: HTMLButtonElement;
   readonly readyEnterBtnEl: HTMLButtonElement;
-  readonly readyCalibrateBtnEl: HTMLButtonElement;
+  readonly readyScreenBtnEl: HTMLButtonElement;
   readonly retryBtnEl: HTMLButtonElement;
+  readonly menuBtnEl: HTMLButtonElement;
+  readonly touch: TouchElements;
 
   private readonly root: HTMLElement;
-  private readonly mode: 'vr' | 'sim';
   private readonly joinOverlayEl: HTMLElement;
   private readonly joinStatusEl: HTMLElement;
   private readonly livesEl: HTMLElement;
@@ -67,20 +72,17 @@ export class VrDom {
   private readonly gameoverOverlayEl: HTMLElement;
   private readonly gameoverTitleEl: HTMLElement;
   private readonly gameoverDescEl: HTMLElement;
+  private readonly hintEl: HTMLElement;
+  private readonly actionLabelEl: HTMLElement;
+  private readonly touchAmmoEl: HTMLElement;
   private lastSignature = '';
 
-  constructor(root: HTMLElement, options: VrDomOptions) {
+  constructor(root: HTMLElement, options: InGameDomOptions) {
     this.root = root;
-    this.mode = options.mode;
     const desktopStripHtml = options.desktopSession
       ? `<div class="desktop-session-strip vr-desktop-strip" id="vr-desktop-strip" role="status">${DESKTOP_SESSION_BANNER_TEXT}</div>`
       : '';
     const shellClass = options.desktopSession ? 'vr-shell desktop-session' : 'vr-shell';
-
-    const hintText =
-      options.mode === 'sim'
-        ? 'WASD / ZQSD : déplacer · Souris (ou ←/→) : regarder · Clic / F : tirer · C : accroupir · E : objet · K : calibrer · R : recentrer · M : mode assis · V : confort · N : son · H : HUD 3D'
-        : 'Manettes : stick déplacer / snap-turn · gâchette tirer · grip agripper · A/X confort · B/Y calibrer | Mains : pincement gauche avancer · pincement droit tirer · poing agripper';
 
     root.innerHTML = `
       <div class="${shellClass}">
@@ -88,6 +90,18 @@ export class VrDom {
         <div class="vr-canvas-host" id="vr-canvas-host"></div>
         <div class="vr-vignette" id="vr-vignette"></div>
         <div class="vr-crosshair"></div>
+
+        <div class="touch-layer" id="touch-layer">
+          <div class="touch-stick touch-stick-move" id="touch-move" aria-label="Se déplacer"><i></i></div>
+          <div class="touch-stick touch-stick-camera" id="touch-camera" aria-label="Caméra"><i></i></div>
+          <button class="touch-btn touch-crouch" id="touch-crouch" type="button">S’accroupir</button>
+          <button class="touch-btn touch-action" id="touch-action" type="button">
+            <span id="touch-action-label">Action</span>
+          </button>
+          <button class="touch-btn touch-fire" id="touch-fire" type="button">
+            <span>Tir</span><small id="touch-ammo">—</small>
+          </button>
+        </div>
 
         <div class="vr-hud">
           <div class="vr-hud-box">
@@ -103,6 +117,10 @@ export class VrDom {
             <button class="btn btn-small btn-success hidden" id="btn-enter-vr" type="button">
               Entrer en VR
             </button>
+            <button class="btn btn-small hud-menu-btn" id="btn-menu" type="button" aria-expanded="false">
+              Réglages
+            </button>
+            <div class="hud-settings">
             <button class="btn btn-small" id="btn-comfort" type="button">${options.comfortLabel}</button>
             <button class="btn btn-small" id="btn-audio" type="button">${options.audioLabel}</button>
             <button class="btn btn-small" id="btn-seated" type="button">${options.seatedLabel}</button>
@@ -111,6 +129,7 @@ export class VrDom {
             <button class="btn btn-small" id="btn-recenter" type="button">Recentrer</button>
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
+            </div>
           </div>
         </div>
 
@@ -121,13 +140,13 @@ export class VrDom {
           </button>
         </div>
 
-        <div class="vr-controls-hint">${hintText}</div>
+        <div class="vr-controls-hint" id="controls-hint"></div>
 
         <div class="overlay" id="join-overlay">
           <div class="modal">
-            <h2>${options.mode === 'sim' ? 'Simulateur VR (Bureau)' : 'Client Casque VR (WebXR)'}</h2>
+            <h2>Entrer dans le labyrinthe</h2>
             <p>
-              Saisissez le code à 4 caractères affiché sur l’écran mobile hôte pour vous connecter en P2P.
+              Saisissez le code à 4 caractères affiché par le joueur qui tient la carte. Casque VR, ordinateur ou téléphone.
             </p>
             <input
               id="code-input"
@@ -154,12 +173,10 @@ export class VrDom {
               La partie est en attente : aucun fantôme ne bouge tant que vous n’avez pas confirmé votre entrée.
             </p>
             <div class="row">
-              <button class="btn btn-success" id="btn-ready-enter" type="button">
-                Entrer en VR / Démarrer
+              <button class="btn btn-success hidden" id="btn-ready-enter" type="button">
+                Entrer en VR
               </button>
-              <button class="btn" id="btn-ready-calibrate" type="button">
-                Calibrer et démarrer
-              </button>
+              <button class="btn btn-success" id="btn-ready-screen" type="button">Démarrer</button>
             </div>
           </div>
         </div>
@@ -205,16 +222,40 @@ export class VrDom {
     this.readyTitleEl = this.must('#vr-ready-title');
     this.readyDescEl = this.must('#vr-ready-desc');
     this.readyEnterBtnEl = this.must<HTMLButtonElement>('#btn-ready-enter');
-    this.readyCalibrateBtnEl = this.must<HTMLButtonElement>('#btn-ready-calibrate');
+    this.readyScreenBtnEl = this.must<HTMLButtonElement>('#btn-ready-screen');
     this.gameoverOverlayEl = this.must('#vr-gameover-overlay');
     this.gameoverTitleEl = this.must('#vr-gameover-title');
     this.gameoverDescEl = this.must('#vr-gameover-desc');
+    this.menuBtnEl = this.must<HTMLButtonElement>('#btn-menu');
+    this.hintEl = this.must('#controls-hint');
+    this.actionLabelEl = this.must('#touch-action-label');
+    this.touchAmmoEl = this.must('#touch-ammo');
+    this.touch = {
+      layer: this.must('#touch-layer'),
+      moveStick: this.must('#touch-move'),
+      cameraStick: this.must('#touch-camera'),
+      fireButton: this.must('#touch-fire'),
+      actionButton: this.must('#touch-action'),
+      crouchButton: this.must('#touch-crouch'),
+    };
   }
 
   private must<T extends HTMLElement = HTMLElement>(selector: string): T {
     const el = this.root.querySelector<T>(selector);
     if (!el) throw new Error(`Élément DOM introuvable : ${selector}`);
     return el;
+  }
+
+  /** Affiche les commandes tactiles ou l'aide clavier selon le moyen de contrôle. */
+  setControlScheme(scheme: ControlScheme, hint: string): void {
+    this.shellEl.dataset.scheme = scheme;
+    this.hintEl.textContent = hint;
+    this.hintEl.classList.toggle('hidden', hint === '');
+  }
+
+  toggleMenu(): void {
+    const open = this.shellEl.classList.toggle('menu-open');
+    this.menuBtnEl.setAttribute('aria-expanded', String(open));
   }
 
   setJoinStatus(text: string, isError = false): void {
@@ -267,7 +308,7 @@ export class VrDom {
   }
 
   /** Met à jour le HUD bureau ; n'écrit dans le DOM que si quelque chose a changé. */
-  updateHud(input: VrDomHudInput): void {
+  updateHud(input: InGameDomHudInput): void {
     const signature = JSON.stringify(input);
     if (signature === this.lastSignature) return;
     this.lastSignature = signature;
@@ -282,6 +323,11 @@ export class VrDom {
     this.gameStatusEl.className = `badge ${
       view.gameOverOverlay === 'defeat' ? 'badge-err' : isOk ? 'badge-ok' : 'badge-warn'
     }`;
+    this.touchAmmoEl.textContent = String(input.ammo ?? '—');
+    this.touch.fireButton.classList.toggle('empty', input.ammo === 0);
+    this.actionLabelEl.textContent = input.actionLabel;
+    this.touch.actionButton.classList.toggle('ready', input.actionReady);
+    this.touch.crouchButton.classList.toggle('active', input.crouching === true);
     this.effectsEl.textContent = input.effectsText;
     this.effectsEl.classList.toggle('hidden', input.effectsText === '');
 
@@ -291,11 +337,10 @@ export class VrDom {
         ? 'Partie en pause'
         : `Niveau ${view.level} — en attente de démarrage`;
       this.readyDescEl.textContent = view.statusMessage;
-      this.readyEnterBtnEl.textContent = view.isResuming
-        ? 'Reprendre la partie'
-        : this.mode === 'vr' && input.xrSupported
-          ? 'Entrer en VR'
-          : 'Entrer en VR / Démarrer';
+      const verb = view.isResuming ? 'Reprendre' : 'Démarrer';
+      this.readyEnterBtnEl.classList.toggle('hidden', !input.xrSupported);
+      this.readyScreenBtnEl.textContent = input.xrSupported ? `${verb} sur cet écran` : verb;
+      this.readyScreenBtnEl.classList.toggle('btn-success', !input.xrSupported);
     }
 
     this.gameoverOverlayEl.classList.toggle('hidden', view.gameOverOverlay === null);

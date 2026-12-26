@@ -7,7 +7,7 @@ import { startIncident } from '../src/sim/gadgets.ts';
 import {
   GadgetInteraction,
   dispatchGrabUseAction,
-} from '../src/vr/gadgetInteraction.ts';
+} from '../src/ingame/gadgetInteraction.ts';
 import {
   GRAB_CLOSE_THRESHOLD_M,
   PINCH_CLOSE_THRESHOLD_M,
@@ -18,9 +18,9 @@ import {
   loadHandsVisible,
   saveHandLocomotionEnabled,
   saveHandsVisible,
-} from '../src/vr/handTracking.ts';
-import { WebXrInputAdapter } from '../src/vr/input.ts';
-import { XrHands, type HandModelFactoryLike } from '../src/vr/XrHands.ts';
+} from '../src/ingame/handTracking.ts';
+import { WebXrInputAdapter } from '../src/ingame/input/webxr.ts';
+import { XrHands, type HandModelFactoryLike } from '../src/ingame/XrHands.ts';
 
 interface Vec3 {
   x: number;
@@ -337,9 +337,9 @@ describe('3. Source inconnue ignorée proprement', () => {
     const sample = adapter.sample(1 / 60, DEFAULT_STANDING_HEIGHT, makeFakeFrame({}), 0);
     expect(sample.xrActive).toBe(true);
     expect(sample.hands).toEqual([]);
-    expect(sample.triggerPressed).toBe(false);
+    expect(sample.confirmPressed).toBe(false);
     expect(sample.firePressed).toBe(false);
-    expect(sample.useItemPressed).toBe(false);
+    expect(sample.actionPressed).toBe(false);
     expect(sample.moveForward).toBe(0);
     expect(sample.moveRight).toBe(0);
   });
@@ -551,8 +551,8 @@ describe('6. Prise unifiée : poing (suivi des mains) === squeeze (manette)', ()
       ],
     };
     const fController = adapter.sample(1 / 60, DEFAULT_STANDING_HEIGHT, makeFakeFrame({}), 0);
-    expect(fController.useItemPressed).toBe(true);
-    dispatchGrabUseAction(fController.useItemPressed, false, onUseHeldItem);
+    expect(fController.actionPressed).toBe(true);
+    dispatchGrabUseAction(fController.actionPressed, false, onUseHeldItem);
     expect(onUseHeldItem).toHaveBeenCalledTimes(1);
 
     // Relâchement.
@@ -571,10 +571,10 @@ describe('6. Prise unifiée : poing (suivi des mains) === squeeze (manette)', ()
       inputSources: [{ handedness: 'right', gamepad: null, hand }],
     };
     const fHand = adapter.sample(1 / 60, DEFAULT_STANDING_HEIGHT, makeFakeFrame({ jointPoses }), 0);
-    expect(fHand.useItemPressed).toBe(true);
+    expect(fHand.actionPressed).toBe(true);
     expect(fHand.hands?.[0]?.grab).toBe(true);
     expect(fHand.hands?.[0]?.grip).toBe(true);
-    dispatchGrabUseAction(fHand.useItemPressed, false, onUseHeldItem);
+    dispatchGrabUseAction(fHand.actionPressed, false, onUseHeldItem);
     expect(onUseHeldItem).toHaveBeenCalledTimes(2);
   });
 
@@ -639,7 +639,7 @@ describe('6. Prise unifiée : poing (suivi des mains) === squeeze (manette)', ()
           player: state.player,
           ray: null,
           fire: false,
-          useHeld: false,
+          actionHeld: false,
           hands: input.hands ?? [],
           xrActive: true,
           dt: 1 / 60,

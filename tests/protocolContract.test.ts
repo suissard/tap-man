@@ -30,9 +30,9 @@ describe('Contrat protocole hôte mobile -> client VR', () => {
     expect(mobileSrc).not.toMatch(/\bt\s*:\s*['"`]/);
   });
 
-  it('assure que chaque type t produit par MobileApp est traité par VrApp ou documenté retiré', async () => {
+  it('assure que chaque type t produit par MobileApp est traité par InGameApp ou documenté retiré', async () => {
     const mobileSrc = await readSource('src/mobile/MobileApp.ts');
-    const vrSrc = await readSource('src/vr/VrApp.ts');
+    const vrSrc = await readSource('src/ingame/InGameApp.ts');
 
     const simState = createSimState(101, 1);
     const snapshot = buildHostSnapshot(simState, 1, false, 100);
@@ -95,7 +95,7 @@ describe('Contrat protocole hôte mobile -> client VR', () => {
 
     expect(emittedTypes.size).toBeGreaterThan(0);
 
-    // Recense tous les types traités côté VrApp.ts (onRealtimeMessage + handleReliableMessage).
+    // Recense tous les types traités côté InGameApp.ts (onRealtimeMessage + handleReliableMessage).
     const handledTypes = new Set<string>();
     if (/msg\.t\s*!==\s*'s'/.test(vrSrc)) {
       handledTypes.add('s');
@@ -114,7 +114,7 @@ describe('Contrat protocole hôte mobile -> client VR', () => {
     for (const emitted of emittedTypes) {
       expect(
         handledTypes.has(emitted) || retiredSet.has(emitted),
-        `Le message "${emitted}" produit par MobileApp n'est ni traité par VrApp ni listé dans RETIRED_HOST_EVENT_TYPES.`,
+        `Le message "${emitted}" produit par MobileApp n'est ni traité par InGameApp ni listé dans RETIRED_HOST_EVENT_TYPES.`,
       ).toBe(true);
     }
 

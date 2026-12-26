@@ -103,7 +103,7 @@ export class DoorCodeModal {
       <div class="modal door-code-modal">
         <h2 id="door-code-title">Porte verrouillée</h2>
         <p class="door-code-hint">
-          Saisissez le code à ${this.codeLength} chiffres lu en chiffres romains sur la porte en VR.
+          Saisissez le code à ${this.codeLength} chiffres lu en chiffres romains sur la porte par le coureur.
         </p>
         <div class="door-code-slots" id="door-code-slots" aria-live="polite"></div>
         <p class="door-code-error hidden" id="door-code-error" role="alert"></p>

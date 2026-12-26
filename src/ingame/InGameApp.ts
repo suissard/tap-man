@@ -19,7 +19,6 @@ import {
   INCIDENT_LABELS,
   NETWORK_SYNC_INTERVAL,
   applyGadgetCells,
-  castLaser,
   computeJoystickStep,
   createInitialFingerState,
   generateMaze,
@@ -30,13 +29,10 @@ import {
   validateCalibrationHeight,
   type FingerState,
   type IncidentKind,
-  type InteractDevice,
-  type LaserRay,
   type MazeData,
   type PlayerState,
   type Vec2,
 } from '../sim/index.ts';
-import { computeCameraRay, computeControllerRay, rigToWorld } from './aim.ts';
 import { CalibrationCountdown, canRecalibrateInGame } from './calibration.ts';
 import {
   formatComfortLabel,
@@ -47,10 +43,12 @@ import {
   type KeyValueStorage,
 } from './comfort.ts';
 import {
-  GadgetInteraction,
-  dispatchGrabUseAction,
-  type GadgetInteractionResult,
-} from './gadgetInteraction.ts';
+  ACTION_LABELS,
+  CONTROLS_HINTS,
+  actionButtonLabel,
+  describeExtras,
+  gadgetHint,
+} from './controlHints.ts';
 import {
   loadHandLocomotionEnabled,
   loadHandsVisible,
@@ -72,13 +70,8 @@ import {
   markLocalVrReadySent,
   type VrHudState,
 } from './hudState.ts';
-import {
-  SimInputAdapter,
-  WebXrInputAdapter,
-  type HandPose,
-  type VrInputFrame,
-  type VrInputSource,
-} from './input.ts';
+import { PlayerInput } from './input/playerInput.ts';
+import type { HandPose, PlayerInputFrame } from './input/types.ts';
 import {
   applySnapTurn,
   computeInitialCorridorYaw,
@@ -93,9 +86,15 @@ import {
   updateRoomScaleRig,
   type RoomScaleState,
 } from './locomotion.ts';
+import {
+  PlayerInteractions,
+  type ActionResult,
+  type ActionTarget,
+  type InteractionWorld,
+} from './PlayerInteractions.ts';
 import { SpatialAudio, loadAudioEnabled, saveAudioEnabled } from './SpatialAudio.ts';
-import { VrDom } from './VrDom.ts';
-import { VrScene } from './VrScene.ts';
+import { InGameDom } from './InGameDom.ts';
+import { InGameScene } from './InGameScene.ts';
 import { computeFingerAlert, deriveXrHudRenderData } from './xrHudModel.ts';
 import { deriveXrPrompt } from './xrPrompt.ts';
 
@@ -107,25 +106,6 @@ const INCIDENT_TOAST_SECONDS = 6;
 const DAMAGE_FLASH_SECONDS = 0.55;
 /** Distance (m) sous laquelle les manettes vibrent à l'approche d'un fantôme. */
 const HAPTIC_GHOST_RANGE = 4;
-
-const GADGET_HINTS: Readonly<Record<InteractDevice, Record<'vr' | 'sim', string>>> = {
-  crank: {
-    vr: 'Manivelle : saisissez la poignée (grip) et tournez',
-    sim: 'Manivelle : maintenez E',
-  },
-  breaker: {
-    vr: 'Disjoncteur : saisissez le levier (grip) et relevez-le',
-    sim: 'Disjoncteur : maintenez E',
-  },
-  lever: {
-    vr: 'Levier : tenez-le (grip) pendant que le mobile appuie sur la dalle',
-    sim: 'Levier : maintenez E pendant que le mobile appuie sur la dalle',
-  },
-  keypad: {
-    vr: 'Porte verrouillée : dictez les chiffres romains au mobile',
-    sim: 'Porte verrouillée : dictez les chiffres romains au mobile',
-  },
-};
 
 const INCIDENT_HINTS: Readonly<Record<IncidentKind, string>> = {
   blackout: 'Panne de courant ! Trouvez le disjoncteur qui crépite',
@@ -165,31 +145,21 @@ function formatHandLocoLabel(enabled: boolean): string {
   return enabled ? 'Pincement : avance' : 'Pincement : fixe';
 }
 
-/** Résumé « objet tenu · effets actifs » du HUD, à la seconde près. */
-export function describeExtras(extras: SnapshotExtras): string {
-  const parts: string[] = [];
-  if (extras.heldItem) parts.push(`${BONUS_LABELS[extras.heldItem]} (E / grip)`);
-  for (const kind of ['power', 'titan', 'xray'] as const) {
-    if (extras[kind] > 0) parts.push(`${BONUS_LABELS[kind]} ${Math.ceil(extras[kind])} s`);
-  }
-  return parts.join(' · ');
-}
-
 /**
- * Client VR unifié : fonctionne à l'identique en mode WebXR (défaut sur casque)
- * et en mode simulateur bureau (`?mode=sim`). Seul `VrInputSource` change.
+ * Vue du coureur, à la première personne, sur casque (WebXR), ordinateur ou écran tactile.
+ * Une seule partie, une seule logique : `PlayerInput` traduit l'appareil en intentions,
+ * `PlayerInteractions` décide de leur effet, cette classe l'envoie à l'hôte et l'affiche.
  *
  * Répartition : la posture (hauteur, taille debout, orientation) appartient toujours au
  * client ; la position lui appartient pendant la partie, sauf quand l'hôte impose la
  * sienne en changeant `poseEpoch`.
  */
-export class VrApp {
-  private readonly mode: 'vr' | 'sim';
+export class InGameApp {
   private readonly desktopSession: boolean;
   private readonly activityGuard: VrActivityGuard;
-  private readonly dom: VrDom;
-  private readonly sceneView: VrScene;
-  private readonly input: VrInputSource;
+  private readonly dom: InGameDom;
+  private readonly sceneView: InGameScene;
+  private readonly input: PlayerInput;
   private readonly audio: SpatialAudio;
   private readonly snapSeqGuard = new SequenceGuard();
 
@@ -214,12 +184,12 @@ export class VrApp {
   private connectedCode = '';
   private networkLabel = 'Déconnecté';
   private comfortLevel: ComfortLevel;
-  private simHud3dPreview = false;
+  private hud3dPreview = false;
 
   /** Taille debout mesurée par le joueur ; conservée d'une manche et d'une connexion à l'autre. */
   private calibratedHeight: number | null = null;
   private calibration: CalibrationCountdown | null = null;
-  private lastInput: VrInputFrame | null = null;
+  private lastInput: PlayerInputFrame | null = null;
   private seatedMode: boolean;
   private handsVisible: boolean;
   private handLocomotionEnabled: boolean;
@@ -235,8 +205,9 @@ export class VrApp {
   private prevYaw: number | null = null;
   private toast: { text: string; remaining: number } | null = null;
   private hapticCooldown = 0;
-  private readonly gadgetInteraction = new GadgetInteraction();
-  private gadgetFocus: InteractDevice | null = null;
+  private readonly interactions = new PlayerInteractions();
+  private gadgetFocus: ActionResult['focus'] = null;
+  private actionTarget: ActionTarget | null = null;
   private crankHandAngle: number | null = null;
 
   private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
@@ -259,7 +230,7 @@ export class VrApp {
   private readonly onXrReferenceSpaceResetBound = () => this.resetRoomScale();
   private readonly onXrSessionEndBound = () => {
     this.dom.shellEl.classList.remove('xr-active');
-    this.sceneView.setXrHudVisible(this.simHud3dPreview);
+    this.sceneView.setXrHudVisible(this.hud3dPreview);
     if (this.xrSupported) this.dom.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     this.calibration = null;
@@ -268,8 +239,7 @@ export class VrApp {
     if (reason) this.notifyVrInactive(reason);
   };
 
-  constructor(root: HTMLElement, mode: 'vr' | 'sim', prefilledCode = '', desktopSession = false) {
-    this.mode = mode;
+  constructor(root: HTMLElement, prefilledCode = '', desktopSession = false) {
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
     const storage = safeGetLocalStorage();
@@ -279,8 +249,7 @@ export class VrApp {
     this.handLocomotionEnabled = loadHandLocomotionEnabled(storage);
     this.audio = new SpatialAudio(loadAudioEnabled(storage));
 
-    this.dom = new VrDom(root, {
-      mode,
+    this.dom = new InGameDom(root, {
       desktopSession,
       prefilledCode,
       comfortLabel: formatComfortLabel(this.comfortLevel),
@@ -289,17 +258,22 @@ export class VrApp {
       handsLabel: formatHandsLabel(this.handsVisible),
       handLocoLabel: formatHandLocoLabel(this.handLocomotionEnabled),
     });
-    this.sceneView = new VrScene(this.dom.canvasHostEl);
+    this.sceneView = new InGameScene(this.dom.canvasHostEl);
     this.sceneView.setHandsVisible?.(this.handsVisible);
-    this.input =
-      mode === 'sim'
-        ? new SimInputAdapter(this.sceneView.renderer.domElement)
-        : new WebXrInputAdapter(this.sceneView.renderer);
-    this.input.setHandLocomotionEnabled?.(this.handLocomotionEnabled);
+    this.input = new PlayerInput(this.sceneView.renderer, this.dom.touch);
+    this.input.setHandLocomotionEnabled(this.handLocomotionEnabled);
 
     const { dom } = this;
     // Les navigateurs n'autorisent le son qu'après un geste de l'utilisateur.
-    dom.shellEl.addEventListener('pointerdown', () => this.audio.unlock());
+    dom.shellEl.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.audio.unlock();
+        this.updateControlScheme(e);
+      },
+      { capture: true },
+    );
+    dom.menuBtnEl.addEventListener('click', () => dom.toggleMenu());
     dom.codeInputEl.addEventListener('input', () => {
       dom.codeInputEl.value = normalizeRoomCode(dom.codeInputEl.value);
     });
@@ -315,8 +289,11 @@ export class VrApp {
     dom.recenterBtnEl.addEventListener('click', () => this.recenterView(this.lastInput));
     dom.calibrateBtnEl.addEventListener('click', () => this.recalibrateInGame());
     dom.enterVrBtnEl.addEventListener('click', () => void this.enterWebXr());
-    dom.readyEnterBtnEl.addEventListener('click', () => this.startFromOverlay('enter_vr'));
-    dom.readyCalibrateBtnEl.addEventListener('click', () => this.startFromOverlay('calibrate'));
+    dom.readyEnterBtnEl.addEventListener('click', () => {
+      if (this.activeXrSession) this.confirmVrReady('enter_vr');
+      else void this.enterWebXr();
+    });
+    dom.readyScreenBtnEl.addEventListener('click', () => this.startOnScreen());
     dom.retryBtnEl.addEventListener('click', () => this.connectWithCode());
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
@@ -324,6 +301,7 @@ export class VrApp {
     window.addEventListener('focus', this.onWindowFocusBound);
     window.addEventListener('pagehide', this.onPageHideBound);
 
+    this.dom.setControlScheme(this.input.scheme, CONTROLS_HINTS[this.input.scheme]);
     void this.detectWebXrSupport();
 
     this.updateHud();
@@ -351,16 +329,11 @@ export class VrApp {
   /* ---------------------------------------------------------------- Session WebXR */
 
   private async detectWebXrSupport(): Promise<void> {
-    if (this.mode !== 'vr') return;
     try {
       this.xrSupported = (await navigator.xr?.isSessionSupported('immersive-vr')) ?? false;
       if (this.xrSupported) {
         this.dom.enterVrBtnEl.classList.remove('hidden');
         this.updateHud();
-      } else {
-        this.dom.setJoinStatus(
-          'WebXR immersif non détecté sur ce navigateur. Vous pouvez tout de même rejoindre ou utiliser ?mode=sim.',
-        );
       }
     } catch {
       this.xrSupported = false;
@@ -476,7 +449,7 @@ export class VrApp {
         session.sendReliable({
           v: PROTOCOL_VERSION,
           t: 'hello',
-          role: this.mode,
+          role: this.activeXrSession ? 'vr' : 'sim',
           code: this.connectedCode,
         });
         this.updateHud();
@@ -563,7 +536,7 @@ export class VrApp {
     }
     if (now.heldItem && now.heldItem !== before.heldItem) {
       this.audio.play('bonus');
-      this.showToast(`${BONUS_LABELS[now.heldItem]} : ${this.mode === 'sim' ? 'touche E' : 'grip'}`);
+      this.showToast(`${BONUS_LABELS[now.heldItem]} : ${ACTION_LABELS[this.input.scheme]}`);
     }
     for (const kind of ['power', 'titan', 'xray'] as const) {
       if (now[kind] > before[kind]) {
@@ -715,13 +688,19 @@ export class VrApp {
 
   /* ---------------------------------------------------------------- Actions du joueur */
 
-  private startFromOverlay(trigger: VrReadyTrigger): void {
+  /** Joue à l'écran, au clavier ou au toucher, même si un casque est disponible. */
+  private startOnScreen(): void {
     this.audio.unlock();
-    if (this.mode === 'vr' && this.xrSupported && !this.activeXrSession) {
-      void this.enterWebXr();
-      return;
-    }
-    this.confirmVrReady(trigger);
+    this.input.capturePointer();
+    this.confirmVrReady('manual');
+  }
+
+  /** Suit l'appareil que le joueur utilise vraiment, plutôt que de le deviner. */
+  private updateControlScheme(e: PointerEvent): void {
+    if (this.activeXrSession) return;
+    const touching = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (!this.input.useScreenScheme(touching ? 'touch' : 'keyboard')) return;
+    this.dom.setControlScheme(this.input.scheme, CONTROLS_HINTS[this.input.scheme]);
   }
 
   private setStandingHeight(height: number): void {
@@ -754,7 +733,7 @@ export class VrApp {
   }
 
   /** Enregistre la hauteur du casque comme référence, si elle est plausible. */
-  private applyMeasuredHeight(frame: VrInputFrame): boolean {
+  private applyMeasuredHeight(frame: PlayerInputFrame): boolean {
     if (!frame.hasValidXrPose) {
       this.showToast('Casque non suivi');
       return false;
@@ -777,12 +756,12 @@ export class VrApp {
     else this.setStandingHeight(height);
   }
 
-  private recenterView(input: VrInputFrame | null): void {
+  private recenterView(input: PlayerInputFrame | null): void {
     if (!this.player || !input) return;
     if (input.xrActive) {
       this.roomScale = recenterRoomScale(this.roomScale, input.headLocalYaw, this.corridorYaw);
     } else {
-      this.input.setYaw?.(this.corridorYaw);
+      this.input.setYaw(this.corridorYaw);
     }
   }
 
@@ -803,7 +782,7 @@ export class VrApp {
   private toggleHandLocomotion(): void {
     this.handLocomotionEnabled = !this.handLocomotionEnabled;
     saveHandLocomotionEnabled(this.handLocomotionEnabled, safeGetLocalStorage());
-    this.input.setHandLocomotionEnabled?.(this.handLocomotionEnabled);
+    this.input.setHandLocomotionEnabled(this.handLocomotionEnabled);
     this.dom.handLocoBtnEl.textContent = formatHandLocoLabel(this.handLocomotionEnabled);
   }
 
@@ -826,7 +805,6 @@ export class VrApp {
 
   private useHeldItem(): void {
     if (!this.isPlaying() || !this.player || !this.session || this.hudState.roundId === null) return;
-    if (!this.hudState.snapshot?.extras.heldItem) return;
     this.session.sendReliable({
       v: PROTOCOL_VERSION,
       t: 'use_item',
@@ -835,56 +813,34 @@ export class VrApp {
     });
   }
 
-  private computeAimRay(input: VrInputFrame): LaserRay | null {
-    const { player } = this;
-    if (player && input.aim) {
-      return computeControllerRay(input.aim, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset);
-    }
-    if (player && !input.xrActive) {
-      return computeCameraRay(player.x, input.headHeight, player.z, player.yaw, input.pitch);
-    }
-    return null;
+  private interactionWorld(): InteractionWorld {
+    return {
+      maze: this.maze,
+      player: this.player,
+      snapshot: this.hudState.snapshot,
+      playing: this.isPlaying(),
+      rig: { ...this.rigPos, yaw: this.roomScale.rigYawOffset },
+    };
   }
 
-  /** Manivelle, disjoncteur, levier et clavier : transmet les gestes à l'hôte, qui arbitre. */
-  private updateGadgets(
-    input: VrInputFrame,
-    ray: LaserRay | null,
-    fire: boolean,
-    dt: number,
-  ): GadgetInteractionResult | null {
-    const { maze, player, session } = this;
-    const { roundId, snapshot } = this.hudState;
-    this.crankHandAngle = null;
-    if (!maze || !player || !session || !snapshot || roundId === null || !this.isPlaying()) {
-      return null;
+  /** Transmet à l'hôte les gestes décidés par `PlayerInteractions` et guide le joueur. */
+  private applyAction(action: ActionResult): void {
+    const { session } = this;
+    const { roundId } = this.hudState;
+    this.crankHandAngle = action.crankHandAngle;
+    this.actionTarget = action.target;
+    if (session && roundId !== null) {
+      for (const { device, value } of action.gestures) {
+        session.sendReliable({ v: PROTOCOL_VERSION, t: 'interact', roundId, device, value });
+        if (device === 'keypad') this.audio.play('key');
+        if (value > 0) this.input.pulse(0.4, 40);
+      }
     }
-    const result = this.gadgetInteraction.update({
-      maze,
-      level: snapshot.level,
-      gadgets: snapshot.gadgets,
-      player,
-      ray,
-      fire,
-      useHeld: input.useHeld ?? false,
-      hands: (input.hands ?? []).map((hand) => ({
-        ...hand,
-        ...rigToWorld(hand, this.rigPos.x, this.rigPos.z, this.roomScale.rigYawOffset),
-      })),
-      xrActive: input.xrActive,
-      dt,
-    });
-    this.crankHandAngle = result.crankHandAngle;
-    for (const { device, value } of result.sends) {
-      session.sendReliable({ v: PROTOCOL_VERSION, t: 'interact', roundId, device, value });
-      if (device === 'keypad') this.audio.play('key');
-      if (value > 0) this.input.pulse(0.4, 40);
+    if (action.useItem) this.useHeldItem();
+    if (action.focus !== this.gadgetFocus && this.isPlaying()) {
+      this.gadgetFocus = action.focus;
+      if (action.focus) this.showToast(gadgetHint(action.focus, this.input.scheme));
     }
-    if (result.focus !== this.gadgetFocus) {
-      this.gadgetFocus = result.focus;
-      if (result.focus) this.showToast(GADGET_HINTS[result.focus][this.mode]);
-    }
-    return result;
   }
 
   private announceGadgets(before: ClientSyncedState | null, now: ClientSyncedState): void {
@@ -915,21 +871,19 @@ export class VrApp {
   }
 
   /** Vise en continu (mire) et tire : l'effet est immédiat ici, l'hôte arbitre le résultat. */
-  private updateLaser(input: VrInputFrame, fire: boolean, dt: number): void {
-    const { maze, player, session } = this;
-    const { roundId, snapshot } = this.hudState;
-    const ammo = snapshot?.extras.ammo ?? 0;
-    const ray = this.computeAimRay(input);
-    const impact =
-      ray && maze && player && snapshot && this.isPlaying()
-        ? castLaser(maze, player, ray, snapshot.ghosts)
-        : null;
-    const onGhost = impact !== null && impact.ghostId !== null;
+  private updateLaser(input: PlayerInputFrame, fire: boolean, dt: number): void {
+    const { session } = this;
+    const { roundId } = this.hudState;
+    const { ray, impact, onGhost, ammo, outcome } = this.interactions.resolveShot(
+      input,
+      this.interactionWorld(),
+      fire,
+    );
     this.sceneView.updateLaser({ aim: input.aim, target: impact, onGhost, ammo }, dt);
     this.dom.updateCrosshair(onGhost, ammo <= 0);
 
-    if (!fire || !ray || !impact || !session || roundId === null) return;
-    if (ammo <= 0) {
+    if (outcome === 'none' || !ray || !impact || !session || roundId === null) return;
+    if (outcome === 'empty') {
       this.audio.play('laser_empty');
       this.showToast('Plus de munitions : ramassez des pastilles');
       return;
@@ -980,28 +934,27 @@ export class VrApp {
       this.roomScale.rigYawOffset,
     );
     this.lastInput = input;
-    // La gâchette qui valide le calibrage ne doit pas tirer.
-    const trigger = input.firePressed && !(this.calibration && input.xrActive);
-    const ray = this.computeAimRay(input);
-    const gadget = this.updateGadgets(input, ray, trigger, dt);
-    const fire = trigger && !gadget?.consumesFire;
-    this.handleInputActions(input, dt, gadget?.consumesUse ?? false);
+    // La gâchette qui valide le calibrage ne doit ni tirer ni utiliser l'objet tenu.
+    const calibrating = this.calibration !== null && input.xrActive;
+    const action = this.interactions.resolveAction(input, this.interactionWorld(), dt, calibrating);
+    this.applyAction(action);
+    this.handleInputActions(input, dt);
 
     if (this.maze && this.player) {
       this.stepLocalPlayer(input, this.player, this.maze, dt, safeNowMs);
     }
     this.sceneView.updateHands?.(input.hands ?? EMPTY_HANDS, dt);
-    this.updateLaser(input, fire, dt);
+    this.updateLaser(input, action.fire, dt);
     this.updateOverlays(input, dt, safeNowMs);
     this.sceneView.render();
   }
 
-  private handleInputActions(input: VrInputFrame, dt: number, useConsumed: boolean): void {
+  private handleInputActions(input: PlayerInputFrame, dt: number): void {
     if (this.calibration && input.xrActive) {
       const height = this.calibration.update(
         dt,
         input.hasValidXrPose ? input.headHeight : null,
-        input.triggerPressed,
+        input.confirmPressed,
       );
       if (height !== null) {
         this.calibration = null;
@@ -1009,16 +962,15 @@ export class VrApp {
         this.confirmVrReady('enter_vr');
       }
     } else {
-      if (input.triggerPressed) this.confirmStart();
-      dispatchGrabUseAction(input.useItemPressed, useConsumed, () => this.useHeldItem());
+      if (input.confirmPressed) this.confirmStart();
       if (input.calibratePressed) this.recalibrateInGame();
     }
     if (input.toggleSeatedPressed) this.toggleSeatedMode();
     if (input.comfortCyclePressed) this.cycleComfortLevel();
     if (input.toggleAudioPressed) this.toggleAudio();
     if (input.toggleHud3dPressed && !input.xrActive) {
-      this.simHud3dPreview = !this.simHud3dPreview;
-      this.sceneView.setXrHudVisible(this.simHud3dPreview);
+      this.hud3dPreview = !this.hud3dPreview;
+      this.sceneView.setXrHudVisible(this.hud3dPreview);
     }
     if (input.snapTurnDelta !== 0) {
       this.roomScale = applySnapTurn(this.roomScale, input.snapTurnDelta);
@@ -1027,7 +979,7 @@ export class VrApp {
   }
 
   private stepLocalPlayer(
-    input: VrInputFrame,
+    input: PlayerInputFrame,
     player: PlayerState,
     maze: MazeData,
     dt: number,
@@ -1201,11 +1153,11 @@ export class VrApp {
     );
   }
 
-  private updateOverlays(input: VrInputFrame, dt: number, nowMs: number): void {
+  private updateOverlays(input: PlayerInputFrame, dt: number, nowMs: number): void {
     const crouching = this.player?.crouching ?? false;
     this.sceneView.updateStatusTint(crouching, this.damageFlashRemaining, input.xrActive, nowMs);
 
-    if (input.xrActive || this.simHud3dPreview) {
+    if (input.xrActive || this.hud3dPreview) {
       const view = deriveVrHudView(this.hudState);
       this.sceneView.updateXrHud(
         deriveXrHudRenderData(view, {
@@ -1246,7 +1198,7 @@ export class VrApp {
   private updateHud(): void {
     const extras = this.hudState.snapshot?.extras;
     const incident = this.hudState.snapshot?.gadgets.incident;
-    const effects = [incident ? `⚠ ${INCIDENT_LABELS[incident]}` : '', extras ? describeExtras(extras) : '']
+    const effects = [incident ? `⚠ ${INCIDENT_LABELS[incident]}` : '', extras ? describeExtras(extras, this.input.scheme) : '']
       .filter((text) => text !== '')
       .join(' · ');
     this.dom.updateHud({
@@ -1259,6 +1211,8 @@ export class VrApp {
       damaged: this.damageFlashRemaining > 0,
       ammo: extras?.ammo ?? null,
       effectsText: this.toast?.text ?? effects,
+      actionLabel: actionButtonLabel(this.actionTarget),
+      actionReady: this.actionTarget !== null,
     });
   }
 }

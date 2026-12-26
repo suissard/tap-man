@@ -26,7 +26,7 @@ import {
   saveSeatedMode,
   syncRoomScaleIdle,
   updateRoomScaleRig,
-} from '../src/vr/locomotion.ts';
+} from '../src/ingame/locomotion.ts';
 
 function makeOpenRoomMaze(): MazeData {
   return {
@@ -73,7 +73,7 @@ function makePlayerAt(x: number, z: number): PlayerState {
   };
 }
 
-describe('Locomotion physique room-scale et recentrage (src/vr/locomotion.ts)', () => {
+describe('Locomotion physique room-scale et recentrage (src/ingame/locomotion.ts)', () => {
   it('déplace réellement le joueur de 1,5 m lors d’une marche physique sans compenser le rig', () => {
     const maze = makeOpenRoomMaze();
     const spawn = gridToWorld(4, 4, maze.cellSize); // (9, 9)

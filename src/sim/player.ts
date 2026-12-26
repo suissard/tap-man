@@ -127,7 +127,7 @@ function clampPhysicalStep(x: number | undefined, z: number | undefined): Vec2 {
 }
 
 /**
- * Physique joueur UNIQUE utilisée côté WebXR, simulateur bureau (?mode=sim) et tests Vitest.
+ * Physique joueur UNIQUE utilisée par la vue en jeu (casque, clavier, tactile) et tests Vitest.
  * - Calcule l'accroupissement avec hystérésis (±3 cm) et confirmation temporelle (80 ms).
  * - Réduit la vitesse de 40 % en posture accroupie.
  * - Empêche la traversée des murs.

@@ -8,7 +8,7 @@ import { computeViewTransform, worldToScreen } from '../src/mobile/viewTransform
 import { generateMaze, gridToWorld } from '../src/sim/maze.ts';
 import { createSimState, handleFingerCommand, stepSimulation } from '../src/sim/engine.ts';
 import { DEFAULT_TUNING, cloneTuning } from '../src/sim/tuning.ts';
-import { SpatialAudio } from '../src/vr/SpatialAudio.ts';
+import { SpatialAudio } from '../src/ingame/SpatialAudio.ts';
 
 interface MockSessionState {
   callbacks: PeerSessionCallbacks | null;

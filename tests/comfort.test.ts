@@ -15,7 +15,7 @@ import {
   saveComfortLevel,
   type ComfortLevel,
   type KeyValueStorage,
-} from '../src/vr/comfort.ts';
+} from '../src/ingame/comfort.ts';
 
 function makeMemoryStorage(): KeyValueStorage {
   const store = new Map<string, string>();

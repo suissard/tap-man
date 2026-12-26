@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const VR_CHUNK_NAME_RE = /(?:^|\/)(?:VrApp|three)(?:[-.].*)?\.js$/i;
+const VR_CHUNK_NAME_RE = /(?:^|\/)(?:InGameApp|three)(?:[-.].*)?\.js$/i;
 const THREE_MARKER = 'WebGLRenderer';
 const STATIC_IMPORT_RE =
   /(?:^|[;\s}])import(?:\s*['"`](\.[^'"`]+\.js)['"`]|(?:\s+(?:[\w$]+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+[\w$]+))?|\*\s+as\s+[\w$]+)|\s*\{[^}]*\})\s*from\s*['"`](\.[^'"`]+\.js)['"`])/g;
@@ -131,7 +131,7 @@ for (const href of preloads) {
   }
 }
 
-// 2. Aucun script d'entrée ne doit contenir ni importer statiquement VrApp / three.js.
+// 2. Aucun script d'entrée ne doit contenir ni importer statiquement InGameApp / three.js.
 for (const src of entryScripts) {
   const target = normalizeAssetPath(src, distDir, distDir);
   if (!existsSync(target)) {
@@ -140,7 +140,7 @@ for (const src of entryScripts) {
   checkStaticGraph(target, `Le chunk d'entrée ${src}`, distDir);
 }
 
-// 3. Le chunk MobileApp ne doit pas importer statiquement VrApp / three.js.
+// 3. Le chunk MobileApp ne doit pas importer statiquement InGameApp / three.js.
 if (existsSync(assetsDir)) {
   const jsFiles = readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
   const mobileChunks = jsFiles.filter((f) => /^MobileApp[-.].*\.js$/.test(f));
@@ -150,14 +150,14 @@ if (existsSync(assetsDir)) {
 
   const vrChunks = jsFiles.filter((f) => VR_CHUNK_NAME_RE.test(f));
   if (vrChunks.length === 0) {
-    fail('Aucun chunk VR séparé (VrApp-*.js) trouvé dans dist/assets.');
+    fail('Aucun chunk VR séparé (InGameApp-*.js) trouvé dans dist/assets.');
   }
 
   const report = jsFiles.map((file) => {
     const data = readFileSync(join(assetsDir, file));
     return `  - ${file}: ${formatSize(data.byteLength)} (gzip ${formatSize(gzipSync(data).byteLength)})`;
   });
-  console.log('[check-bundle-split] OK : VrApp / three.js isolés hors du chemin critique mobile.');
+  console.log('[check-bundle-split] OK : InGameApp / three.js isolés hors du chemin critique mobile.');
   console.log(report.join('\n'));
 } else {
   fail(`Dossier introuvable : ${assetsDir}.`);

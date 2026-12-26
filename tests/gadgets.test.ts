@@ -29,7 +29,7 @@ import {
   keypadKeyAt,
   mountRight,
   type GadgetInteractionInput,
-} from '../src/vr/gadgetInteraction.ts';
+} from '../src/ingame/gadgetInteraction.ts';
 import { applyHostSnapshot, buildHostSnapshot, decodeProtocolMessage, encodeProtocolMessage } from '../src/net/protocol.ts';
 
 const DT = 1 / 60;
@@ -304,7 +304,7 @@ describe('Gestes VR', () => {
       player: state.player,
       ray: null,
       fire: false,
-      useHeld: false,
+      actionHeld: false,
       hands: [],
       xrActive: true,
       dt: DT,
@@ -385,7 +385,7 @@ describe('Gestes VR', () => {
     const gestures = new GadgetInteraction();
     const sends = [];
     for (let i = 0; i < 30; i += 1) {
-      sends.push(...gestures.update(input(state, { xrActive: false, useHeld: i < 20 })).sends);
+      sends.push(...gestures.update(input(state, { xrActive: false, actionHeld: i < 20 })).sends);
     }
     expect(sends[0]).toEqual({ device: 'lever', value: 1 });
     expect(sends.at(-1)).toEqual({ device: 'lever', value: 0 });

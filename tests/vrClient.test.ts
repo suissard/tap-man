@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { CalibrationCountdown, canRecalibrateInGame } from '../src/vr/calibration.ts';
-import { createInitialVrHudState, deriveVrHudView } from '../src/vr/hudState.ts';
-import { WebXrInputAdapter } from '../src/vr/input.ts';
-import { disposeObjectTree } from '../src/vr/VrScene.ts';
-import { deriveXrPrompt, type XrPromptInput } from '../src/vr/xrPrompt.ts';
+import { CalibrationCountdown, canRecalibrateInGame } from '../src/ingame/calibration.ts';
+import { createInitialVrHudState, deriveVrHudView } from '../src/ingame/hudState.ts';
+import { WebXrInputAdapter } from '../src/ingame/input/webxr.ts';
+import { disposeObjectTree } from '../src/ingame/InGameScene.ts';
+import { deriveXrPrompt, type XrPromptInput } from '../src/ingame/xrPrompt.ts';
 
 function button(pressed = false) {
   return { pressed };
@@ -39,8 +39,8 @@ describe('WebXrInputAdapter', () => {
   it('déclenche la gâchette sur front montant et fait vibrer la manette', () => {
     const { adapter, right, pulse } = setupXr();
     right.gamepad.buttons[0] = button(true);
-    expect(adapter.sample(0.016, 1.65).triggerPressed).toBe(true);
-    expect(adapter.sample(0.016, 1.65).triggerPressed).toBe(false);
+    expect(adapter.sample(0.016, 1.65).confirmPressed).toBe(true);
+    expect(adapter.sample(0.016, 1.65).confirmPressed).toBe(false);
     adapter.pulse(2, 50);
     expect(pulse).toHaveBeenCalledWith(1, 50);
   });

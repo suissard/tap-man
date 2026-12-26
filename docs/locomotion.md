@@ -1,22 +1,22 @@
 # Locomotion physique (room-scale), accroupissement et recentrage
 
-Ce document décrit le fonctionnement exact des mécaniques de déplacement room-scale, de recentrage et d'accroupissement en WebXR (`immersive-vr`) et dans le simulateur bureau (`?mode=sim`).
+Ce document décrit le fonctionnement exact des mécaniques de déplacement room-scale, de recentrage et d'accroupissement en WebXR (`immersive-vr`) et dans le simulateur bureau (`?mode=play`).
 
 ---
 
 ## 1. Intégration du pas physique room-scale
 
 ### Problème corrigé
-Auparavant, `VrScene.updateCameraPose` compensait absolument la position locale de la caméra (`rig.position = player - camPos`), ce qui annulait à 100 % tout déplacement physique dans la pièce et introduisait un décalage d'une frame en stéréo (lecture de la pose précédente).
+Auparavant, `InGameScene.updateCameraPose` compensait absolument la position locale de la caméra (`rig.position = player - camPos`), ce qui annulait à 100 % tout déplacement physique dans la pièce et introduisait un décalage d'une frame en stéréo (lecture de la pose précédente).
 
 ### Chaîne de traitement actuelle
-1. **Pose de la frame courante (`src/vr/input.ts`)** : `WebXrInputAdapter.sample` lit directement `xrFrame.getViewerPose(refSpace)` (et non plus uniquement `renderer.xr.getCamera()`), afin de récupérer `camLocalX`, `camLocalZ`, `headHeight` et `headLocalYaw` de la frame courante. Si `viewerPose` est `null`, un repli propre est effectué sur `xr.getCamera()` avec `hasValidXrPose = false`.
-2. **Delta dans le repère du rig (`src/vr/locomotion.ts`)** : `computeRoomScaleDelta(state, camLocalX, camLocalZ)` calcule le déplacement horizontal entre la frame précédente et la frame courante (`localDelta = camLocal - prevCamLocal`), puis le pivote dans le repère monde via `rotateLocalToWorld(localDx, localDz, rigYawOffset)`.
+1. **Pose de la frame courante (`src/ingame/input/`)** : `WebXrInputAdapter.sample` lit directement `xrFrame.getViewerPose(refSpace)` (et non plus uniquement `renderer.xr.getCamera()`), afin de récupérer `camLocalX`, `camLocalZ`, `headHeight` et `headLocalYaw` de la frame courante. Si `viewerPose` est `null`, un repli propre est effectué sur `xr.getCamera()` avec `hasValidXrPose = false`.
+2. **Delta dans le repère du rig (`src/ingame/locomotion.ts`)** : `computeRoomScaleDelta(state, camLocalX, camLocalZ)` calcule le déplacement horizontal entre la frame précédente et la frame courante (`localDelta = camLocal - prevCamLocal`), puis le pivote dans le repère monde via `rotateLocalToWorld(localDx, localDz, rigYawOffset)`.
    - À la toute première frame (ou juste après une réinitialisation), la référence `prevCamLocal` est simplement initialisée avec un delta nul (`worldDx = 0`, `worldDz = 0`).
 3. **Clamp de sécurité par frame (`MAX_PHYSICAL_DELTA_PER_FRAME_M`)** : le delta monde est borné à **`0,25 m`** par frame (strictement inférieur à `PLAYER_RADIUS = 0,35 m`). Toute valeur non finie est rejetée à `{ x: 0, z: 0 }`. Ce plafond empêche un saut de tracking ou un recentrage système non annoncé de téléporter le joueur à travers un mur.
 4. **Résolveur de collision unique (`src/sim/player.ts` + `src/sim/maze.ts`)** : le delta `(physicalDeltaX, physicalDeltaZ)` est transmis à `stepPlayerMovement`, borné à nouveau par `MAX_PHYSICAL_DELTA_PER_FRAME_M`, additionné au déplacement joystick, puis résolu par l'unique fonction existante `resolveCircleWallCollision` (aucun second résolveur n'est créé).
-5. **Positionnement du rig (`src/vr/VrScene.ts`)** : en mode XR, `rig.rotation.y = rigYawOffset` et `rig.position.set(rigX, 0, rigZ)` sont fournis directement par `updateRoomScaleRig`. En espace libre (aucune collision ni décalage résiduel), `rig` reste **immobile** pendant que le joueur marche physiquement.
-6. **Confort anti-cinétose (`src/vr/VrApp.ts`)** : le déplacement physique réel `(appliedPhysDx, appliedPhysDz)` est soustrait du calcul de vitesse horizontale transmis à `ComfortVignette`, afin que marcher réellement dans sa pièce ne déclenche pas de vignettage artificiel.
+5. **Positionnement du rig (`src/ingame/InGameScene.ts`)** : en mode XR, `rig.rotation.y = rigYawOffset` et `rig.position.set(rigX, 0, rigZ)` sont fournis directement par `updateRoomScaleRig`. En espace libre (aucune collision ni décalage résiduel), `rig` reste **immobile** pendant que le joueur marche physiquement.
+6. **Confort anti-cinétose (`src/ingame/InGameApp.ts`)** : le déplacement physique réel `(appliedPhysDx, appliedPhysDz)` est soustrait du calcul de vitesse horizontale transmis à `ComfortVignette`, afin que marcher réellement dans sa pièce ne déclenche pas de vignettage artificiel.
 
 ---
 
@@ -67,7 +67,7 @@ Lorsqu'un pas physique rencontre un mur ou le doigt géant actif, la position si
 
 ### Commandes utilisateur
 - **Casque WebXR** : clic sur le thumbstick (`gp.buttons[3]`, front montant — les boutons `buttons[1]`/`[4]`/`[5]` restent dédiés au réglage de confort).
-- **Simulateur bureau (`?mode=sim`)** : touche `R` (`KeyR`).
+- **Simulateur bureau (`?mode=play`)** : touche `R` (`KeyR`).
 - **Barre DOM** : bouton `#btn-recenter` (« Recentrer »).
 
 ### Comportement
@@ -77,10 +77,10 @@ Lorsqu'un pas physique rencontre un mur ou le doigt géant actif, la position si
   rigYawOffset = normalizeAngle(initialCorridorYaw - headLocalYaw)
   ```
   et remet `(residualX, residualZ)` à `(0, 0)` sans modifier `prevCamLocal` ni déplacer `(player.x, player.z)` dans le labyrinthe.
-- En mode simulateur, `SimInputAdapter.setYaw(initialCorridorYaw)` réaligne le regard horizontal et remet le pitch à `0`.
+- En mode simulateur, `ScreenInput.setYaw(initialCorridorYaw)` réaligne le regard horizontal et remet le pitch à `0`.
 
 ### Remise à zéro système (`XRReferenceSpace` `'reset'`)
-`VrApp` s'abonne à l'événement `'reset'` de l'`XRReferenceSpace` actif (ex. recentrage Guardian). Le gestionnaire appelle `resetRoomScaleReference(this.roomScale)` et recalcule `playAreaRadius` depuis `boundsGeometry`. La frame suivante réinitialise `prevCamLocal` avec un delta nul (`0 m`) : aucun saut de référence système ne peut être interprété comme un déplacement physique.
+`InGameApp` s'abonne à l'événement `'reset'` de l'`XRReferenceSpace` actif (ex. recentrage Guardian). Le gestionnaire appelle `resetRoomScaleReference(this.roomScale)` et recalcule `playAreaRadius` depuis `boundsGeometry`. La frame suivante réinitialise `prevCamLocal` avec un delta nul (`0 m`) : aucun saut de référence système ne peut être interprété comme un déplacement physique.
 
 ---
 

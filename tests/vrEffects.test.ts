@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { LIGHT_SECONDS } from '../src/sim/constants.ts';
 import { createRng } from '../src/sim/rng.ts';
-import { getColumnIntensity } from '../src/vr/LightColumns.ts';
-import { LightningBolt, buildBoltPath, buildForkedBolt } from '../src/vr/LightningBolt.ts';
-import { getGiantEyeOpen } from '../src/vr/SkyGiant.ts';
+import { getColumnIntensity } from '../src/ingame/LightColumns.ts';
+import { LightningBolt, buildBoltPath, buildForkedBolt } from '../src/ingame/LightningBolt.ts';
+import { getGiantEyeOpen } from '../src/ingame/SkyGiant.ts';
 
 const FROM = { x: 1, y: 1.4, z: 2 };
 const TO = { x: 1, y: 1, z: -10 };

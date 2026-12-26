@@ -1,4 +1,4 @@
-import type { KeyValueStorage } from '../vr/comfort.ts';
+import type { KeyValueStorage } from '../ingame/comfort.ts';
 import { ROOM_CODE_LENGTH } from '../sim/constants.ts';
 import { applyGadgetCells } from '../sim/gadgetLayout.ts';
 import { createSimState } from '../sim/engine.ts';

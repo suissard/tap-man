@@ -185,14 +185,14 @@ export class MobileApp {
       this.simState = createSimState(initialSeed, this.roundId, startLevel, this.tuning);
     }
 
-    const simUrl = buildModeUrl('sim', {
+    const playUrl = buildModeUrl('play', {
       code: this.roomCode,
       desktopSession: this.desktopSession,
       basePath: `${window.location.origin}${window.location.pathname}`,
     });
     this.root.innerHTML = renderMobileTemplate({
       roomCode: this.roomCode,
-      simUrl,
+      playUrl,
       desktopSession: this.desktopSession,
       audioLabel: formatMobileAudioLabel(this.audio.isEnabled()),
     });
@@ -553,7 +553,7 @@ export class MobileApp {
   }
 
   private async showQrCode(): Promise<void> {
-    const url = buildModeUrl('vr', {
+    const url = buildModeUrl('play', {
       code: this.roomCode,
       basePath: `${window.location.origin}${window.location.pathname}`,
     });
@@ -896,10 +896,10 @@ export class MobileApp {
       this.gameOverTitleEl.textContent = status === 'victory' ? 'Victoire !' : 'Défaite';
       this.gameOverDescEl.textContent =
         status === 'victory'
-          ? 'Le joueur VR a ramassé toutes les pastilles et atteint la sortie !'
+          ? 'Le coureur a ramassé toutes les pastilles et atteint la sortie !'
           : maxLives === 1
-            ? 'Le joueur VR a perdu sa vie face aux fantômes.'
-            : `Le joueur VR a perdu ses ${maxLives} vies face aux fantômes.`;
+            ? 'Le coureur a perdu sa vie face aux fantômes.'
+            : `Le coureur a perdu ses ${maxLives} vies face aux fantômes.`;
       this.mustEl('btn-restart-modal').textContent =
         status === 'victory' && this.simState.level < MAX_LEVEL
           ? `Niveau ${this.simState.level + 1}`
@@ -981,17 +981,17 @@ export class MobileApp {
     if (this.simState.status === 'waiting') {
       this.statusBadgeEl.classList.add('badge-warn');
       this.statusBadgeEl.textContent =
-        diag.status === 'connecting_relay' ? 'Connexion relais…' : 'En attente du joueur VR';
+        diag.status === 'connecting_relay' ? 'Connexion relais…' : 'En attente du coureur';
       return;
     }
     if (this.simState.status === 'ready') {
       this.statusBadgeEl.classList.add('badge-warn');
       this.statusBadgeEl.textContent =
-        this.simState.tick > 0 ? 'VR connecté · En pause' : 'VR connecté · En attente';
+        this.simState.tick > 0 ? 'Coureur connecté · En pause' : 'Coureur connecté · En attente';
       return;
     }
     this.statusBadgeEl.classList.add('badge-ok');
-    this.statusBadgeEl.textContent = 'VR connecté · En cours';
+    this.statusBadgeEl.textContent = 'Coureur connecté · En cours';
   }
 
   private updateStatusBanner(): void {
@@ -1021,11 +1021,11 @@ export class MobileApp {
     this.lobbyInviteEl.classList.toggle('hidden', !waiting);
     const text = waiting
       ? tick > 0
-        ? 'Partie en pause : en attente du joueur VR (progression conservée).'
-        : 'En attente du joueur VR — la partie démarrera dès son entrée en VR.'
+        ? 'Partie en pause : en attente du coureur (progression conservée).'
+        : 'En attente du coureur — la partie démarrera dès qu’il sera prêt.'
       : tick > 0
-        ? 'Joueur VR reconnecté — en attente de confirmation pour reprendre…'
-        : 'Joueur VR connecté — en attente de confirmation (« Entrer en VR » / calibrage)…';
+        ? 'Coureur reconnecté — en attente de confirmation pour reprendre…'
+        : 'Coureur connecté — en attente de son départ…';
     // Appelé à chaque image : ne réécrit le texte que s'il change.
     if (this.lobbyStatusEl.textContent !== text) this.lobbyStatusEl.textContent = text;
   }

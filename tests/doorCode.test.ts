@@ -11,7 +11,7 @@ import { createSimState, stepSimulation } from '../src/sim/engine.ts';
 import { consumeHeldItem } from '../src/sim/extras.ts';
 import { interactWithGadget, submitVaultCode } from '../src/sim/gadgets.ts';
 import { gridToWorld, isWallAtCell } from '../src/sim/maze.ts';
-import { VAULT_PLAQUE_CONFIG, drawVaultPlaque } from '../src/vr/GadgetView.ts';
+import { VAULT_PLAQUE_CONFIG, drawVaultPlaque } from '../src/ingame/GadgetView.ts';
 
 const DT = 1 / 60;
 

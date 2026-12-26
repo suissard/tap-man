@@ -6,7 +6,7 @@ export const MOBILE_HELP_TEXT =
 
 export interface MobileTemplateOptions {
   roomCode: string;
-  simUrl: string;
+  playUrl: string;
   desktopSession: boolean;
   audioLabel: string;
 }
@@ -55,7 +55,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
               <button class="btn" id="btn-copy-code" type="button">Copier</button>
               <button class="btn btn-primary" id="btn-qr" type="button">QR code</button>
             </div>
-            <a class="lobby-link" href="${options.simUrl}" target="_blank" rel="noopener">Ouvrir simulateur VR</a>
+            <a class="lobby-link" href="${options.playUrl}" target="_blank" rel="noopener">Ouvrir la vue du coureur</a>
           </div>
         </div>
 
@@ -79,7 +79,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
 
         <div class="overlay hidden" id="qr-overlay">
           <div class="modal">
-            <h2>Rejoindre en VR</h2>
+            <h2>Rejoindre la partie</h2>
             <div class="qr-box" id="qr-box"></div>
             <p>Scannez ce code, ou saisissez <strong>${options.roomCode}</strong> dans le casque.</p>
             <button class="btn" id="btn-qr-close" type="button">Fermer</button>

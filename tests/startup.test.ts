@@ -19,7 +19,7 @@ import {
   applySnapshotUpdate,
   createInitialVrHudState,
   deriveVrHudView,
-} from '../src/vr/hudState.ts';
+} from '../src/ingame/hudState.ts';
 
 describe('Démarrage conditionné, pause/reprise, cohérence HUD et placement BFS', () => {
   it('gèle totalement la simulation en waiting et ready sur 300 pas', () => {

@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComfortVignette } from '../src/vr/ComfortVignette.ts';
-import { COMFORT_PRESETS } from '../src/vr/comfort.ts';
-import { XrHudOverlay } from '../src/vr/XrHudOverlay.ts';
-import type { XrHudRenderData } from '../src/vr/xrHudModel.ts';
+import { ComfortVignette } from '../src/ingame/ComfortVignette.ts';
+import { COMFORT_PRESETS } from '../src/ingame/comfort.ts';
+import { XrHudOverlay } from '../src/ingame/XrHudOverlay.ts';
+import type { XrHudRenderData } from '../src/ingame/xrHudModel.ts';
 
 function makeHudData(overrides: Partial<XrHudRenderData> = {}): XrHudRenderData {
   return {

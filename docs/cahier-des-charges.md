@@ -138,7 +138,7 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 
 ### 6.1 Retour croisé entre les deux interfaces
 
-Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. Une exception volontaire : la carte ne doit jamais trahir le Spectre ni le Mime caché.
+Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. « VR » y désigne le coureur, quel que soit son appareil (casque, ordinateur, téléphone) : toutes ses actions passent par les mêmes messages. Une exception volontaire : la carte ne doit jamais trahir le Spectre ni le Mime caché.
 
 | Action | Ce que voit celui qui agit | Ce que voit l'autre |
 | :--- | :--- | :--- |

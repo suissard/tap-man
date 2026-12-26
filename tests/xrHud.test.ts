@@ -13,7 +13,7 @@ import {
   markLocalVrInactive,
   markLocalVrReadySent,
   type VrHudView,
-} from '../src/vr/hudState.ts';
+} from '../src/ingame/hudState.ts';
 import {
   FINGER_OFFSCREEN_THRESHOLD_DEG,
   HUD_CONE_MAX_DEG,
@@ -29,7 +29,7 @@ import {
   formatLivesReadout,
   type XrHudCanvasContext,
   type XrHudRenderData,
-} from '../src/vr/xrHudModel.ts';
+} from '../src/ingame/xrHudModel.ts';
 
 function makeFinger(overrides: Partial<FingerState> = {}): FingerState {
   return {

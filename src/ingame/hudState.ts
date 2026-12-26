@@ -280,7 +280,7 @@ export function deriveVrHudView(state: VrHudState): VrHudView {
     statusLabel = isResuming ? 'En pause' : 'En attente';
     statusMessage = isResuming
       ? 'Partie en pause — votre progression est conservée. Confirmez pour reprendre.'
-      : 'En attente du démarrage — cliquez sur « Entrer en VR » ou calibrez pour lancer la partie.';
+      : 'En attente du démarrage — aucun fantôme ne bouge tant que vous n’avez pas confirmé.';
   } else if (snap.paused) {
     statusLabel = 'Hôte en pause';
     statusMessage = 'L’hôte mobile est en pause.';

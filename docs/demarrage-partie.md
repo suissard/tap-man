@@ -79,7 +79,7 @@ Si la partie est déjà en `victory` ou `defeat` lors d'une reconnexion, l'hôte
 
 ---
 
-## 3. Cohérence HUD / overlay (`src/vr/hudState.ts`)
+## 3. Cohérence HUD / overlay (`src/ingame/hudState.ts`)
 
 Le client VR s'appuie sur un reducer pur et une projection unique `deriveVrHudView(state)` qui pilotent à la fois :
 - le compteur de cœurs (`#vr-lives`),

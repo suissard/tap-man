@@ -12,7 +12,7 @@ export interface ControllerAim {
   qw: number;
 }
 
-/** Rayon partant de l'œil vers le centre de l'écran (simulateur bureau). */
+/** Rayon partant de l'œil vers le centre de l'écran (jeu à l'écran). */
 export function computeCameraRay(
   x: number,
   y: number,

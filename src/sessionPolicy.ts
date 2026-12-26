@@ -7,7 +7,16 @@ export const DESKTOP_SESSION_BANNER_TEXT =
   'Session de bureau — pause d’arrière-plan désactivée';
 export const VR_INACTIVITY_TIMEOUT_MS = 2500;
 
-export type AppMode = 'mobile' | 'vr' | 'sim';
+/** `mobile` : carte du joueur « Main ». `play` : vue du coureur, tous appareils confondus. */
+export type AppMode = 'mobile' | 'play';
+
+/** Mode demandé par l'URL ; les anciens liens `vr` et `sim` ouvrent la vue commune. */
+export function parseAppMode(params: URLSearchParams): AppMode | null {
+  const mode = params.get('mode');
+  if (mode === 'mobile') return 'mobile';
+  return mode === 'play' || mode === 'vr' || mode === 'sim' ? 'play' : null;
+}
+
 export type XrSessionVisibility = 'visible' | 'visible-blurred' | 'hidden';
 
 export interface HostVisibilityTransition {
@@ -40,7 +49,7 @@ export function parseStartLevel(params: URLSearchParams): number {
 }
 
 /**
- * Construit une URL de mode (`mobile`, `vr`, `sim`) en propageant `&desktop=1`
+ * Construit une URL de mode (`mobile`, `play`) en propageant `&desktop=1`
  * uniquement lorsque le mode session de bureau est explicitement activé.
  */
 export function buildModeUrl(
