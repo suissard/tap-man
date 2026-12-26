@@ -1,5 +1,6 @@
 import './style.css';
 import { clearSavedGame } from './mobile/hostPersistence.ts';
+import { renderGhostSvg } from './mobile/ghostSvg.ts';
 import { buildModeUrl, parseDesktopSessionFlag, parseStartLevel } from './sessionPolicy.ts';
 
 function renderLanding(root: HTMLElement, desktopSession: boolean): void {
@@ -10,6 +11,7 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   root.innerHTML = `
     <main class="landing">
       <div class="landing-hero">
+        <div class="landing-ghost">${renderGhostSvg('ghost-landing')}</div>
         <h1>Tap-Man</h1>
         <p>
           Prototype coopératif asymétrique <strong>WebXR &amp; Mobile</strong> en P2P WebRTC

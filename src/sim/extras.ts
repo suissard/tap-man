@@ -1,5 +1,4 @@
 import {
-  BEACON_DURATION_SECONDS,
   BONUS_FIRST_SPAWN_SECONDS,
   BONUS_LIFETIME_SECONDS,
   BONUS_MIN_PLAYER_CELLS,
@@ -9,6 +8,8 @@ import {
   DECOY_BLIND_SECONDS,
   DECOY_SECONDS,
   DECOY_THROW_RANGE,
+  LIGHT_SECONDS,
+  MAX_LIGHTS,
   NOISE_TAP_HOLD_SECONDS,
   NOISE_TAP_RANGE,
   POWER_SECONDS,
@@ -45,7 +46,8 @@ export const BONUS_LABELS: Readonly<Record<BonusKind, string>> = {
 
 export function createExtrasState(): ExtrasState {
   return {
-    beacon: null,
+    lights: [],
+    press: null,
     decoy: null,
     bonus: null,
     bonusCooldown: BONUS_FIRST_SPAWN_SECONDS,
@@ -60,10 +62,31 @@ export function createExtrasState(): ExtrasState {
   };
 }
 
-/** Pose la balise de guidage visible au-dessus des murs en VR. */
-export function placeBeacon(state: SimState, x: number, z: number): void {
-  state.extras.beacon = { x, z, remaining: BEACON_DURATION_SECONDS };
-  emitNoise(state, x, z, NOISE_TAP_RANGE, NOISE_TAP_HOLD_SECONDS);
+/** Éclaire la case sous le doigt (visible au-dessus des murs en VR) et y attire l'Aveugle. */
+function lightCell(state: SimState, x: number, z: number): void {
+  const { maze, extras } = state;
+  const cell = worldToGrid(x, z, maze.cellSize);
+  if (isWallAtCell(maze, cell.col, cell.row)) return;
+  const center = gridToWorld(cell.col, cell.row, maze.cellSize);
+  extras.lights = extras.lights.filter((l) => l.x !== center.x || l.z !== center.z);
+  extras.lights.push({ ...center, remaining: LIGHT_SECONDS });
+  if (extras.lights.length > MAX_LIGHTS) extras.lights.shift();
+  emitNoise(state, center.x, center.z, NOISE_TAP_RANGE, NOISE_TAP_HOLD_SECONDS);
+}
+
+/** Éclaire toutes les cases entre deux points du tracé : un geste rapide ne laisse aucun trou. */
+export function lightPath(state: SimState, from: Vec2, to: Vec2): void {
+  const { cellSize } = state.maze;
+  const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / (cellSize / 4)));
+  let last = '';
+  for (let i = 0; i <= steps; i += 1) {
+    const x = from.x + ((to.x - from.x) * i) / steps;
+    const z = from.z + ((to.z - from.z) * i) / steps;
+    const cell = worldToGrid(x, z, cellSize);
+    const key = `${cell.col},${cell.row}`;
+    if (key !== last) lightCell(state, x, z);
+    last = key;
+  }
 }
 
 function spawnBonus(state: SimState): void {
@@ -127,9 +150,9 @@ export function stepExtras(state: SimState, dt: number): SimEvent[] {
     if (extras.laserShot.remaining <= 0) extras.laserShot = null;
   }
 
-  if (extras.beacon) {
-    extras.beacon.remaining -= dt;
-    if (extras.beacon.remaining <= 0) extras.beacon = null;
+  for (const light of extras.lights) light.remaining -= dt;
+  if (extras.lights.some((l) => l.remaining <= 0)) {
+    extras.lights = extras.lights.filter((l) => l.remaining > 0);
   }
 
   if (extras.decoy) {

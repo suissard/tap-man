@@ -127,7 +127,7 @@ export interface FingerState {
   radius?: number;
 }
 
-/** `cancel` relâche le doigt sans jamais poser de balise (pause, perte de capture…). */
+/** `cancel` relâche le doigt sur interruption (pause, perte de capture…). */
 export type FingerCommandType = 'down' | 'move' | 'up' | 'cancel';
 
 export interface FingerCommand {
@@ -220,11 +220,11 @@ export interface GhostState {
   kind: GhostKind;
   x: number;
   z: number;
-  /** Vrai si le Traqueur est bloqué / plaqué par le doigt actif. */
+  /** Vrai si le fantôme bute contre le doigt actif. */
   pinned: boolean;
   /** Vrai si le Timide est observé par le joueur VR : il recule lentement. */
   frozen: boolean;
-  /** Temps restant d'étourdissement (écrasé ou aveuglé) : immobile et inoffensif. */
+  /** Temps restant d'étourdissement (électrocuté, aveuglé ou absent) : immobile et inoffensif. */
   stunRemaining?: number;
   /** Point de départ où le fantôme est renvoyé quand il est mangé. */
   homeX?: number;
@@ -262,9 +262,12 @@ export interface TimedMarker {
   remaining: number;
 }
 
-/** Bonus, balise et effets temporaires. Toutes les durées sont en secondes restantes. */
+/** Bonus, lumières et effets temporaires. Toutes les durées sont en secondes restantes. */
 export interface ExtrasState {
-  beacon: TimedMarker | null;
+  /** Cases éclairées par le doigt, de la plus ancienne à la plus récente. */
+  lights: TimedMarker[];
+  /** Appui en cours sur la carte, ou `null`. `struck` : le doigt géant s'est posé pendant cet appui. */
+  press: (Vec2 & { startX: number; startZ: number; struck: boolean }) | null;
   decoy: TimedMarker | null;
   bonus: (TimedMarker & { kind: BonusKind }) | null;
   bonusCooldown: number;
@@ -278,7 +281,7 @@ export interface ExtrasState {
   /** Munitions du fusil laser (une par pastille ramassée). */
   ammo: number;
   /** Dernier tir, affiché brièvement sur la carte mobile. */
-  laserShot: { x: number; z: number; toX: number; toZ: number; remaining: number } | null;
+  laserShot: { x: number; z: number; toX: number; toZ: number; remaining: number; ghostId: string | null } | null;
 }
 
 export interface PelletState {

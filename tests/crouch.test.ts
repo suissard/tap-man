@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  CROUCH_SPEED_MULTIPLIER,
-  DEFAULT_STANDING_HEIGHT,
-  FINGER_CLEARANCE_Y,
-  FINGER_TELEGRAPH_SECONDS,
-  PLAYER_WALK_SPEED,
-} from '../src/sim/constants.ts';
+import { DEFAULT_STANDING_HEIGHT } from '../src/sim/constants.ts';
 import {
   CROUCH_CONFIRMATION_MS,
   CROUCH_HYSTERESIS_M,
-  canPassUnderFinger,
   computeCrouchState,
   computeCrouchThreshold,
   createInitialCrouchState,
@@ -18,31 +11,6 @@ import {
   isSeatedHeightPlausible,
   validateCalibrationHeight,
 } from '../src/sim/crouch.ts';
-import { gridToWorld } from '../src/sim/maze.ts';
-import { stepPlayerMovement } from '../src/sim/player.ts';
-import type { MazeData } from '../src/sim/types.ts';
-
-function makeCorridorMaze(): MazeData {
-  return {
-    seed: 10,
-    cols: 7,
-    rows: 7,
-    cellSize: 2,
-    cells: [
-      1, 1, 1, 1, 1, 1, 1,
-      1, 1, 1, 0, 1, 1, 1,
-      1, 1, 1, 0, 1, 1, 1,
-      1, 1, 1, 0, 1, 1, 1,
-      1, 1, 1, 0, 1, 1, 1,
-      1, 1, 1, 0, 1, 1, 1,
-      1, 1, 1, 1, 1, 1, 1,
-    ],
-    playerSpawn: { col: 3, row: 5 },
-    exitCell: { col: 3, row: 1 },
-    ghostSpawns: { stalker: { col: 3, row: 1 }, shy: { col: 3, row: 2 } },
-    pelletCells: [],
-  };
-}
 
 describe('Accroupissement réel (src/sim/crouch.ts)', () => {
   it('évite tout clignotement dans la bande d’hystérésis ±3 cm (oscillations ±2 cm)', () => {
@@ -147,83 +115,6 @@ describe('Accroupissement réel (src/sim/crouch.ts)', () => {
       seated: true,
     });
     expect(derivedSlump.crouching).toBe(false);
-  });
-
-  it('décide le passage sous le doigt par la hauteur réelle avec marge de 5 cm', () => {
-    expect(FINGER_CLEARANCE_Y).toBe(1.25);
-    expect(canPassUnderFinger(1.2)).toBe(true);
-    expect(canPassUnderFinger(1.21)).toBe(false);
-    expect(canPassUnderFinger(1.25)).toBe(false);
-    expect(canPassUnderFinger(1.26)).toBe(false);
-    expect(canPassUnderFinger(1.365)).toBe(false);
-    expect(canPassUnderFinger(0)).toBe(false);
-    expect(canPassUnderFinger(-1)).toBe(false);
-    expect(canPassUnderFinger(Number.NaN)).toBe(false);
-  });
-
-  it('bloque un joueur de 1,95 m accroupi à 1,32 m face au doigt, et le laisse passer à 1,18 m', () => {
-    const maze = makeCorridorMaze();
-    const startPos = gridToWorld(3, 5, maze.cellSize);
-    const fingerPos = gridToWorld(3, 3, maze.cellSize);
-    const finger = {
-      phase: 'active' as const,
-      x: fingerPos.x,
-      z: fingerPos.z,
-      telegraphElapsed: FINGER_TELEGRAPH_SECONDS,
-      overheatRemaining: 0,
-      energy: 100,
-    };
-
-    let tall = {
-      x: startPos.x,
-      z: startPos.z,
-      y: 1.95,
-      yaw: 0,
-      standingHeight: 1.95,
-      crouching: false,
-      lives: 3,
-      invincibleRemaining: 0,
-      knockbackRemaining: 0,
-      knockbackVx: 0,
-      knockbackVz: 0,
-    };
-
-    // Accroupi à 1,32 m (sous le seuil d'entrée 1,365 - 0,03 = 1,335 m, mais au-dessus de 1,20 m) :
-    // ralenti de 40 % MAIS bloqué par le doigt !
-    for (let i = 0; i < 180; i += 1) {
-      tall = stepPlayerMovement(
-        tall,
-        { moveForward: 1, moveRight: 0, yaw: 0, headHeight: 1.32 },
-        maze,
-        finger,
-        1 / 60,
-      );
-    }
-    expect(tall.crouching).toBe(true);
-    expect(canPassUnderFinger(1.32)).toBe(false);
-    expect(tall.z).toBeGreaterThan(fingerPos.z);
-
-    // Vérifie la vitesse réduite sur un pas libre à 1,32 m.
-    const freeStep = stepPlayerMovement(
-      { ...tall, z: startPos.z },
-      { moveForward: 1, moveRight: 0, yaw: 0, headHeight: 1.32 },
-      maze,
-      { ...finger, phase: 'idle' },
-      0.1,
-    );
-    expect(startPos.z - freeStep.z).toBeCloseTo(PLAYER_WALK_SPEED * CROUCH_SPEED_MULTIPLIER * 0.1, 4);
-
-    // En baissant la tête à 1,18 m (<= 1,20 m), le joueur passe sous le doigt.
-    for (let i = 0; i < 240; i += 1) {
-      tall = stepPlayerMovement(
-        tall,
-        { moveForward: 1, moveRight: 0, yaw: 0, headHeight: 1.18 },
-        maze,
-        finger,
-        1 / 60,
-      );
-    }
-    expect(tall.z).toBeLessThan(fingerPos.z);
   });
 
   it('valide la plausibilité des hauteurs de tête debout et assise', () => {

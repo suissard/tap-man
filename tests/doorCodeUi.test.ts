@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { SoundBus } from '../src/audio/AudioBus.ts';
 import type { PeerDiagnostics, PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import { PROTOCOL_VERSION, type HostSnapshotPacket, type RealtimeMessage, type ReliableMessage } from '../src/net/protocol.ts';
@@ -47,35 +48,6 @@ vi.mock('../src/net/peerSession.ts', () => ({
 
 import { MobileApp } from '../src/mobile/MobileApp.ts';
 
-function createCanvas2DStub(drawnTexts: string[]): CanvasRenderingContext2D {
-  const noop = () => {};
-  return {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    globalAlpha: 1,
-    setTransform: noop,
-    fillRect: noop,
-    strokeRect: noop,
-    beginPath: noop,
-    arc: noop,
-    fill: noop,
-    stroke: noop,
-    moveTo: noop,
-    lineTo: noop,
-    closePath: noop,
-    fillText: (text: string) => {
-      drawnTexts.push(text);
-    },
-    strokeText: noop,
-    setLineDash: noop,
-    drawImage: noop,
-  } as unknown as CanvasRenderingContext2D;
-}
-
 function makePointerEvent(
   type: string,
   init: { pointerId: number; clientX: number; clientY: number },
@@ -118,7 +90,7 @@ describe('UI mobile — plaque de saisie du code de porte', () => {
     vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1);
     vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {});
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-      () => createCanvas2DStub(drawnTexts) as unknown as RenderingContext,
+      () => createCanvas2DStub((text) => drawnTexts.push(text)) as unknown as RenderingContext,
     );
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 0,
@@ -159,6 +131,7 @@ describe('UI mobile — plaque de saisie du code de porte', () => {
       playFingerRetract: () => soundCalls.push('retract'),
       playDoorUnlock: () => soundCalls.push('door_unlock'),
       playDoorError: () => soundCalls.push('door_error'),
+      playReward: () => {},
       dispose: () => {},
     };
 

@@ -11,15 +11,31 @@ export interface MapPainter {
   toScreen: (x: number, z: number) => { sx: number; sy: number };
 }
 
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
 function drawBlock(p: MapPainter, cell: GridCell, cellSize: number, fill: string, stroke: string): void {
   const center = gridToWorld(cell.col, cell.row, cellSize);
   const { sx, sy } = p.toScreen(center.x, center.z);
   const size = cellSize * p.scale;
-  p.ctx.fillStyle = fill;
-  p.ctx.fillRect(sx - size / 2, sy - size / 2, size, size);
-  p.ctx.strokeStyle = stroke;
-  p.ctx.lineWidth = 2;
-  p.ctx.strokeRect(sx - size / 2 + 1, sy - size / 2 + 1, size - 2, size - 2);
+  const { ctx } = p;
+  const inset = 1.5;
+  const half = size / 2 - inset;
+  traceRoundedRect(ctx, sx - half, sy - half, half * 2, half * 2, size * 0.24);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2;
+  ctx.stroke();
 }
 
 function drawText(p: MapPainter, text: string, sx: number, sy: number, size: number, color: string): void {
@@ -50,10 +66,8 @@ export function drawGadgets(p: MapPainter, state: SimState): void {
   layout.sliders.forEach((slider, i) => {
     const moved = gadgets.sliders[i];
     // Avant l'apparition des murs coulissants, ce sont des murs ordinaires.
-    if (moved === undefined) {
-      drawBlock(p, slider.from, cs, '#243563', '#364f91');
-      return;
-    }
+    // (dessinés avec le décor).
+    if (moved === undefined) return;
     const at = moved ? slider.to : slider.from;
     const goal = moved ? slider.from : slider.to;
     drawBlock(p, at, cs, gadgets.sliderCooldown > 0 ? '#4c1d95' : '#7c3aed', '#c4b5fd');

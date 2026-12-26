@@ -1,6 +1,5 @@
 import {
   AMMO_PER_PELLET,
-  BEACON_TAP_MAX_SECONDS,
   DEFAULT_STANDING_HEIGHT,
   ENERGY_DRAIN_PER_SEC,
   EXIT_TRIGGER_RADIUS,
@@ -15,19 +14,21 @@ import {
   PELLET_PICKUP_RADIUS,
   PLAYER_RADIUS,
   POWER_EAT_ENERGY,
+  TRACE_START_METERS,
 } from './constants.ts';
-import { createExtrasState, placeBeacon, stepExtras } from './extras.ts';
+import { createExtrasState, lightPath, stepExtras } from './extras.ts';
 import {
   addFingerEnergy,
   applyFingerCommand,
   createInitialFingerState,
   detectFingerTransitionEvent,
+  getFingerRadius,
   rechargeEnergyFromPellet,
   stepFingerAndEnergy,
 } from './finger.ts';
 import { applyGadgetCells, isGadgetCell } from './gadgetLayout.ts';
 import { createGadgetsState, isTouchBlocked, stepGadgets } from './gadgets.ts';
-import { LEVEL_GHOSTS, applyElectricShock, applyFingerImpact, stepGhosts } from './ghosts.ts';
+import { LEVEL_GHOSTS, applyElectricShock, crushGhostsUnderFinger, stepGhosts } from './ghosts.ts';
 import {
   generateMaze,
   gridToWorld,
@@ -35,7 +36,7 @@ import {
   pickExtraGhostSpawns,
   worldToGrid,
 } from './maze.ts';
-import { stepPlayerKnockback, stepPlayerMovement } from './player.ts';
+import { isFingerBlockedByPlayer, stepPlayerKnockback, stepPlayerMovement } from './player.ts';
 import { acceptRemotePose } from './poseValidation.ts';
 import {
   DEFAULT_TUNING,
@@ -52,6 +53,7 @@ import type {
   RemotePlayerPose,
   SimEvent,
   SimState,
+  Vec2,
 } from './types.ts';
 import { hasLineOfSight } from './vision.ts';
 
@@ -166,51 +168,89 @@ export function pauseSimForVrDisconnect(state: SimState): boolean {
   return true;
 }
 
+/** Distance (m) du joueur au segment parcouru par le doigt. */
+function distanceToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq > 0 ? ((p.x - a.x) * dx + (p.z - a.z) * dz) / lengthSq : 0;
+  const k = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - a.x - dx * k, p.z - a.z - dz * k);
+}
+
 /**
- * Applique une commande du doigt géant dans l'état hôte (rejette les murs sur down/move).
- * - Relâcher pendant un préavis très court (`up`) pose une balise et rembourse l'énergie.
- * - Glisser un doigt actif par-dessus un mur relance le préavis : pas d'apparition surprise.
+ * Applique une commande tactile dans l'état hôte (rejette les murs sur down/move).
+ * - Chaque case touchée s'éclaire, même en surchauffe : la lumière ne coûte rien.
+ * - Glisser avant l'impact transforme l'appui en tracé : le doigt géant ne tombe pas.
+ * - Relâché ou transformé en tracé avant l'impact, l'appui rembourse son énergie.
+ * - Glisser un doigt posé par-dessus un mur ou le joueur relance le préavis ; il ne peut pas
+ *   être poussé dans le joueur.
  */
 export function handleFingerCommand(state: SimState, cmd: FingerCommand): SimEvent | null {
   if (state.status !== 'playing') return null;
-  const { finger } = state;
+  const { finger, extras } = state;
   const prevPhase = finger.phase;
   const prevX = finger.x;
   const prevZ = finger.z;
-  const changedEvent = (): SimEvent => ({
-    type: 'finger_changed',
-    phase: finger.phase,
-    x: finger.x,
-    z: finger.z,
-  });
+  const transition = (): SimEvent =>
+    detectFingerTransitionEvent(prevPhase, finger.phase, prevX, prevZ) ?? {
+      type: 'finger_changed',
+      phase: finger.phase,
+      x: finger.x,
+      z: finger.z,
+    };
+  const refund = (): void => {
+    if (finger.phase !== 'telegraph' || !extras.press || extras.press.struck) return;
+    if (extras.titan > 0 || state.gadgets.incident === 'dark') return;
+    addFingerEnergy(finger, finger.telegraphElapsed * ENERGY_DRAIN_PER_SEC);
+  };
 
-  if (cmd.type === 'down' || cmd.type === 'move') {
-    if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.z)) return null;
-    const cell = worldToGrid(cmd.x, cmd.z, state.maze.cellSize);
-    if (isWallAtCell(state.maze, cell.col, cell.row)) return null;
-  }
-  if (cmd.type === 'down' && (state.extras.touchDisabled > 0 || isTouchBlocked(state))) return null;
-
-  if (cmd.type === 'move' && finger.phase === 'active' && !hasLineOfSight(state.maze, finger, cmd)) {
-    applyFingerCommand(finger, cmd);
-    finger.phase = 'telegraph';
-    finger.telegraphElapsed = 0;
-    return detectFingerTransitionEvent(prevPhase, finger.phase, prevX, prevZ) ?? changedEvent();
+  if (cmd.type === 'up' || cmd.type === 'cancel') {
+    refund();
+    extras.press = null;
+    return applyFingerCommand(finger, cmd) ? transition() : null;
   }
 
-  const isTap =
-    cmd.type === 'up' &&
-    finger.phase === 'telegraph' &&
-    finger.telegraphElapsed <= BEACON_TAP_MAX_SECONDS;
-  if (isTap) {
-    if (state.extras.titan <= 0 && state.gadgets.incident !== 'dark') {
-      addFingerEnergy(finger, finger.telegraphElapsed * ENERGY_DRAIN_PER_SEC);
+  if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.z)) return null;
+  const cell = worldToGrid(cmd.x, cmd.z, state.maze.cellSize);
+  if (isWallAtCell(state.maze, cell.col, cell.row)) return null;
+  if (extras.touchDisabled > 0 || isTouchBlocked(state)) return null;
+
+  if (cmd.type === 'down') {
+    extras.press = { x: cmd.x, z: cmd.z, startX: cmd.x, startZ: cmd.z, struck: false };
+    lightPath(state, cmd, cmd);
+    return applyFingerCommand(finger, cmd) ? transition() : null;
+  }
+
+  const { press } = extras;
+  if (press) {
+    if (finger.phase === 'active') press.struck = true;
+    lightPath(state, press, cmd);
+    press.x = cmd.x;
+    press.z = cmd.z;
+    const slid = Math.hypot(cmd.x - press.startX, cmd.z - press.startZ) > TRACE_START_METERS;
+    if (finger.phase === 'telegraph' && !press.struck && slid) {
+      refund();
+      applyFingerCommand(finger, { ...cmd, type: 'cancel' });
+      return transition();
     }
-    placeBeacon(state, finger.x, finger.z);
   }
 
-  if (!applyFingerCommand(finger, cmd)) return null;
-  return detectFingerTransitionEvent(prevPhase, finger.phase, prevX, prevZ) ?? changedEvent();
+  if (finger.phase === 'active') {
+    const radius = getFingerRadius(finger);
+    if (isFingerBlockedByPlayer(state.player, cmd, radius)) return null;
+    const jumps =
+      !hasLineOfSight(state.maze, finger, cmd) ||
+      distanceToSegment(state.player, finger, cmd) < radius + PLAYER_RADIUS;
+    if (jumps) {
+      applyFingerCommand(finger, cmd);
+      finger.phase = 'telegraph';
+      finger.telegraphElapsed = 0;
+      return transition();
+    }
+  }
+  applyFingerCommand(finger, cmd);
+  return null;
 }
 
 /** Valide et applique la pose joueur transmise par le client VR. */
@@ -285,6 +325,7 @@ export function stepSimulation(
     // Panne de lampe : le doigt éclaire le labyrinthe, gratuitement.
     state.extras.titan > 0 || state.gadgets.incident === 'dark',
     getSimTuning(state).fingerTelegraphSeconds,
+    isFingerBlockedByPlayer(state.player, state.finger, getFingerRadius(state.finger)),
   );
   if (fingerChanged) {
     const transition = detectFingerTransitionEvent(
@@ -294,7 +335,6 @@ export function stepSimulation(
       state.finger.z,
     );
     if (transition) events.push(transition);
-    if (state.finger.phase === 'active') events.push(...applyFingerImpact(state));
     events.push({
       type: 'finger_changed',
       phase: state.finger.phase,
@@ -303,19 +343,17 @@ export function stepSimulation(
     });
   }
 
-  events.push(...stepGhosts(state, safeDt));
   const phaseBeforeShock = state.finger.phase;
+  events.push(...crushGhostsUnderFinger(state), ...stepGhosts(state, safeDt));
   const shock = applyElectricShock(state);
-  if (shock) {
-    const shockTransition = detectFingerTransitionEvent(
-      phaseBeforeShock,
-      state.finger.phase,
-      state.finger.x,
-      state.finger.z,
-    );
-    if (shockTransition) events.push(shockTransition);
-    events.push(shock);
-  }
+  if (shock) events.push(shock);
+  const shockTransition = detectFingerTransitionEvent(
+    phaseBeforeShock,
+    state.finger.phase,
+    state.finger.x,
+    state.finger.z,
+  );
+  if (shockTransition) events.push(shockTransition);
 
   // Ramassage des pastilles.
   let collectedCount = state.pellets.filter((p) => p.collected).length;

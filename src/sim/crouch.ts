@@ -1,4 +1,4 @@
-import { CROUCH_HEIGHT_RATIO, FINGER_CLEARANCE_Y } from './constants.ts';
+import { CROUCH_HEIGHT_RATIO } from './constants.ts';
 
 /** Plage plausible d'une hauteur de tête debout (en mètres). */
 export const MIN_PLAUSIBLE_HEAD_HEIGHT_M = 0.9;
@@ -13,8 +13,8 @@ export const CROUCH_HYSTERESIS_M = 0.03;
 /** Durée minimale dans le nouvel état avant confirmation de bascule (ms). */
 export const CROUCH_CONFIRMATION_MS = 80;
 
-/** Marge de sécurité sous le doigt géant (`1,25 - 0,05 = 1,20 m`). */
-export const FINGER_PASS_SAFETY_MARGIN_M = 0.05;
+/** Taille debout en dessous de laquelle le calibrage avertit d'une mesure basse. */
+export const LOW_STANDING_HEIGHT_M = 1.25;
 
 /** Références et ratios du mode assis. */
 export const DEFAULT_SEATED_HEIGHT_M = 1.2;
@@ -76,20 +76,6 @@ export function isSeatedHeightPlausible(height: number): boolean {
 /** Retourne vrai si la hauteur indique un casque posé (table, sol) ou une mesure invalide. */
 export function isHeadsetResting(headHeight: number): boolean {
   return !Number.isFinite(headHeight) || headHeight <= HEADSET_RESTING_MAX_HEIGHT_M;
-}
-
-/**
- * Décision physique de passage sous le doigt géant basée sur la hauteur réelle de la tête
- * avec marge de sécurité (défaut : 5 cm sous `FINGER_CLEARANCE_Y = 1,25 m`, soit `≤ 1,20 m`).
- */
-export function canPassUnderFinger(
-  headHeight: number,
-  clearance = FINGER_CLEARANCE_Y,
-): boolean {
-  if (!Number.isFinite(headHeight) || headHeight <= 0 || !Number.isFinite(clearance)) {
-    return false;
-  }
-  return headHeight <= clearance - FINGER_PASS_SAFETY_MARGIN_M + 1e-9;
 }
 
 function clampSeatedHeight(height: number): number {
@@ -272,7 +258,7 @@ export function validateCalibrationHeight(
     };
   }
 
-  if (measuredHeight <= FINGER_CLEARANCE_Y) {
+  if (measuredHeight <= LOW_STANDING_HEIGHT_M) {
     return {
       accepted: true,
       measuredHeight,

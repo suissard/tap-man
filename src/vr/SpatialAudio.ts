@@ -1,8 +1,10 @@
 import { synthesizeFingerCue, type FingerSoundKind } from '../audio/fingerSounds.ts';
 import type { ClientSyncedState } from '../net/protocol.ts';
-import { FINGER_CLEARANCE_Y } from '../sim/constants.ts';
 import type { GhostKind, Vec2 } from '../sim/types.ts';
 import type { KeyValueStorage } from './comfort.ts';
+
+/** Hauteur (m) du choc du doigt contre le sol. */
+const FINGER_IMPACT_Y = 0.2;
 
 export const AUDIO_STORAGE_KEY = 'tapman.audio';
 
@@ -35,18 +37,23 @@ export type SoundCue =
   | 'key'
   | 'pop'
   | 'throw'
-  | 'pellet' | 'damage' | 'bonus' | 'beacon' | 'exit' | 'victory' | 'defeat' | 'laser' | 'laser_hit' | 'laser_empty';
+  | 'pellet' | 'damage' | 'bonus' | 'light' | 'light_step' | 'exit' | 'victory' | 'defeat' | 'laser' | 'laser_hit' | 'laser_empty';
 
 /** Notes jouées pour chaque signal : [fréquence Hz, départ s, durée s]. */
 const CUES: Readonly<Record<SoundCue, readonly (readonly [number, number, number])[]>> = {
   pellet: [[880, 0, 0.07]],
   damage: [[140, 0, 0.18], [90, 0.12, 0.3]],
   bonus: [[523, 0, 0.1], [659, 0.09, 0.1], [784, 0.18, 0.18]],
-  beacon: [[1046, 0, 0.12], [1318, 0.12, 0.2]],
+  light: [[1046, 0, 0.12], [1318, 0.12, 0.2]],
+  light_step: [[1318, 0, 0.08]],
   exit: [[392, 0, 0.2], [523, 0.18, 0.3]],
   victory: [[523, 0, 0.15], [659, 0.14, 0.15], [784, 0.28, 0.15], [1046, 0.42, 0.4]],
-  laser: [[1500, 0, 0.05], [950, 0.04, 0.06], [520, 0.08, 0.1]],
-  laser_hit: [[1500, 0, 0.05], [740, 0.05, 0.1], [370, 0.13, 0.25]],
+  // Claquement sec puis crépitement irrégulier ; prolongé quand le fantôme est électrocuté.
+  laser: [[2300, 0, 0.04], [170, 0.01, 0.1], [1500, 0.05, 0.03], [900, 0.09, 0.04], [2000, 0.13, 0.03]],
+  laser_hit: [
+    [2300, 0, 0.04], [150, 0.01, 0.14], [1500, 0.05, 0.03], [900, 0.09, 0.04], [2000, 0.14, 0.03],
+    [110, 0.18, 0.3], [1700, 0.22, 0.03], [1100, 0.29, 0.03], [2100, 0.35, 0.03], [800, 0.42, 0.05],
+  ],
   laser_empty: [[170, 0, 0.05]],
   power_down: [[440, 0, 0.2], [220, 0.18, 0.25], [80, 0.4, 0.5]],
   power_up: [[220, 0, 0.12], [440, 0.1, 0.12], [880, 0.2, 0.25]],
@@ -127,7 +134,7 @@ export class SpatialAudio {
       const at = ctx.currentTime + start;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = cue === 'damage' ? 'sawtooth' : 'triangle';
+      osc.type = cue === 'damage' || cue === 'laser' || cue === 'laser_hit' ? 'sawtooth' : 'triangle';
       osc.frequency.value = frequency;
       gain.gain.setValueAtTime(0.0001, at);
       gain.gain.exponentialRampToValueAtTime(0.25, at + 0.012);
@@ -154,11 +161,11 @@ export class SpatialAudio {
     const now = ctx.currentTime;
     if ('positionX' in panner && panner.positionX) {
       panner.positionX.setValueAtTime(x, now);
-      panner.positionY.setValueAtTime(FINGER_CLEARANCE_Y, now);
+      panner.positionY.setValueAtTime(FINGER_IMPACT_Y, now);
       panner.positionZ.setValueAtTime(z, now);
     } else {
       const legacy = panner as unknown as { setPosition?(px: number, py: number, pz: number): void };
-      legacy.setPosition?.(x, FINGER_CLEARANCE_Y, z);
+      legacy.setPosition?.(x, FINGER_IMPACT_Y, z);
     }
     panner.connect(master);
     synthesizeFingerCue(ctx, panner, kind, () => panner.disconnect());

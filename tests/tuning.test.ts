@@ -361,8 +361,11 @@ describe('4. Le moteur respecte les réglages (vies, rayon du doigt, vitesse jou
       fingerTelegraphSeconds: 0.05,
     });
 
-    handleFingerCommand(slow, { type: 'down', x: slow.player.x, z: slow.player.z });
-    handleFingerCommand(fast, { type: 'down', x: fast.player.x, z: fast.player.z });
+    // Le joueur s'écarte : le doigt ne se pose jamais sur lui.
+    for (const state of [slow, fast]) {
+      handleFingerCommand(state, { type: 'down', x: state.player.x, z: state.player.z });
+      state.player.x += 100;
+    }
 
     // Après 0,05 s (3 pas à 60 Hz = 0,05 s exact) : fast est actif, slow reste en préavis.
     for (let i = 0; i < 3; i += 1) {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import type { HostSnapshotPacket, RealtimeMessage, ReliableMessage } from '../src/net/protocol.ts';
 import type { PlayerState, SimState, Vec2 } from '../src/sim/types.ts';
@@ -137,7 +138,7 @@ vi.mock('../src/vr/VrScene.ts', () => ({
     updateXrHudPose(): void {}
     updateXrPrompt(): void {}
     updateLaser(): void {}
-    showLaserBeam(): void {}
+    showLightning(): void {}
     setXrHudVisible(): void {}
     render(): void {}
     dispose(): void {}
@@ -243,7 +244,7 @@ function createSession(options: SessionOptions = {}): IntegrationSession {
     return 1;
   });
   const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-    () => new Proxy({}, { get: () => () => {}, set: () => true }) as unknown as RenderingContext,
+    () => createCanvas2DStub() as unknown as RenderingContext,
   );
 
   const hostRoot = document.createElement('div');

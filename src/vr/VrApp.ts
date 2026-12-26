@@ -556,8 +556,10 @@ export class VrApp {
 
   private announceExtras(before: SnapshotExtras | null, now: SnapshotExtras): void {
     if (!before) return;
-    if (now.beacon && now.beacon.remaining > (before.beacon?.remaining ?? 0)) {
-      this.audio.play('beacon');
+    const latest = now.lights[now.lights.length - 1];
+    const previous = before.lights[before.lights.length - 1];
+    if (latest && (!previous || latest[2] > previous[2])) {
+      this.audio.play(previous ? 'light_step' : 'light');
     }
     if (now.heldItem && now.heldItem !== before.heldItem) {
       this.audio.play('bonus');
@@ -934,7 +936,7 @@ export class VrApp {
     }
     session.sendReliable({ v: PROTOCOL_VERSION, t: 'fire', roundId, ...ray });
     this.hudState = applyLaserFired(this.hudState);
-    this.sceneView.showLaserBeam(impact, onGhost);
+    this.sceneView.showLightning(impact, impact.ghostId);
     this.audio.play(onGhost ? 'laser_hit' : 'laser');
     this.input.pulse(0.7, 60);
   }

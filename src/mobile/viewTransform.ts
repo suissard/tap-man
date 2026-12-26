@@ -1,7 +1,7 @@
 import { isWallAtCell, worldToGrid } from '../sim/maze.ts';
 import type { MazeData, Vec2 } from '../sim/types.ts';
 
-export const VIEW_PADDING_PX = 16;
+export const VIEW_PADDING_PX = 8;
 
 export interface ViewTransform {
   scale: number;

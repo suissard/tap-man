@@ -28,7 +28,6 @@ export const KNOCKBACK_SPEED = 6.5;
 export const KNOCKBACK_DURATION = 0.25;
 
 export const FINGER_RADIUS = 0.9;
-export const FINGER_CLEARANCE_Y = 1.25;
 export const FINGER_TELEGRAPH_SECONDS = 0.2;
 export const FINGER_OVERHEAT_SECONDS = 4.0;
 
@@ -55,16 +54,20 @@ export const POSE_BURST_METERS = 3.5;
 /** Durée de rejets consécutifs au-delà de laquelle l'hôte impose sa position au client. */
 export const POSE_CORRECTION_AFTER_MS = 400;
 
-/* --- Balise de guidage (tap rapide) --- */
-export const BEACON_TAP_MAX_SECONDS = 0.25;
-export const BEACON_DURATION_SECONDS = 3.0;
+/* --- Colonnes de lumière (trace du doigt) --- */
+/** Durée pendant laquelle une case touchée reste éclairée, en s'estompant. */
+export const LIGHT_SECONDS = 5.0;
+/** Nombre maximal de colonnes : au-delà, la plus ancienne s'éteint. */
+export const MAX_LIGHTS = 24;
+/** Glissement (m) à partir duquel un appui devient un tracé : le doigt géant ne tombe pas. */
+export const TRACE_START_METERS = 0.7;
 
 /* --- Fantômes des niveaux 2 et 3 --- */
 export const MAX_LEVEL = 5;
 export const CRAWLER_SPEED_STRAIGHT = 3.6;
 export const CRAWLER_SPEED_TURN = 1.9;
-export const CRAWLER_CRUSH_RATIO = 0.7;
-export const CRAWLER_STUN_SECONDS = 3.0;
+/** Absence d'un fantôme écrasé par le doigt avant sa réapparition au point de départ. */
+export const CRUSH_RESPAWN_SECONDS = 4.0;
 export const ELECTRIC_SPEED = 2.6;
 export const ELECTRIC_SHOCK_SECONDS = 3.0;
 export const SPECTER_SPEED = 1.3;
@@ -79,7 +82,7 @@ export const LASER_AIM_ASSIST = 0.15;
 /** Écart maximal (m) accepté entre le joueur et le fusil : bras tendu + latence. */
 export const LASER_MAX_ORIGIN_OFFSET = 1.5;
 /** Durée d'affichage du tir sur la carte mobile. */
-export const LASER_SHOT_VISIBLE_SECONDS = 0.3;
+export const LASER_SHOT_VISIBLE_SECONDS = 0.4;
 
 /* --- Bonus --- */
 export const BONUS_FIRST_SPAWN_SECONDS = 12;

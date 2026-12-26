@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CROUCH_SPEED_MULTIPLIER,
   DEFAULT_STANDING_HEIGHT,
+  FINGER_RADIUS,
   FINGER_TELEGRAPH_SECONDS,
+  PLAYER_RADIUS,
   PLAYER_WALK_SPEED,
 } from '../src/sim/constants.ts';
 import { applyFingerCommand, createInitialFingerState, stepFingerAndEnergy } from '../src/sim/finger.ts';
@@ -95,9 +97,9 @@ describe('Doigt géant et accroupissement', () => {
       gadgets: createGadgetsState(maze, 1),
     };
 
-    // Observé, le Timide voudrait reculer : le doigt posé sur lui le retient.
+    // Observé, le Timide voudrait reculer : le doigt posé derrière lui le retient.
     state.finger.x = shyPos.x;
-    state.finger.z = shyPos.z;
+    state.finger.z = shyPos.z - 1.3;
     stepGhosts(state, 1 / 60);
     const shy = state.ghosts[1];
     if (!shy) throw new Error('Timide introuvable');
@@ -116,7 +118,7 @@ describe('Doigt géant et accroupissement', () => {
     expect(stalker.pinned).toBe(true);
   });
 
-  it('bloque le joueur debout et laisse passer le joueur accroupi (vitesse -40 %)', () => {
+  it('barre le passage au joueur, debout comme accroupi (vitesse -40 %)', () => {
     const maze = makeCorridorMaze();
     const startPos = gridToWorld(3, 5, maze.cellSize);
     const fingerPos = gridToWorld(3, 3, maze.cellSize);
@@ -157,7 +159,7 @@ describe('Doigt géant et accroupissement', () => {
     expect(standing.crouching).toBe(false);
     expect(standing.z).toBeGreaterThan(fingerPos.z);
 
-    // Accroupi (<= 70 %) : vitesse réduite de 40 % et passe sous le doigt !
+    // Accroupi (<= 70 %) : plus lent de 40 %, et bloqué lui aussi.
     let crouched = { ...standing, z: startPos.z };
     const crouchHeight = DEFAULT_STANDING_HEIGHT * 0.65;
     crouched = stepPlayerMovement(
@@ -180,6 +182,6 @@ describe('Doigt géant et accroupissement', () => {
         1 / 60,
       );
     }
-    expect(crouched.z).toBeLessThan(fingerPos.z);
+    expect(crouched.z).toBeCloseTo(fingerPos.z + FINGER_RADIUS + PLAYER_RADIUS, 1);
   });
 });

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { PeerDiagnostics, PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import type { HostSnapshotPacket, RealtimeMessage, ReliableMessage } from '../src/net/protocol.ts';
 import { PROTOCOL_VERSION } from '../src/net/protocol.ts';
@@ -75,33 +76,6 @@ function makePointerEvent(
     clientY: { value: init.clientY },
   });
   return event;
-}
-
-function createCanvas2DStub(): CanvasRenderingContext2D {
-  const noop = () => {};
-  return {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    globalAlpha: 1,
-    setTransform: noop,
-    fillRect: noop,
-    strokeRect: noop,
-    beginPath: noop,
-    arc: noop,
-    fill: noop,
-    stroke: noop,
-    moveTo: noop,
-    lineTo: noop,
-    closePath: noop,
-    fillText: noop,
-    strokeText: () => {},
-    setLineDash: noop,
-    drawImage: noop,
-  } as unknown as CanvasRenderingContext2D;
 }
 
 function getLatestSnapshot(): HostSnapshotPacket {

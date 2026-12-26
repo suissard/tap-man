@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {
-  FINGER_CLEARANCE_Y,
   FINGER_RADIUS,
   GHOST_RADIUS,
   WALL_HEIGHT,
@@ -12,7 +11,11 @@ import { normalizeAngle } from '../sim/vision.ts';
 import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
 import { GadgetView } from './GadgetView.ts';
+import { ImpactEffects } from './ImpactEffects.ts';
 import { LaserGun, type LaserView } from './LaserGun.ts';
+import { LightColumns } from './LightColumns.ts';
+import { LightningBolt, buildBoltPath } from './LightningBolt.ts';
+import { SkyGiant } from './SkyGiant.ts';
 import type { HandPose } from './input.ts';
 import { XrHands } from './XrHands.ts';
 import { XrHudOverlay } from './XrHudOverlay.ts';
@@ -53,6 +56,17 @@ export const BONUS_COLORS: Readonly<Record<BonusKind, string>> = {
 /** Au-delà, un fantôme a été déplacé d'un bloc (renvoyé au départ) : pas d'interpolation. */
 const GHOST_SNAP_DISTANCE = 3;
 
+/** Hauteur du doigt pendant le préavis : au-dessus des murs, puis posé, pulpe enfoncée dans le sol. */
+const FINGER_START_Y = 8;
+const FINGER_HOVER_Y = 3.6;
+const FINGER_PRESSED_Y = -0.22;
+/** Le doigt remonte jusque-là avant de disparaître. */
+const FINGER_GONE_Y = 13;
+/** Durée minimale de l'électrocution : couvre l'aller-retour réseau avant l'état `stunned`. */
+const SHOCK_MIN_SECONDS = 0.6;
+const ARC_RESHAPE_SECONDS = 0.07;
+const ARCS_PER_GHOST = 4;
+
 /** Libère géométries, matériaux et tampons d'instances d'un sous-arbre retiré de la scène. */
 export function disposeObjectTree(root: THREE.Object3D): void {
   root.traverse((object) => {
@@ -66,8 +80,8 @@ export function disposeObjectTree(root: THREE.Object3D): void {
 /**
  * Scène Three.js low-poly optimisée pour WebXR (72–90 FPS) et le simulateur bureau.
  * - Murs regroupés en un seul `InstancedMesh`.
- * - Ombre projective circulaire au sol pour le préavis du doigt géant (0,4 s).
- * - Doigt géant s'arrêtant à `FINGER_CLEARANCE_Y` pour laisser passer le joueur accroupi.
+ * - Ombre projective circulaire au sol pour le préavis du doigt géant.
+ * - Doigt géant écrasé jusqu'au sol, poussière à l'impact et éclats des fantômes tués.
  */
 export class VrScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -96,7 +110,14 @@ export class VrScene {
   private readonly fingerMeshGroup: THREE.Group;
   private readonly xrHud: XrHudOverlay;
   private readonly promptPanel: XrPromptPanel;
-  private readonly beaconMesh: THREE.Mesh;
+  private readonly lightColumns = new LightColumns();
+  private readonly skyGiant = new SkyGiant();
+  private readonly impacts = new ImpactEffects();
+  /** Arcs parcourant les fantômes électrocutés, et temps écoulé depuis chaque tir au but. */
+  private readonly ghostArcs = new LightningBolt(0.014, '#22d3ee');
+  private readonly shocked = new Map<string, number>();
+  private arcReshapeIn = 0;
+  private mazeCenter: Vec2 = { x: 0, z: 0 };
   private readonly bonusMesh: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
   private readonly decoyMesh: THREE.Mesh;
   private readonly laserGun: LaserGun;
@@ -107,7 +128,8 @@ export class VrScene {
   private readonly statusTintGeo: THREE.PlaneGeometry;
   private readonly statusTintMat: THREE.MeshBasicMaterial;
   private readonly statusTintTexture: THREE.CanvasTexture;
-  private fingerY = 8.0;
+  private fingerY = FINGER_START_Y;
+  private fingerLanded = false;
 
   private readonly onResizeBound = () => this.handleResize();
 
@@ -187,7 +209,7 @@ export class VrScene {
     this.fingerLamp = new THREE.PointLight('#ffe4b5', 0, 11, 1.6);
     this.scene.add(this.fingerLamp);
 
-    // Doigt géant + ombre circulaire de préavis (0,4 s).
+    // Doigt géant + ombre circulaire de préavis.
     this.fingerGroup = new THREE.Group();
     this.fingerGroup.visible = false;
 
@@ -209,7 +231,8 @@ export class VrScene {
       roughness: 0.65,
       metalness: 0.05,
     });
-    const shaftHeight = 7.5;
+    // Assez long pour sortir du brouillard, même posé au sol.
+    const shaftHeight = 22;
     const shaft = new THREE.Mesh(
       new THREE.CylinderGeometry(FINGER_RADIUS * 0.92, FINGER_RADIUS * 0.95, shaftHeight, 20),
       skinMat,
@@ -226,30 +249,25 @@ export class VrScene {
     this.fingerMeshGroup.add(tip);
 
     const nail = new THREE.Mesh(
-      new THREE.BoxGeometry(FINGER_RADIUS * 0.95, FINGER_RADIUS * 0.72, 0.12),
-      new THREE.MeshStandardMaterial({ color: '#fde6dc', roughness: 0.28, metalness: 0.1 }),
+      new THREE.SphereGeometry(1, 20, 14),
+      new THREE.MeshStandardMaterial({ color: '#ffe4da', emissive: '#5b3a34', roughness: 0.28 }),
     );
-    nail.position.set(0, FINGER_RADIUS * 1.15, FINGER_RADIUS * 0.88);
+    nail.scale.set(FINGER_RADIUS * 0.52, FINGER_RADIUS * 0.72, 0.16);
+    // Ongle au nord : la main vient du bas de la carte, côté géant.
+    nail.position.set(0, FINGER_RADIUS * 1.5, -FINGER_RADIUS * 0.88);
     this.fingerMeshGroup.add(nail);
+    // Plis de la phalange.
+    const crease = new THREE.MeshStandardMaterial({ color: '#c98a6c', roughness: 0.8 });
+    for (const y of [3.7, 3.95]) {
+      const fold = new THREE.Mesh(new THREE.TorusGeometry(FINGER_RADIUS * 0.935, 0.035, 6, 32), crease);
+      fold.rotation.x = Math.PI / 2;
+      fold.position.y = y;
+      this.fingerMeshGroup.add(fold);
+    }
 
     this.fingerMeshGroup.position.y = this.fingerY;
     this.fingerGroup.add(this.fingerMeshGroup);
     this.scene.add(this.fingerGroup);
-
-    // Balise de guidage : colonne lumineuse dépassant largement des murs.
-    this.beaconMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.3, 0.3, 16, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
-        transparent: true,
-        opacity: 0.5,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    this.beaconMesh.position.y = 8;
-    this.beaconMesh.visible = false;
 
     this.bonusMesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.32),
@@ -262,7 +280,14 @@ export class VrScene {
       new THREE.MeshBasicMaterial({ color: BONUS_COLORS.decoy }),
     );
     this.decoyMesh.visible = false;
-    this.scene.add(this.beaconMesh, this.bonusMesh, this.decoyMesh);
+    this.scene.add(
+      this.bonusMesh,
+      this.decoyMesh,
+      this.lightColumns.group,
+      this.skyGiant.mesh,
+      this.impacts.group,
+      this.ghostArcs.group,
+    );
 
     window.addEventListener('resize', this.onResizeBound);
   }
@@ -274,6 +299,7 @@ export class VrScene {
     const cs = maze.cellSize;
     const worldW = maze.cols * cs;
     const worldH = maze.rows * cs;
+    this.mazeCenter = { x: worldW / 2, z: worldH / 2 };
 
     // Sol.
     const floorGeo = new THREE.PlaneGeometry(worldW, worldH);
@@ -367,6 +393,7 @@ export class VrScene {
     this.pelletMesh = null;
     this.pelletPositions = [];
     this.ghostVisuals.clear();
+    this.shocked.clear();
     this.xrayActive = false;
   }
 
@@ -440,7 +467,7 @@ export class VrScene {
       loot.visible = false;
       group.add(mask, loot);
     }
-    // Le Rampant glisse au ras du sol, sous le doigt géant.
+    // Le Rampant glisse au ras du sol.
     if (ghost.kind === 'crawler') group.scale.set(1.1, 0.5, 1.1);
 
     group.position.set(ghost.x, 0, ghost.z);
@@ -462,14 +489,9 @@ export class VrScene {
     apply(this.bonusMesh, this.bonusMesh.material);
   }
 
-  private updateExtras(synced: ClientSyncedState, dt: number, nowMs: number): void {
-    const { beacon, bonus, decoy, xray } = synced.extras;
-    this.beaconMesh.visible = beacon !== null;
-    if (beacon) {
-      this.beaconMesh.position.set(beacon.x, 8, beacon.z);
-      const pulse = 1 + Math.sin(nowMs * 0.01) * 0.15;
-      this.beaconMesh.scale.set(pulse, 1, pulse);
-    }
+  private updateExtras(synced: ClientSyncedState, dt: number, nowMs: number, viewer: Vec2): void {
+    const { lights, bonus, decoy, xray } = synced.extras;
+    this.lightColumns.update(lights, viewer, nowMs);
     this.bonusMesh.visible = bonus !== null;
     if (bonus) {
       this.bonusMesh.position.set(bonus.x, 1.05 + Math.sin(nowMs * 0.003) * 0.1, bonus.z);
@@ -504,11 +526,15 @@ export class VrScene {
       const vis = this.ghostVisuals.get(g.id);
       if (!vis) continue;
       const { group } = vis;
+      if (g.mood === 'gone' && group.visible) {
+        this.impacts.ghostDeath(group.position.x, group.position.z, GHOST_COLORS[g.kind]);
+      }
+      const wasGone = !group.visible;
       group.visible = g.mood !== 'gone';
       const dx = g.x - group.position.x;
       const dz = g.z - group.position.z;
       const alpha =
-        !group.visible || Math.hypot(dx, dz) > GHOST_SNAP_DISTANCE ? 1 : lerpAlpha;
+        wasGone || Math.hypot(dx, dz) > GHOST_SNAP_DISTANCE ? 1 : lerpAlpha;
       group.position.x += dx * alpha;
       group.position.z += dz * alpha;
 
@@ -529,11 +555,17 @@ export class VrScene {
       }
       if (vis.loot) vis.loot.visible = g.mood === 'carry';
 
-      const flattened = g.pinned || g.stunned;
-      vis.body.scale.y = flattened ? 0.48 : 1;
+      const shocked = this.stepShock(g, dt);
+      const flattened = g.stunned && !shocked;
+      // Électrocuté, il tremble sur place ; contre le doigt, il se tasse.
+      vis.body.position.x = shocked ? Math.sin(nowMs * 0.09) * 0.045 : 0;
+      vis.body.scale.y = shocked ? 1.08 + Math.sin(nowMs * 0.05) * 0.06 : flattened ? 0.48 : g.pinned ? 0.8 : 1;
       let color = GHOST_COLORS[g.kind];
       let glow = 0.25;
-      if (synced.extras.power > 0) {
+      if (shocked) {
+        color = '#67e8f9';
+        glow = 0.75;
+      } else if (synced.extras.power > 0) {
         color = '#2563eb';
         glow = 0.7;
       } else if (g.frozen) {
@@ -548,6 +580,41 @@ export class VrScene {
       vis.material.emissive.set(color);
       vis.material.emissiveIntensity = glow;
     }
+    this.updateGhostArcs(dt);
+  }
+
+  /** Vrai tant que le fantôme touché par l'éclair reste électrocuté. */
+  private stepShock(ghost: SnapshotGhost, dt: number): boolean {
+    const elapsed = this.shocked.get(ghost.id);
+    if (elapsed === undefined) return false;
+    const over = ghost.mood === 'gone' || (!ghost.stunned && elapsed > SHOCK_MIN_SECONDS);
+    if (over) this.shocked.delete(ghost.id);
+    else this.shocked.set(ghost.id, elapsed + dt);
+    return !over;
+  }
+
+  /** Petits arcs courant à la surface des fantômes électrocutés. */
+  private updateGhostArcs(dt: number): void {
+    this.ghostArcs.setIntensity(this.shocked.size > 0 ? 1 : 0);
+    this.arcReshapeIn -= dt;
+    if (this.shocked.size === 0 || this.arcReshapeIn > 0) return;
+    this.arcReshapeIn = ARC_RESHAPE_SECONDS;
+    const paths: THREE.Vector3[][] = [];
+    for (const id of this.shocked.keys()) {
+      const group = this.ghostVisuals.get(id)?.group;
+      if (!group) continue;
+      const point = (angle: number): THREE.Vector3 =>
+        new THREE.Vector3(
+          group.position.x + Math.cos(angle) * GHOST_RADIUS * 1.15 * group.scale.x,
+          (0.35 + Math.random() * 1.3) * group.scale.y,
+          group.position.z + Math.sin(angle) * GHOST_RADIUS * 1.15 * group.scale.z,
+        );
+      for (let i = 0; i < ARCS_PER_GHOST; i += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        paths.push(buildBoltPath(point(angle), point(angle + 0.9 + Math.random()), Math.random, 3));
+      }
+    }
+    this.ghostArcs.setPaths(paths);
   }
 
   private updatePellets(synced: ClientSyncedState, dt: number, nowMs: number): void {
@@ -581,7 +648,7 @@ export class VrScene {
     crankHandAngle: number | null = null,
   ): void {
     this.updatePellets(synced, dt, nowMs);
-    this.updateExtras(synced, dt, nowMs);
+    this.updateExtras(synced, dt, nowMs, viewer);
     this.updateDarkness(synced, dt);
     this.gadgetView?.update(synced, viewer, crankHandAngle, dt, nowMs);
 
@@ -601,31 +668,53 @@ export class VrScene {
 
     this.updateGhosts(synced, dt, nowMs, viewer);
 
-    // Doigt géant.
+    this.updateFinger(synced, dt);
+    this.impacts.update(dt);
+
+    const { finger, extras } = synced;
+    const light = extras.lights[extras.lights.length - 1];
+    const touching = finger.phase === 'telegraph' || finger.phase === 'active';
+    const watched = touching ? finger : light ? { x: light[0], z: light[1] } : null;
+    this.skyGiant.update(viewer, this.mazeCenter, watched, this.darkness, dt, nowMs);
+  }
+
+  /** Doigt géant : plane pendant le préavis, s'écrase au sol, puis remonte dans le ciel. */
+  private updateFinger(synced: ClientSyncedState, dt: number): void {
     const f = synced.finger;
-    if (f.phase === 'telegraph' || f.phase === 'active') {
-      this.fingerGroup.visible = true;
-      this.fingerGroup.position.set(f.x, 0, f.z);
-      const widen = f.radius / FINGER_RADIUS;
-      this.fingerGroup.scale.set(widen, 1, widen);
-      if (f.phase === 'telegraph') {
-        const telegraphSeconds = synced.tuning.fingerTelegraphSeconds;
-        const progress = Math.min(1, f.telegraphElapsed / telegraphSeconds);
-        const s = Math.max(0.15, progress);
-        this.fingerShadowMesh.scale.set(s, s, s);
-        this.fingerShadowMat.opacity = 0.25 + progress * 0.5;
-        const targetY = 7.5 - progress * (7.5 - FINGER_CLEARANCE_Y - 1.5);
-        this.fingerY += (targetY - this.fingerY) * Math.min(1, dt * 18);
-      } else {
-        this.fingerShadowMesh.scale.set(1, 1, 1);
-        this.fingerShadowMat.opacity = 0.72;
-        this.fingerY += (FINGER_CLEARANCE_Y - this.fingerY) * Math.min(1, dt * 20);
+    const touching = f.phase === 'telegraph' || f.phase === 'active';
+    this.fingerShadowMesh.visible = touching;
+    if (!touching) {
+      this.fingerLanded = false;
+      this.fingerY += dt * 32;
+      if (this.fingerY > FINGER_GONE_Y) {
+        this.fingerGroup.visible = false;
+        this.fingerY = FINGER_START_Y;
       }
       this.fingerMeshGroup.position.y = this.fingerY;
-    } else {
-      this.fingerGroup.visible = false;
-      this.fingerY = 8.0;
+      return;
     }
+
+    this.fingerGroup.visible = true;
+    this.fingerGroup.position.set(f.x, 0, f.z);
+    const widen = f.radius / FINGER_RADIUS;
+    this.fingerGroup.scale.set(widen, 1, widen);
+    if (f.phase === 'telegraph') {
+      this.fingerLanded = false;
+      const progress = Math.min(1, f.telegraphElapsed / synced.tuning.fingerTelegraphSeconds);
+      this.fingerShadowMesh.scale.setScalar(Math.max(0.15, progress));
+      this.fingerShadowMat.opacity = 0.25 + progress * 0.5;
+      const targetY = FINGER_START_Y - progress * (FINGER_START_Y - FINGER_HOVER_Y);
+      this.fingerY += (targetY - this.fingerY) * Math.min(1, dt * 18);
+    } else {
+      this.fingerShadowMesh.scale.setScalar(1.12);
+      this.fingerShadowMat.opacity = 0.72;
+      this.fingerY += (FINGER_PRESSED_Y - this.fingerY) * Math.min(1, dt * 24);
+      if (!this.fingerLanded && this.fingerY < 0.25) {
+        this.fingerLanded = true;
+        this.impacts.fingerImpact(f.x, f.z, f.radius);
+      }
+    }
+    this.fingerMeshGroup.position.y = this.fingerY;
   }
 
   /**
@@ -675,8 +764,10 @@ export class VrScene {
     this.xrHands.update(hands, dt);
   }
 
-  showLaserBeam(to: Vec2 & { y: number }, onGhost: boolean): void {
-    this.laserGun.showBeam(to, onGhost);
+  /** Éclair du fusil ; le fantôme touché est électrocuté sans attendre l'hôte. */
+  showLightning(to: Vec2 & { y: number }, ghostId: string | null): void {
+    this.laserGun.showBolt(to);
+    if (ghostId !== null) this.shocked.set(ghostId, 0);
   }
 
   updateXrPrompt(prompt: XrPrompt | null, dt: number): void {
@@ -750,7 +841,16 @@ export class VrScene {
     window.removeEventListener('resize', this.onResizeBound);
     this.clearMaze();
     disposeObjectTree(this.fingerGroup);
-    for (const mesh of [this.beaconMesh, this.bonusMesh, this.decoyMesh]) disposeObjectTree(mesh);
+    for (const mesh of [
+      this.bonusMesh,
+      this.decoyMesh,
+      this.lightColumns.group,
+      this.skyGiant.mesh,
+      this.impacts.group,
+      this.ghostArcs.group,
+    ]) {
+      disposeObjectTree(mesh);
+    }
     this.laserGun.dispose(disposeObjectTree);
     this.xrHands.dispose();
     this.promptPanel.dispose();

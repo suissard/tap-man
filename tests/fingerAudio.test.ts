@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import { AudioBus, type AudioContextCtor, type SoundBus } from '../src/audio/AudioBus.ts';
 import type { PeerDiagnostics, PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import { PROTOCOL_VERSION, type RealtimeMessage, type ReliableMessage } from '../src/net/protocol.ts';
@@ -89,6 +90,8 @@ class RecordingAudioBus implements SoundBus {
     if (!this.enabled) return;
     this.calls.push('door_error');
   }
+
+  playReward(): void {}
 
   dispose(): void {}
 }
@@ -188,33 +191,6 @@ function createFakeAudioContextClass() {
   return { FakeAudioContext: FakeAudioContext as unknown as AudioContextCtor, created };
 }
 
-function createCanvas2DStub(): CanvasRenderingContext2D {
-  const noop = () => {};
-  return {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    globalAlpha: 1,
-    setTransform: noop,
-    fillRect: noop,
-    strokeRect: noop,
-    beginPath: noop,
-    arc: noop,
-    fill: noop,
-    stroke: noop,
-    moveTo: noop,
-    lineTo: noop,
-    closePath: noop,
-    fillText: noop,
-    strokeText: noop,
-    setLineDash: noop,
-    drawImage: noop,
-  } as unknown as CanvasRenderingContext2D;
-}
-
 function makePointerEvent(
   type: string,
   init: { pointerId: number; clientX: number; clientY: number },
@@ -234,7 +210,9 @@ describe('Événements de simulation et sons du doigt', () => {
     state.status = 'playing';
     state.ghosts = [];
 
-    const downEvt = handleFingerCommand(state, { type: 'down', x: state.player.x, z: state.player.z });
+    // Loin du joueur : le doigt ne se pose jamais sur lui.
+    const target = gridToWorld(state.maze.exitCell.col, state.maze.exitCell.row, state.maze.cellSize);
+    const downEvt = handleFingerCommand(state, { type: 'down', ...target });
     expect(downEvt?.type).toBe('finger_changed');
 
     // Avance pendant 0,5 s (le doigt apparaît à 0,2 s puis reste actif) : 1 seul finger_appear.
@@ -253,10 +231,10 @@ describe('Événements de simulation et sons du doigt', () => {
     expect(upEvt).toEqual({ type: 'finger_retract', x: state.finger.x, z: state.finger.z });
 
     // Un tap bref (< délai) ne produit ni apparition ni remontée.
-    handleFingerCommand(state, { type: 'down', x: state.player.x, z: state.player.z });
+    handleFingerCommand(state, { type: 'down', ...target });
     const tapStep = stepSimulation(state, 0.05);
     expect(tapStep.some((e) => e.type === 'finger_appear')).toBe(false);
-    const tapUp = handleFingerCommand(state, { type: 'up', x: state.player.x, z: state.player.z });
+    const tapUp = handleFingerCommand(state, { type: 'up', ...target });
     expect(tapUp?.type).not.toBe('finger_retract');
   });
 
@@ -387,8 +365,8 @@ describe('Intégration MobileApp avec un faux AudioBus et bouton son', () => {
       trigger: 'enter_vr',
     });
     const maze = generateMaze(welcome.seed);
-    const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
-    const pt = worldToScreen(spawn.x, spawn.z, computeViewTransform(400, 400, maze));
+    const target = gridToWorld(maze.exitCell.col, maze.exitCell.row, maze.cellSize);
+    const pt = worldToScreen(target.x, target.z, computeViewTransform(400, 400, maze));
     return { canvas, pt: { clientX: pt.sx, clientY: pt.sy } };
   }
 

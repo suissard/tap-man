@@ -92,8 +92,6 @@ Lorsqu'un pas physique rencontre un mur ou le doigt géant actif, la position si
 | Seuil nominal debout | `CROUCH_HEIGHT_RATIO` | `0,70 × standingHeight` |
 | Demi-bande d'hystérésis | `CROUCH_HYSTERESIS_M` | `±0,03 m` (`±3 cm`) |
 | Confirmation temporelle | `CROUCH_CONFIRMATION_MS` | `80 ms` |
-| Hauteur de passage doigt | `FINGER_CLEARANCE_Y` | `1,25 m` |
-| Marge de sécurité doigt | `FINGER_PASS_SAFETY_MARGIN_M` | `0,05 m` (`5 cm`) ⇒ passage si **`≤ 1,20 m`** |
 | Plage tête debout plausible | `MIN_PLAUSIBLE_HEAD_HEIGHT_M` – `MAX_PLAUSIBLE_HEAD_HEIGHT_M` | `0,90 m` – `2,20 m` |
 | Détection casque posé | `HEADSET_RESTING_MAX_HEIGHT_M` | `≤ 0,60 m` (ou `NaN` / `≤ 0`) |
 
@@ -102,11 +100,10 @@ Lorsqu'un pas physique rencontre un mur ou le doigt géant actif, la position si
 - Toute interruption avant `80 ms` remet le compteur de confirmation à `0` sans basculer l'état.
 - L'appel sans `previous` ni `dtMs` reste stateless pour la validation autoritaire côté hôte (`src/sim/poseValidation.ts`).
 
-### Passage sous le doigt géant
-`stepPlayerMovement` ne décide plus du passage avec le booléen `crouching`, mais avec **`canPassUnderFinger(input.headHeight)`** :
-- `headHeight <= 1,20 m` ⇒ le joueur passe sous le doigt actif.
-- `headHeight = 1,25 m` ou `1,26 m` ⇒ **bloqué** (marge de sécurité de `5 cm`).
-- Un joueur de `1,95 m` accroupi à `1,32 m` subit bien le ralentissement `-40 %` (`crouching === true`), mais reste bloqué par le doigt tant que sa tête n'est pas descendue à `≤ 1,20 m`.
+### Doigt géant posé au sol
+Le doigt barre le passage, debout comme accroupi : la hauteur de tête n'entre plus en compte.
+- L'hôte ne pose jamais le doigt sur le joueur (`isFingerBlockedByPlayer`) : le préavis se prolonge tant que la place est occupée.
+- Si le décalage réseau les fait quand même se chevaucher, `stepPlayerMovement` ralentit le joueur et ne le laisse que s'écarter ; il n'est jamais éjecté.
 
 ### Casque posé et suppression du seuil magique `0,25 m`
 `WebXrInputAdapter` expose désormais la **hauteur réelle mesurée** (plus de repli silencieux vers `standingHeight` sous `0,25 m`). Lorsque `headHeight <= 0,60 m` (table basse, sol), `<= 0` ou non fini, `headsetResting` vaut `true`, `computeCrouchState` retourne `crouching: false` et le badge HUD affiche explicitement **« Casque posé »**.

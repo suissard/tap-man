@@ -3,7 +3,7 @@ import {
   MAX_PHYSICAL_DELTA_PER_FRAME_M,
   PLAYER_RADIUS,
 } from './constants.ts';
-import { canPassUnderFinger, computeCrouchState } from './crouch.ts';
+import { computeCrouchState } from './crouch.ts';
 import { getFingerRadius } from './finger.ts';
 import { resolveCircleWallCollision } from './maze.ts';
 import { DEFAULT_TUNING } from './tuning.ts';
@@ -53,7 +53,15 @@ export function resolveCircleFingerCollision(
 /** Marge évitant de considérer « sous le doigt » un joueur simplement au contact du bord. */
 const UNDER_FINGER_MARGIN = 0.02;
 
-/** Vrai si le doigt actif s'est posé sur le joueur (et non : le joueur s'est avancé vers lui). */
+/** Vrai si la place du doigt en `at` est occupée par le joueur : il ne peut ni s'y poser ni y glisser. */
+export function isFingerBlockedByPlayer(player: Vec2, at: Vec2, fingerRadius: number): boolean {
+  return Math.hypot(player.x - at.x, player.z - at.z) < fingerRadius + PLAYER_RADIUS;
+}
+
+/**
+ * Vrai si le joueur chevauche le doigt actif. L'hôte ne pose jamais le doigt sur lui :
+ * cela n'arrive que par décalage réseau, quand le joueur a avancé entre-temps.
+ */
 export function isPlayerUnderFinger(player: Vec2, finger: FingerState): boolean {
   if (finger.phase !== 'active') return false;
   const dist = Math.hypot(player.x - finger.x, player.z - finger.z);
@@ -123,10 +131,9 @@ function clampPhysicalStep(x: number | undefined, z: number | undefined): Vec2 {
  * - Calcule l'accroupissement avec hystérésis (±3 cm) et confirmation temporelle (80 ms).
  * - Réduit la vitesse de 40 % en posture accroupie.
  * - Empêche la traversée des murs.
- * - Passage sous le doigt actif selon la hauteur réelle de la tête (`canPassUnderFinger`),
- *   et non d'après le simple booléen `crouching`.
- * - Doigt posé directement sur un joueur debout : ralenti comme accroupi, jamais éjecté
- *   (un déplacement imposé de la caméra rend malade en VR).
+ * - Le doigt actif touche le sol et barre le passage, debout comme accroupi.
+ * - Joueur chevauchant le doigt (décalage réseau) : ralenti, libre de s'écarter mais pas de
+ *   traverser, jamais éjecté (un déplacement imposé de la caméra rend malade en VR).
  * - Le déplacement physique dans la pièce s'ajoute au joystick, avec les mêmes collisions.
  */
 export function stepPlayerMovement(
@@ -177,8 +184,12 @@ export function stepPlayerMovement(
     resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS, maze);
   }
 
-  // Décision basée sur la hauteur réelle de la tête face à FINGER_CLEARANCE_Y (avec marge).
-  if (finger.phase === 'active' && !underFinger && !canPassUnderFinger(input.headHeight)) {
+  if (underFinger) {
+    const before = Math.hypot(player.x - finger.x, player.z - finger.z);
+    if (Math.hypot(resolved.x - finger.x, resolved.z - finger.z) < before) {
+      resolved = { x: player.x, z: player.z };
+    }
+  } else if (finger.phase === 'active') {
     const fingerRes = resolveCircleFingerCollision(resolved.x, resolved.z, PLAYER_RADIUS, finger);
     if (fingerRes.blocked) {
       resolved = resolveCircleWallCollision(fingerRes.x, fingerRes.z, PLAYER_RADIUS, maze);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Vec2 } from '../sim/types.ts';
 import type { ControllerAim } from './aim.ts';
+import { LightningBolt, buildForkedBolt } from './LightningBolt.ts';
 
 export interface LaserView {
   /** Manette qui tient le fusil ; `null` sur ordinateur (viseur au centre de l'écran). */
@@ -11,10 +12,12 @@ export interface LaserView {
   ammo: number;
 }
 
-const BEAM_SECONDS = 0.18;
+const BOLT_SECONDS = 0.34;
+/** L'éclair change de forme à ce rythme ; son intensité, elle, décroît sans clignoter. */
+const BOLT_RESHAPE_SECONDS = 0.05;
 /** Bouche du canon, sous la ligne de visée (repère du fusil). */
 const MUZZLE = new THREE.Vector3(0, -0.06, -0.46);
-/** Départ du faisceau sur ordinateur : bas droite de l'écran, comme une arme hors champ. */
+/** Départ de l'éclair sur ordinateur : bas droite de l'écran, comme une arme hors champ. */
 const DESKTOP_MUZZLE = new THREE.Vector3(0.16, -0.16, -0.4);
 /** Taille apparente constante de la mire, quelle que soit la distance. */
 const RETICLE_SCALE_PER_METER = 0.045;
@@ -44,21 +47,23 @@ function drawReticle(ctx: CanvasRenderingContext2D): void {
 }
 
 /**
- * Fusil laser : modèle tenu par la manette (organes de visée alignés sur le rayon de tir),
- * compteur de munitions sur la culasse, mire au point d'impact et faisceau.
+ * Fusil à éclairs : modèle tenu par la manette (organes de visée alignés sur le rayon de tir),
+ * compteur de munitions sur la culasse, mire au point d'impact et éclair ramifié.
  */
 export class LaserGun {
   private readonly gun = new THREE.Group();
   private readonly reticle: THREE.Sprite;
-  private readonly beam: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private readonly bolt = new LightningBolt(0.042, '#22d3ee');
+  private readonly boltFrom = new THREE.Vector3();
+  private readonly boltTo = new THREE.Vector3();
   private readonly ammoCtx = makeCanvas(128, 96);
   private readonly ammoTexture: THREE.CanvasTexture;
   private readonly reticleTexture: THREE.CanvasTexture;
   private readonly camera: THREE.Camera;
   private readonly fromScratch = new THREE.Vector3();
-  private readonly toScratch = new THREE.Vector3();
   private lastAmmo = -1;
-  private beamRemaining = 0;
+  private boltRemaining = 0;
+  private reshapeIn = 0;
 
   constructor(scene: THREE.Scene, rig: THREE.Group, camera: THREE.Camera) {
     this.camera = camera;
@@ -114,27 +119,14 @@ export class LaserGun {
     this.reticle.renderOrder = 900;
     this.reticle.visible = false;
 
-    const beamGeometry = new THREE.CylinderGeometry(0.018, 0.018, 1, 8, 1, true);
-    beamGeometry.rotateX(Math.PI / 2);
-    this.beam = new THREE.Mesh(
-      beamGeometry,
-      new THREE.MeshBasicMaterial({
-        color: '#22d3ee',
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        fog: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    this.beam.visible = false;
-    scene.add(this.reticle, this.beam);
+    scene.add(this.reticle, this.bolt.group);
   }
 
   update(view: LaserView, dt: number): void {
-    this.beamRemaining = Math.max(0, this.beamRemaining - dt);
-    this.beam.visible = this.beamRemaining > 0;
-    this.beam.material.opacity = this.beamRemaining / BEAM_SECONDS;
+    this.boltRemaining = Math.max(0, this.boltRemaining - dt);
+    this.bolt.setIntensity(this.boltRemaining / BOLT_SECONDS);
+    this.reshapeIn -= dt;
+    if (this.boltRemaining > 0 && this.reshapeIn <= 0) this.reshapeBolt();
 
     const { aim, target } = view;
     this.gun.visible = aim !== null;
@@ -153,24 +145,24 @@ export class LaserGun {
     }
   }
 
-  /** Affiche le faisceau, de la bouche du canon au point d'impact. */
-  showBeam(to: Vec2 & { y: number }, onGhost: boolean): void {
-    const from = this.gun.visible
-      ? this.gun.localToWorld(this.fromScratch.copy(MUZZLE))
-      : this.camera.localToWorld(this.fromScratch.copy(DESKTOP_MUZZLE));
-    this.toScratch.set(to.x, to.y, to.z);
-    this.beam.position.copy(from).lerp(this.toScratch, 0.5);
-    this.beam.lookAt(this.toScratch);
-    this.beam.scale.set(1, 1, Math.max(0.01, from.distanceTo(this.toScratch)));
-    this.beam.material.color.set(onGhost ? '#f43f5e' : '#22d3ee');
-    this.beam.material.opacity = 1;
-    this.beam.visible = true;
-    this.beamRemaining = BEAM_SECONDS;
+  /** Crache un éclair de la bouche du canon au point d'impact. */
+  showBolt(to: Vec2 & { y: number }): void {
+    if (this.gun.visible) this.gun.localToWorld(this.boltFrom.copy(MUZZLE));
+    else this.camera.localToWorld(this.boltFrom.copy(DESKTOP_MUZZLE));
+    this.boltTo.set(to.x, to.y, to.z);
+    this.boltRemaining = BOLT_SECONDS;
+    this.reshapeBolt();
+    this.bolt.setIntensity(1);
+  }
+
+  private reshapeBolt(): void {
+    this.reshapeIn = BOLT_RESHAPE_SECONDS;
+    this.bolt.setPaths(buildForkedBolt(this.boltFrom, this.boltTo, 5), this.boltFrom);
   }
 
   /** Objets à libérer avec la scène. */
   dispose(disposeTree: (root: THREE.Object3D) => void): void {
-    for (const object of [this.gun, this.reticle, this.beam]) {
+    for (const object of [this.gun, this.reticle, this.bolt.group]) {
       object.removeFromParent();
       disposeTree(object);
     }

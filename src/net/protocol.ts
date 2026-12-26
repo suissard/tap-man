@@ -11,12 +11,13 @@ import type {
   SimState,
   TimedMarker,
 } from '../sim/types.ts';
+import { MAX_LIGHTS } from '../sim/constants.ts';
 import { getFingerRadius } from '../sim/finger.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import type { LaserRay } from '../sim/laser.ts';
 import { cloneTuning, getSimTuning, isValidTuning, type Tuning } from '../sim/tuning.ts';
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /**
  * Bornes sémantiques du décodeur réseau.
@@ -77,9 +78,12 @@ export interface SnapshotGhost {
 /** Pastille déplacée par le Voleur : indice et nouvelle position. */
 export type MovedPellet = [index: number, x: number, z: number];
 
-/** Bonus, balise et effets actifs transmis au casque. */
+/** Case éclairée par le doigt du mobile. */
+export type SnapshotLight = [x: number, z: number, remaining: number];
+
+/** Bonus, lumières et effets actifs transmis au casque. */
 export interface SnapshotExtras {
-  beacon: TimedMarker | null;
+  lights: SnapshotLight[];
   decoy: TimedMarker | null;
   bonus: (TimedMarker & { kind: BonusKind }) | null;
   heldItem: HeldItemKind | null;
@@ -416,7 +420,7 @@ export function buildHostSnapshot(
       radius: round3(getFingerRadius(state.finger)),
     },
     extras: {
-      beacon: roundMarker(state.extras.beacon),
+      lights: state.extras.lights.map((l): SnapshotLight => [round3(l.x), round3(l.z), round3(l.remaining)]),
       decoy: roundMarker(state.extras.decoy),
       bonus: roundMarker(state.extras.bonus),
       heldItem: state.extras.heldItem,
@@ -564,7 +568,9 @@ function isValidMarker(v: unknown): v is Record<string, unknown> {
 function isValidExtras(v: unknown): v is SnapshotExtras {
   return (
     isObjectRecord(v) &&
-    (v.beacon === null || isValidMarker(v.beacon)) &&
+    Array.isArray(v.lights) &&
+    v.lights.length <= MAX_LIGHTS &&
+    v.lights.every((l) => isNumberArray(l, 3) && l.length === 3) &&
     (v.decoy === null || isValidMarker(v.decoy)) &&
     (v.bonus === null || (isValidMarker(v.bonus) && BONUS_KIND_VALUES.includes(v.bonus.kind))) &&
     (v.heldItem === null || v.heldItem === 'decoy' || v.heldItem === 'teleporter') &&

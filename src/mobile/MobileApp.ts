@@ -56,17 +56,25 @@ import {
 } from '../sessionPolicy.ts';
 import { DoorCodeModal, isVaultDoorAt } from './DoorCodeModal.ts';
 import { LockScreen } from './LockScreen.ts';
+import { MobileFeedback } from './MobileFeedback.ts';
 import { MobileRenderer } from './MobileRenderer.ts';
 import { PointerGestureController } from './PointerGestureController.ts';
+import { getVictoryStars } from './combo.ts';
+import { prefersReducedMotion } from './ghostSvg.ts';
 import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
 import { TuningPanel } from './TuningPanel.ts';
 import { WallSlideGesture } from './WallSlideGesture.ts';
-import { MOBILE_HELP_TEXT, renderMobileTemplate } from './mobileTemplate.ts';
+import { renderMobileTemplate } from './mobileTemplate.ts';
 
 const DESKTOP_BG_TICK_INTERVAL_MS = 33;
 /** Un onglet masqué peut n'être réveillé qu'une fois par seconde : la simulation rattrape. */
 const DESKTOP_MAX_FRAME_DT = 1.1;
 const SAVE_INTERVAL_MS = 1000;
+const COPIED_LABEL_MS = 1500;
+const CONFETTI_COUNT = 44;
+const CONFETTI_COLORS = ['#fde047', '#f472b6', '#38bdf8', '#a3e635', '#c084fc'] as const;
+/** En dessous, la jauge d'énergie alerte. */
+const LOW_ENERGY_PERCENT = 25;
 
 function generateCryptoSeed(): number {
   const buf = new Uint32Array(1);
@@ -120,6 +128,7 @@ export class MobileApp {
   private session!: PeerSession;
   private readonly audio: SoundBus;
   private readonly renderer: MobileRenderer;
+  private readonly feedback: MobileFeedback;
   private readonly gestureController: PointerGestureController;
   private readonly slideGesture: WallSlideGesture;
   private readonly lockScreen: LockScreen;
@@ -136,9 +145,14 @@ export class MobileApp {
   private readonly effectsEl: HTMLElement;
   private readonly livesEl: HTMLElement;
   private readonly pelletsEl: HTMLElement;
+  private readonly pelletMeterEl: HTMLElement;
+  private readonly pelletFillEl: HTMLElement;
+  private readonly energyWrapEl: HTMLElement;
+  private readonly lobbyEl: HTMLElement;
+  private readonly lobbyStatusEl: HTMLElement;
+  private readonly lobbyInviteEl: HTMLElement;
   private readonly energyFillEl: HTMLElement;
   private readonly energyTextEl: HTMLElement;
-  private readonly footerInfoEl: HTMLElement;
   private readonly footerDiagEl: HTMLElement;
   private readonly canvasEl: HTMLCanvasElement;
   private readonly gameOverOverlayEl: HTMLElement;
@@ -193,16 +207,32 @@ export class MobileApp {
     this.effectsEl = this.mustEl('hud-effects');
     this.livesEl = this.mustEl('hud-lives');
     this.pelletsEl = this.mustEl('hud-pellets');
+    this.pelletMeterEl = this.mustEl('pellet-meter');
+    this.pelletFillEl = this.mustEl('pellet-fill');
+    this.energyWrapEl = this.mustEl('energy-wrap');
+    this.lobbyEl = this.mustEl('lobby');
+    this.lobbyStatusEl = this.mustEl('lobby-status');
+    this.lobbyInviteEl = this.mustEl('lobby-invite');
     this.energyFillEl = this.mustEl('energy-fill');
     this.energyTextEl = this.mustEl('energy-text');
-    this.footerInfoEl = this.mustEl('footer-info');
     this.footerDiagEl = this.mustEl('footer-diag');
     this.canvasEl = this.mustEl('mobile-canvas') as HTMLCanvasElement;
     this.gameOverOverlayEl = this.mustEl('gameover-overlay');
     this.gameOverTitleEl = this.mustEl('gameover-title');
     this.gameOverDescEl = this.mustEl('gameover-desc');
 
-    this.renderer = new MobileRenderer(this.canvasEl);
+    this.renderer = new MobileRenderer(this.canvasEl, prefersReducedMotion());
+    this.feedback = new MobileFeedback(this.renderer.effects, this.audio, {
+      combo: this.mustEl('combo'),
+      comboCount: this.mustEl('combo-count'),
+      comboLabel: this.mustEl('combo-label'),
+      comboTimer: this.mustEl('combo-timer'),
+      flash: this.mustEl('stage-flash'),
+      pellets: this.pelletsEl,
+      lives: this.livesEl,
+      energy: this.energyWrapEl,
+    });
+    this.audioBtnEl.setAttribute('aria-pressed', String(this.audio.isEnabled()));
     this.lockScreen = new LockScreen(
       this.mustEl('blackout-screen'),
       this.mustEl('lock-screen'),
@@ -295,9 +325,15 @@ export class MobileApp {
       this.resetGestureState();
       this.tuningPanel.open();
     });
-    this.mustEl('btn-copy-code').addEventListener('click', () => {
-      void navigator.clipboard?.writeText(this.roomCode);
-      this.footerInfoEl.textContent = `Code ${this.roomCode} copié dans le presse-papiers.`;
+    const copyBtn = this.mustEl('btn-copy-code');
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(this.roomCode).then(
+        () => {
+          copyBtn.textContent = 'Copié !';
+          window.setTimeout(() => (copyBtn.textContent = 'Copier'), COPIED_LABEL_MS);
+        },
+        () => {},
+      );
     });
     this.mustEl('btn-restart').addEventListener('click', () => this.restartGame());
     this.mustEl('btn-restart-modal').addEventListener('click', () =>
@@ -503,6 +539,7 @@ export class MobileApp {
 
   private loop(nowMs: number): void {
     this.advanceSimulationAndSync(nowMs);
+    this.feedback.observe(this.simState);
     this.renderer.render(this.simState, nowMs);
     this.updateHud();
     if (nowMs - this.lastSavedAtMs >= SAVE_INTERVAL_MS) this.saveNow();
@@ -584,6 +621,7 @@ export class MobileApp {
     this.audio.setEnabled(nextEnabled);
     saveMobileAudioEnabled(nextEnabled, safeLocalStorage());
     this.audioBtnEl.textContent = formatMobileAudioLabel(nextEnabled);
+    this.audioBtnEl.setAttribute('aria-pressed', String(nextEnabled));
   }
 
   private handleVaultDoorTap(event: PointerEvent): void {
@@ -625,6 +663,7 @@ export class MobileApp {
 
   private dispatchSimEvents(events: SimEvent[]): void {
     for (const evt of events) {
+      this.feedback.onEvent(evt, this.simState);
       switch (evt.type) {
         case 'pellet_collected':
           this.session.sendReliable(
@@ -794,6 +833,7 @@ export class MobileApp {
     this.runner.reset();
     this.syncAccumulator = 0;
     this.poseSeqGuard.reset();
+    this.feedback.reset();
     this.gameOverOverlayEl.classList.add('hidden');
     const snapshot = this.buildCurrentSnapshot();
     this.session.sendReliable(
@@ -834,12 +874,17 @@ export class MobileApp {
     this.effectsEl.classList.toggle('hidden', effects === '');
     this.livesEl.textContent =
       '❤️'.repeat(Math.max(0, player.lives)) + '🖤'.repeat(Math.max(0, maxLives - player.lives));
+    this.livesEl.setAttribute('aria-label', `Vies : ${player.lives} sur ${maxLives}`);
+    this.livesEl.classList.toggle('critical', player.lives === 1 && maxLives > 1);
     this.pelletsEl.textContent = this.simState.exitUnlocked
-      ? `Sortie ouverte ! (${collected}/${pellets.length})`
-      : `Pastilles : ${collected}/${pellets.length}`;
+      ? 'Sortie ouverte !'
+      : `${collected}/${pellets.length}`;
+    this.pelletFillEl.style.width = `${(collected / Math.max(1, pellets.length)) * 100}%`;
+    this.pelletMeterEl.classList.toggle('complete', this.simState.exitUnlocked);
 
     this.energyFillEl.style.width = `${pct}%`;
-    this.energyFillEl.classList.toggle('overheated', finger.phase === 'overheated');
+    this.energyWrapEl.classList.toggle('overheated', finger.phase === 'overheated');
+    this.energyWrapEl.classList.toggle('low', pct < LOW_ENERGY_PERCENT);
     this.energyTextEl.textContent =
       finger.phase === 'overheated'
         ? `Surchauffe ${finger.overheatRemaining.toFixed(1)}s`
@@ -847,6 +892,7 @@ export class MobileApp {
 
     if (status === 'victory' || status === 'defeat') {
       this.gameOverOverlayEl.classList.remove('hidden');
+      this.showGameOverRewards(status, collected, maxLives);
       this.gameOverTitleEl.textContent = status === 'victory' ? 'Victoire !' : 'Défaite';
       this.gameOverDescEl.textContent =
         status === 'victory'
@@ -861,6 +907,41 @@ export class MobileApp {
     } else {
       this.gameOverOverlayEl.classList.add('hidden');
     }
+  }
+
+  /** Étoiles, statistiques et confettis de l'écran de fin. */
+  private showGameOverRewards(
+    status: 'victory' | 'defeat',
+    collected: number,
+    maxLives: number,
+  ): void {
+    const { player, pellets, elapsedTime } = this.simState;
+    const won = status === 'victory';
+    this.mustEl('gameover-modal').classList.toggle('won', won);
+
+    const stars = won ? getVictoryStars(player.lives, maxLives) : 0;
+    const starsEl = this.mustEl('gameover-stars');
+    starsEl.classList.toggle('hidden', !won);
+    starsEl.setAttribute('aria-label', `${stars} étoiles sur 3`);
+    starsEl.innerHTML = [1, 2, 3]
+      .map((n) => `<span class="star${n <= stars ? ' earned' : ''}" style="--i:${n}">★</span>`)
+      .join('');
+
+    const seconds = Math.floor(elapsedTime);
+    this.mustEl('stat-pellets').textContent = `${collected}/${pellets.length}`;
+    this.mustEl('stat-combo').textContent = `×${this.feedback.combo.best}`;
+    this.mustEl('stat-time').textContent =
+      `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+    this.mustEl('confetti').innerHTML = won && !prefersReducedMotion()
+      ? Array.from({ length: CONFETTI_COUNT }, (_, i) => {
+          const color = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+          const x = (Math.random() * 100).toFixed(1);
+          const delay = (Math.random() * 1.2).toFixed(2);
+          const duration = (2.2 + Math.random() * 1.8).toFixed(2);
+          return `<i style="left:${x}%;background:${color};animation-delay:${delay}s;animation-duration:${duration}s"></i>`;
+        }).join('')
+      : '';
   }
 
   private describeEffects(): string {
@@ -914,6 +995,7 @@ export class MobileApp {
   }
 
   private updateStatusBanner(): void {
+    this.updateLobby();
     if (this.pausedForBackground) {
       this.showBanner(
         'Le mobile était en arrière-plan : la simulation hôte a été mise en pause pour éviter un gel.',
@@ -926,23 +1008,26 @@ export class MobileApp {
       this.showBanner(this.networkErrorText, true, false, true);
       return;
     }
-    if (this.simState.status === 'waiting') {
-      const text =
-        this.simState.tick > 0
-          ? 'Partie en pause : en attente du joueur VR (progression conservée).'
-          : 'En attente du joueur VR — la partie démarrera dès son entrée en VR.';
-      this.showBanner(text, false, false);
-      return;
-    }
-    if (this.simState.status === 'ready') {
-      const text =
-        this.simState.tick > 0
-          ? 'Joueur VR reconnecté — en attente de confirmation pour reprendre…'
-          : 'Joueur VR connecté — en attente de confirmation (« Entrer en VR » / calibrage)…';
-      this.showBanner(text, false, false);
-      return;
-    }
     this.hideBanner();
+  }
+
+  /** Salon d'attente, affiché tant que le joueur VR n'a pas lancé (ou relancé) la partie. */
+  private updateLobby(): void {
+    const { status, tick } = this.simState;
+    const waiting = status === 'waiting';
+    const visible = waiting || status === 'ready';
+    this.lobbyEl.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    this.lobbyInviteEl.classList.toggle('hidden', !waiting);
+    const text = waiting
+      ? tick > 0
+        ? 'Partie en pause : en attente du joueur VR (progression conservée).'
+        : 'En attente du joueur VR — la partie démarrera dès son entrée en VR.'
+      : tick > 0
+        ? 'Joueur VR reconnecté — en attente de confirmation pour reprendre…'
+        : 'Joueur VR connecté — en attente de confirmation (« Entrer en VR » / calibrage)…';
+    // Appelé à chaque image : ne réécrit le texte que s'il change.
+    if (this.lobbyStatusEl.textContent !== text) this.lobbyStatusEl.textContent = text;
   }
 
   private updateDiagnostics(diag: PeerDiagnostics): void {
@@ -958,11 +1043,6 @@ export class MobileApp {
           ? 'repli Trystero'
           : 'en attente';
     this.footerDiagEl.textContent = `Canal : ${chanLabel} · RTT : ${rttLabel} · Relais : ${diag.relayOpenCount}/${diag.relayTotalCount}`;
-    if (diag.status !== 'connected' && !this.pausedForBackground) {
-      this.footerInfoEl.textContent = diag.detail;
-    } else if (!this.pausedForBackground) {
-      this.footerInfoEl.textContent = MOBILE_HELP_TEXT;
-    }
   }
 
   private showBanner(

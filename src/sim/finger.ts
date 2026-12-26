@@ -90,6 +90,7 @@ export function applyFingerCommand(state: FingerState, command: FingerCommand): 
  * Fait avancer le préavis (configurable, 0,2 s par défaut), la consommation d'énergie,
  * la surchauffe (4 s) et la recharge passive très lente au repos.
  * `freeEnergy` (Doigt Titanesque) suspend la consommation.
+ * `landingBlocked` (joueur dessous) retient le doigt au-dessus du sol tant que la place n'est pas libre.
  * Retourne vrai si la phase a changé pendant ce pas.
  */
 export function stepFingerAndEnergy(
@@ -97,6 +98,7 @@ export function stepFingerAndEnergy(
   dt: number,
   freeEnergy = false,
   telegraphSeconds = FINGER_TELEGRAPH_SECONDS,
+  landingBlocked = false,
 ): boolean {
   const safeDt = Math.max(0, dt);
   const safeTelegraph =
@@ -122,7 +124,7 @@ export function stepFingerAndEnergy(
       state.telegraphElapsed += safeDt;
       if (state.telegraphElapsed >= safeTelegraph) {
         state.telegraphElapsed = safeTelegraph;
-        state.phase = 'active';
+        if (!landingBlocked) state.phase = 'active';
       }
     }
     return prevPhase !== state.phase;

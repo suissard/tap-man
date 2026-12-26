@@ -22,7 +22,7 @@ Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.rando
 | Responsabilité | Appareil | Justification |
 | :--- | :--- | :--- |
 | Boucle de simulation à pas fixe (`60 Hz`) | **Mobile (Hôte)** | Rendu 2D léger ; centralise la vérité de jeu sans serveur |
-| IA des cinq fantômes, balise, bonus | **Mobile (Hôte)** | Cohérence unique entre la vue 2D et la vue VR |
+| IA des fantômes, colonnes de lumière, bonus | **Mobile (Hôte)** | Cohérence unique entre la vue 2D et la vue VR |
 | Doigt géant, énergie, surchauffe (`4 s`) | **Mobile (Hôte)** | Réactivité tactile et autorité anti-désync |
 | Ramassage pastilles, déblocage sortie, vies, fin de partie | **Mobile (Hôte)** | Arbitrage autoritaire des événements critiques |
 | Déplacement joueur + état d'accroupissement | **Casque VR / Sim (Client)** | **Zéro latence locale** (indispensable contre la cinétose) |
@@ -76,7 +76,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - **`VrPosePacket` (`t: 'p'`) — VR → Hôte** :
   `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching, epoch }`
 - **`HostSnapshotPacket` (`t: 's'`) — Hôte → VR** :
-  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen, mood? }], gadgets, movedPellets: [[index, x, z]], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras: { lights: [[x, z, remaining]], … }, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen, mood? }], gadgets, movedPellets: [[index, x, z]], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
   - `status` vaut `'waiting' | 'ready' | 'playing' | 'victory' | 'defeat'` (détails dans `docs/demarrage-partie.md`).
   - `pelletsMask` est un **bitmask hexadécimal** compact (`1` bit par pastille).
   - Un snapshot complet étant envoyé à chaque cycle, la perte d'un paquet ne crée aucune dérive durable : le snapshot suivant resynchronise l'intégralité de l'état.

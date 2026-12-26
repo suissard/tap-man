@@ -115,13 +115,11 @@ function moveGhost(
   target: Vec2,
   speed: number,
   dt: number,
-  blockedByFinger: boolean,
 ): void {
   const { maze, finger } = state;
 
-  // Vérifie d'abord si le doigt actif maintient déjà ce fantôme bloqué/plaqué.
+  // Vérifie d'abord si le doigt actif retient déjà ce fantôme.
   if (
-    blockedByFinger &&
     finger.phase === 'active' &&
     fingerDistance(ghost, state) < getFingerRadius(finger) + C.GHOST_RADIUS + 0.05
   ) {
@@ -148,7 +146,7 @@ function moveGhost(
     C.GHOST_RADIUS,
     maze,
   );
-  if (blockedByFinger && finger.phase === 'active') {
+  if (finger.phase === 'active') {
     const fingerRes = resolveCircleFingerCollision(resolved.x, resolved.z, C.GHOST_RADIUS, finger);
     if (fingerRes.blocked) {
       ghost.pinned = true;
@@ -453,13 +451,13 @@ function planTwin(ghost: GhostState, state: SimState, dt: number): Move {
 }
 
 /**
- * Fait avancer les fantômes :
- * - Traqueur : plus court chemin, bloqué par le doigt en barrage.
+ * Fait avancer les fantômes. Le doigt posé barre le passage à tous :
+ * - Traqueur : plus court chemin.
  * - Timide : très rapide hors cône ; observé, il recule doucement.
- * - Rampant : passe sous le barrage, rapide en ligne droite, écrasable par un appui direct.
+ * - Rampant : rapide en ligne droite, lent dans les virages.
  * - Électrique : patrouille autour des pastilles et bonus, désactive le tactile au contact du doigt.
  * - Spectre : lent, traverse les murs, invisible sur la carte mobile.
- * - Gonflé : éclate sous un appui direct et repart de zéro, un peu plus rapide.
+ * - Gonflé : chaque éclatement le rend un peu plus rapide.
  * - Aveugle : guidé par le bruit. Mime : déguisé sur la carte. Voleur : déplace les pastilles.
  * - Jumeaux : l'un fonce, l'autre épie ; il faut les neutraliser coup sur coup.
  * Pendant la Super-Gomme, tous fuient le joueur ; un leurre proche les attire.
@@ -500,7 +498,7 @@ export function stepGhosts(state: SimState, dt: number): SimEvent[] {
         getSimTuning(state).ghostSpeeds.shy,
         DEFAULT_TUNING.ghostSpeeds.shy,
       );
-      moveGhost(ghost, state, retreat, shyRetreatSpeed * slow, safeDt, true);
+      moveGhost(ghost, state, retreat, shyRetreatSpeed * slow, safeDt);
       continue;
     }
 
@@ -526,8 +524,7 @@ export function stepGhosts(state: SimState, dt: number): SimEvent[] {
       ghost.pinned = false;
       continue;
     }
-    const blockedByFinger = ghost.kind !== 'crawler' && ghost.kind !== 'electric';
-    moveGhost(ghost, state, move.target, move.speed * slow, safeDt, blockedByFinger);
+    moveGhost(ghost, state, move.target, move.speed * slow, safeDt);
   }
   return events;
 }
@@ -604,11 +601,14 @@ function popGhost(ghost: GhostState, seconds: number): SimEvent {
   ghost.moodTimer = undefined;
   ghost.stunRemaining = seconds;
   ghost.pinned = false;
+  ghost.frozen = false;
+  ghost.heardX = undefined;
+  ghost.heardZ = undefined;
   return { type: 'ghost_popped', ghostId: ghost.id };
 }
 
 /**
- * Neutralise un jumeau (laser ou doigt). Le premier est étourdi et l'autre gonfle ;
+ * Neutralise un jumeau. Le premier est étourdi et l'autre gonfle ;
  * toucher le jumeau gonflé à temps les fait éclater tous les deux et échange leurs rôles.
  */
 export function hitTwin(state: SimState, ghost: GhostState): SimEvent[] {
@@ -629,47 +629,47 @@ export function hitTwin(state: SimState, ghost: GhostState): SimEvent[] {
   return [];
 }
 
-/** Impact du doigt à l'instant où il devient actif : effet d'un appui direct sur un fantôme. */
-export function applyFingerImpact(state: SimState): SimEvent[] {
+/**
+ * Tue tout fantôme dont le centre est sous le doigt posé : il repart de son point de départ.
+ * À appeler avant `stepGhosts`, qui repousse les fantômes au bord du doigt.
+ */
+export function crushGhostsUnderFinger(state: SimState): SimEvent[] {
+  const { finger } = state;
+  if (finger.phase !== 'active') return [];
   const events: SimEvent[] = [];
-  const reach = getFingerRadius(state.finger) * C.CRAWLER_CRUSH_RATIO;
+  let shocked = false;
   for (const ghost of state.ghosts) {
-    if (ghost.mood === 'gone' || fingerDistance(ghost, state) > reach) continue;
-    switch (ghost.kind) {
-      case 'crawler':
-      case 'mimic':
-      case 'thief':
-        ghost.stunRemaining = Math.max(ghost.stunRemaining ?? 0, C.CRAWLER_STUN_SECONDS);
-        ghost.mood = 'calm';
-        break;
-      case 'balloon':
-        ghost.pops = (ghost.pops ?? 0) + 1;
-        events.push(popGhost(ghost, C.BALLOON_RESPAWN_SECONDS));
-        break;
-      case 'twin':
-        // Un jumeau déjà au tapis ne se neutralise pas deux fois.
-        if ((ghost.stunRemaining ?? 0) <= 0) events.push(...hitTwin(state, ghost));
-        break;
-      default:
-        break;
+    if (ghost.mood === 'gone' || fingerDistance(ghost, state) > getFingerRadius(finger)) continue;
+    if (ghost.kind === 'balloon') {
+      ghost.pops = (ghost.pops ?? 0) + 1;
+      events.push(popGhost(ghost, C.BALLOON_RESPAWN_SECONDS));
+    } else if (ghost.kind === 'twin') {
+      // Le survivant gonfle : l'écraser à son tour dans le délai élimine la paire pour longtemps.
+      const pair = (ghost.stunRemaining ?? 0) > 0 ? [] : hitTwin(state, ghost);
+      events.push(...(pair.length > 0 ? pair : [popGhost(ghost, C.TWIN_WINDOW_SECONDS)]));
+    } else {
+      events.push(popGhost(ghost, C.CRUSH_RESPAWN_SECONDS));
+      if (ghost.kind === 'electric') shocked = true;
     }
   }
+  if (shocked) events.push(shockFinger(state));
   return events;
 }
 
-/** Décharge de l'Électrique touché par le doigt actif : coupe le tactile quelques secondes. */
+/** Décharge de l'Électrique : relève le doigt et coupe le tactile quelques secondes. */
+function shockFinger(state: SimState): SimEvent {
+  state.finger.phase = 'idle';
+  state.finger.telegraphElapsed = 0;
+  state.extras.touchDisabled = C.ELECTRIC_SHOCK_SECONDS;
+  return { type: 'finger_shock' };
+}
+
+/** L'Électrique qui bute contre le doigt posé le foudroie. */
 export function applyElectricShock(state: SimState): SimEvent | null {
   const { finger } = state;
   if (finger.phase !== 'active') return null;
   const touched = state.ghosts.some(
-    (ghost) =>
-      ghost.kind === 'electric' &&
-      (ghost.stunRemaining ?? 0) <= 0 &&
-      fingerDistance(ghost, state) < getFingerRadius(finger) + C.GHOST_RADIUS,
+    (ghost) => ghost.kind === 'electric' && ghost.pinned && (ghost.stunRemaining ?? 0) <= 0,
   );
-  if (!touched) return null;
-  finger.phase = 'idle';
-  finger.telegraphElapsed = 0;
-  state.extras.touchDisabled = C.ELECTRIC_SHOCK_SECONDS;
-  return { type: 'finger_shock' };
+  return touched ? shockFinger(state) : null;
 }

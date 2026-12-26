@@ -3,6 +3,7 @@ import {
   synthesizeDoorUnlock,
   synthesizeFingerCue,
 } from './fingerSounds.ts';
+import { synthesizeReward, type RewardSound } from './rewardSounds.ts';
 
 export const MOBILE_AUDIO_STORAGE_KEY = 'tapman.audio';
 
@@ -39,6 +40,8 @@ export interface SoundBus {
   playFingerRetract(): void;
   playDoorUnlock(): void;
   playDoorError(): void;
+  /** `step` : rang de la pastille dans la série en cours (la note monte). */
+  playReward(kind: RewardSound, step?: number): void;
   dispose(): void;
 }
 
@@ -126,6 +129,11 @@ export class AudioBus implements SoundBus {
   playDoorError(): void {
     if (!this.enabled || !this.ctx || !this.master) return;
     synthesizeDoorError(this.ctx, this.master);
+  }
+
+  playReward(kind: RewardSound, step = 0): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    synthesizeReward(this.ctx, this.master, kind, step);
   }
 
   dispose(): void {

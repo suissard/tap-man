@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CRAWLER_STUN_SECONDS,
+  CRUSH_RESPAWN_SECONDS,
+  LIGHT_SECONDS,
+  MAX_LIGHTS,
   FINGER_RADIUS,
   MAX_ENERGY,
   PLAYER_WALK_SPEED,
@@ -12,6 +14,7 @@ import { LEVEL_GHOSTS } from '../src/sim/ghosts.ts';
 import { gridToWorld, isWallAtCell, isWallAtWorld, worldToGrid } from '../src/sim/maze.ts';
 import { stepPlayerMovement } from '../src/sim/player.ts';
 import type { GhostKind, GhostState, SimState } from '../src/sim/types.ts';
+import { hasLineOfSight } from '../src/sim/vision.ts';
 
 const DT = 1 / 60;
 
@@ -68,30 +71,46 @@ describe('Niveaux', () => {
 });
 
 describe('Rampant, Électrique et Spectre', () => {
-  it('le Rampant passe sous un barrage mais un appui direct l’écrase', () => {
-    const state = game(['crawler']);
-    const crawler = ghost(state, 'crawler');
-    state.finger = { ...state.finger, phase: 'active', x: crawler.x + 0.8, z: crawler.z };
-    const before = { x: crawler.x, z: crawler.z };
-    stepSimulation(state, DT);
-    expect(crawler.pinned).toBe(false);
-    expect(Math.hypot(crawler.x - before.x, crawler.z - before.z)).toBeGreaterThan(0);
+  it('le doigt barre le passage à tous, Rampant et Électrique compris', () => {
+    for (const kind of ['crawler', 'electric'] as const) {
+      const state = game([kind]);
+      const g = ghost(state, kind);
+      state.finger = { ...state.finger, phase: 'active', x: g.x + 1.2, z: g.z };
+      stepSimulation(state, DT);
+      expect(g.pinned).toBe(true);
+    }
+  });
 
-    state.finger.phase = 'telegraph';
-    state.finger.telegraphElapsed = 0.399;
-    state.finger.x = crawler.x;
-    state.finger.z = crawler.z;
-    stepSimulation(state, DT);
-    expect(crawler.stunRemaining).toBeCloseTo(CRAWLER_STUN_SECONDS, 1);
-    const squashed = { x: crawler.x, z: crawler.z };
-    run(state, 1);
-    expect({ x: crawler.x, z: crawler.z }).toEqual(squashed);
+  it('tout fantôme sous le doigt meurt et réapparaît à son point de départ', () => {
+    const kinds = ['stalker', 'shy', 'crawler', 'electric', 'specter', 'blind', 'mimic', 'thief'] as const;
+    for (const kind of kinds) {
+      const state = game([kind]);
+      const g = ghost(state, kind);
+      run(state, 1.5);
+      // Même paralysé par le fusil.
+      g.stunRemaining = 2;
+      Object.assign(state.finger, { phase: 'telegraph', telegraphElapsed: 0.399, x: g.x + 0.5, z: g.z });
+      expect(stepSimulation(state, DT)).toContainEqual({ type: 'ghost_popped', ghostId: g.id });
+      expect(g).toMatchObject({ mood: 'gone', x: g.homeX, z: g.homeZ });
+      // Écraser l'Électrique coûte la décharge.
+      expect(state.extras.touchDisabled > 0).toBe(kind === 'electric');
+      state.finger.phase = 'idle';
+      run(state, CRUSH_RESPAWN_SECONDS + 0.1);
+      expect(g.mood).not.toBe('gone');
+    }
+  });
+
+  it('le doigt déjà posé tue aussi le fantôme sur lequel on le glisse', () => {
+    const state = game(['stalker']);
+    const g = ghost(state, 'stalker');
+    state.finger = { ...state.finger, phase: 'active', x: g.x, z: g.z };
+    expect(stepSimulation(state, DT)).toContainEqual({ type: 'ghost_popped', ghostId: 'stalker' });
   });
 
   it('l’Électrique touché désactive le tactile pendant 3 s', () => {
     const state = game(['electric']);
     const electric = ghost(state, 'electric');
-    state.finger = { ...state.finger, phase: 'active', x: electric.x, z: electric.z };
+    state.finger = { ...state.finger, phase: 'active', x: electric.x + 1.2, z: electric.z };
     const events = stepSimulation(state, DT);
     expect(events).toContainEqual({ type: 'finger_shock' });
     expect(state.finger.phase).toBe('idle');
@@ -102,72 +121,147 @@ describe('Rampant, Électrique et Spectre', () => {
     expect(state.finger.phase).toBe('telegraph');
   });
 
-  it('le Spectre traverse les murs en ligne droite et le doigt le cloue', () => {
+  it('le Spectre traverse les murs en ligne droite mais bute contre le doigt', () => {
     const state = game(['specter']);
     const specter = ghost(state, 'specter');
     const d0 = Math.hypot(specter.x - state.player.x, specter.z - state.player.z);
     run(state, 2);
     const d1 = Math.hypot(specter.x - state.player.x, specter.z - state.player.z);
     expect(d0 - d1).toBeCloseTo(2.6, 1);
-    state.finger = { ...state.finger, phase: 'active', x: specter.x, z: specter.z };
+    state.finger = { ...state.finger, phase: 'active', x: specter.x + 1.1, z: specter.z };
     const at = { x: specter.x, z: specter.z };
     run(state, 0.5);
     expect({ x: specter.x, z: specter.z }).toEqual(at);
   });
 });
 
-describe('Balise et doigt', () => {
-  it('un tap bref pose une balise de 3 s et rembourse l’énergie', () => {
+describe('Colonnes de lumière et doigt', () => {
+  /** Couloir droit d'au moins `count` cases, loin du joueur. */
+  function corridor(state: SimState, count: number) {
+    const { maze } = state;
+    for (let row = 1; row < maze.rows; row += 1) {
+      for (let col = 1; col + count < maze.cols; col += 1) {
+        const cells = Array.from({ length: count }, (_, i) => col + i);
+        if (cells.some((c) => isWallAtCell(maze, c, row))) continue;
+        const points = cells.map((c) => gridToWorld(c, row));
+        if (points.every((p) => Math.hypot(p.x - state.player.x, p.z - state.player.z) > 4)) return points;
+      }
+    }
+    throw new Error('Couloir introuvable');
+  }
+
+  it('poser le doigt éclaire la case, qui s’estompe puis s’éteint ; relâché tôt, rien ne tombe', () => {
     const state = game();
-    pressOn(state, state.player);
+    const [cell] = corridor(state, 1);
+    if (!cell) throw new Error('Case absente');
+    pressOn(state, { x: cell.x + 0.4, z: cell.z - 0.3 });
+    expect(state.extras.lights).toEqual([{ ...cell, remaining: LIGHT_SECONDS }]);
     run(state, 0.1);
     expect(state.finger.energy).toBeLessThan(MAX_ENERGY);
     handleFingerCommand(state, { type: 'up', x: 0, z: 0 });
+    expect(state.finger).toMatchObject({ phase: 'idle' });
     expect(state.finger.energy).toBeCloseTo(MAX_ENERGY, 5);
-    expect(state.extras.beacon).toMatchObject({ x: state.player.x, z: state.player.z });
-    run(state, 3.1);
-    expect(state.extras.beacon).toBeNull();
+    run(state, LIGHT_SECONDS / 2);
+    expect(state.extras.lights[0]?.remaining).toBeCloseTo(LIGHT_SECONDS / 2 - 0.1, 1);
+    run(state, LIGHT_SECONDS / 2);
+    expect(state.extras.lights).toEqual([]);
   });
 
-  it('une annulation ou un appui long ne posent pas de balise', () => {
+  it('glisser avant l’impact trace un chemin sans trou et sans faire tomber le doigt', () => {
     const state = game();
-    pressOn(state, state.player);
-    handleFingerCommand(state, { type: 'cancel', x: 0, z: 0 });
-    expect(state.extras.beacon).toBeNull();
-    pressOn(state, state.player);
-    run(state, 0.6);
-    handleFingerCommand(state, { type: 'up', x: 0, z: 0 });
-    expect(state.extras.beacon).toBeNull();
+    const path = corridor(state, 4);
+    const [start, , , end] = path;
+    if (!start || !end) throw new Error('Chemin absent');
+    pressOn(state, start);
+    run(state, 0.05);
+    handleFingerCommand(state, { type: 'move', x: end.x, z: end.z });
+    expect(state.finger.phase).toBe('idle');
+    expect(state.finger.energy).toBeCloseTo(MAX_ENERGY, 1);
+    expect(state.extras.lights.map(({ x, z }) => ({ x, z }))).toEqual(path);
+    run(state, 1);
+    expect(state.finger.phase).toBe('idle');
   });
 
-  it('glisser le doigt actif par-dessus un mur relance le préavis', () => {
+  it('éclaire même en surchauffe, mais pas quand le tactile est coupé', () => {
     const state = game();
-    state.finger = { ...state.finger, phase: 'active', x: state.player.x, z: state.player.z };
-    handleFingerCommand(state, { type: 'move', x: state.player.x + 0.1, z: state.player.z });
+    const [a, b] = corridor(state, 2);
+    if (!a || !b) throw new Error('Cases absentes');
+    Object.assign(state.finger, { phase: 'overheated', overheatRemaining: 4 });
+    pressOn(state, a);
+    expect(state.extras.lights).toHaveLength(1);
+    expect(state.finger.phase).toBe('overheated');
+    state.extras.touchDisabled = 3;
+    pressOn(state, b);
+    expect(state.extras.lights).toHaveLength(1);
+  });
+
+  it('borne le nombre de colonnes', () => {
+    const state = game();
+    const { maze } = state;
+    for (let row = 1; row < maze.rows - 1; row += 1) {
+      for (let col = 1; col < maze.cols - 1; col += 1) {
+        pressOn(state, gridToWorld(col, row));
+        handleFingerCommand(state, { type: 'up', x: 0, z: 0 });
+      }
+    }
+    expect(state.extras.lights).toHaveLength(MAX_LIGHTS);
+  });
+
+  it('glisser le doigt actif par-dessus un mur relance le préavis, qui n’est plus un tracé', () => {
+    const state = game();
+    const [a] = corridor(state, 1);
+    if (!a) throw new Error('Case absente');
+    pressOn(state, a);
+    run(state, 0.5);
     expect(state.finger.phase).toBe('active');
-    const exit = gridToWorld(state.maze.exitCell.col, state.maze.exitCell.row);
+    handleFingerCommand(state, { type: 'move', x: a.x + 0.1, z: a.z });
+    expect(state.finger.phase).toBe('active');
+    const exit = state.pellets.find((p) => !hasLineOfSight(state.maze, a, p));
+    if (!exit) throw new Error('Case masquée introuvable');
     handleFingerCommand(state, { type: 'move', x: exit.x, z: exit.z });
     expect(state.finger).toMatchObject({ phase: 'telegraph', telegraphElapsed: 0, x: exit.x });
+    handleFingerCommand(state, { type: 'move', x: exit.x + 0.05, z: exit.z });
+    expect(state.finger.phase).toBe('telegraph');
   });
 
-  it('un doigt posé sur un joueur debout le ralentit sans jamais l’éjecter', () => {
+  it('le doigt attend au-dessus du joueur et ne tombe qu’une fois la place libre', () => {
     const state = game();
-    const finger = {
-      ...state.finger,
-      phase: 'active' as const,
-      x: state.player.x + 0.3,
-      z: state.player.z,
-    };
+    pressOn(state, state.player);
+    run(state, 1);
+    expect(state.finger.phase).toBe('telegraph');
+    state.player.x += 100;
+    run(state, 0.05);
+    expect(state.finger.phase).toBe('active');
+  });
+
+  it('le doigt posé ne peut pas être poussé dans le joueur', () => {
+    const state = game();
+    state.finger = { ...state.finger, phase: 'active', x: state.player.x, z: state.player.z + 1.3 };
+    handleFingerCommand(state, { type: 'move', x: state.player.x, z: state.player.z });
+    expect(state.finger).toMatchObject({ phase: 'active', z: state.player.z + 1.3 });
+  });
+
+  it('un joueur chevauchant le doigt peut s’en écarter, pas le traverser, et n’est jamais éjecté', () => {
+    const state = game();
     const input = { moveForward: 0, moveRight: 0, yaw: 0, headHeight: 1.65 };
-    const still = stepPlayerMovement(state.player, input, state.maze, finger, DT);
-    expect(still.x).toBe(state.player.x);
-    expect(still.z).toBe(state.player.z);
-    // Cherche une direction dégagée : la vitesse y est celle d'un joueur accroupi.
-    const steps = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((yaw) => {
-      const p = stepPlayerMovement(state.player, { ...input, moveForward: 1, yaw }, state.maze, finger, DT);
-      return Math.hypot(p.x - state.player.x, p.z - state.player.z);
+    const speeds = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((yaw) => {
+      // Doigt légèrement devant ou derrière le joueur, dans l'axe de sa marche.
+      const [ahead, behind] = [0.3, -0.3].map((d) => {
+        const finger = {
+          ...state.finger,
+          phase: 'active' as const,
+          x: state.player.x - Math.sin(yaw) * d,
+          z: state.player.z - Math.cos(yaw) * d,
+        };
+        const still = stepPlayerMovement(state.player, input, state.maze, finger, DT);
+        expect(still).toMatchObject({ x: state.player.x, z: state.player.z });
+        const p = stepPlayerMovement(state.player, { ...input, moveForward: 1, yaw }, state.maze, finger, DT);
+        return Math.hypot(p.x - state.player.x, p.z - state.player.z);
+      });
+      expect(ahead).toBe(0);
+      return behind ?? 0;
     });
-    expect(Math.max(...steps)).toBeCloseTo(PLAYER_WALK_SPEED * CROUCH_SPEED_MULTIPLIER * DT, 5);
+    expect(Math.max(...speeds)).toBeCloseTo(PLAYER_WALK_SPEED * CROUCH_SPEED_MULTIPLIER * DT, 5);
   });
 });
 
@@ -205,7 +299,7 @@ describe('Bonus', () => {
   it('Doigt Titanesque : rayon doublé et énergie gratuite, puis retour à la normale', () => {
     const state = game();
     giveBonus(state, 'titan');
-    pressOn(state, state.player);
+    pressOn(state, gridToWorld(state.maze.exitCell.col, state.maze.exitCell.row));
     run(state, 5);
     expect(state.finger.radius).toBe(FINGER_RADIUS * 2);
     expect(state.finger.energy).toBe(MAX_ENERGY);

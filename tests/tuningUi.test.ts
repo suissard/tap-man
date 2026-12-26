@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { PeerDiagnostics, PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import type { HostSnapshotPacket, RealtimeMessage, ReliableMessage } from '../src/net/protocol.ts';
 import {
@@ -55,33 +56,6 @@ vi.mock('../src/net/peerSession.ts', () => ({
 }));
 
 import { MobileApp } from '../src/mobile/MobileApp.ts';
-
-function createCanvas2DStub(): CanvasRenderingContext2D {
-  const noop = () => {};
-  return {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    globalAlpha: 1,
-    setTransform: noop,
-    fillRect: noop,
-    strokeRect: noop,
-    beginPath: noop,
-    arc: noop,
-    fill: noop,
-    stroke: noop,
-    moveTo: noop,
-    lineTo: noop,
-    closePath: noop,
-    fillText: noop,
-    strokeText: noop,
-    setLineDash: noop,
-    drawImage: noop,
-  } as unknown as CanvasRenderingContext2D;
-}
 
 function mustQuery<T extends HTMLElement>(root: ParentNode, selector: string): T {
   const el = root.querySelector<T>(selector);

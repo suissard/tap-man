@@ -153,6 +153,7 @@ export function fireLaser(state: SimState, ray: LaserRay): LaserImpact | null {
     toX: impact.x,
     toZ: impact.z,
     remaining: LASER_SHOT_VISIBLE_SECONDS,
+    ghostId: impact.ghostId,
   };
   const target = state.ghosts.find((g) => g.id === impact.ghostId);
   if (target?.kind === 'twin') hitTwin(state, target);

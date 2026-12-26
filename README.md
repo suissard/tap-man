@@ -18,6 +18,7 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-22-locomotion.md`](docs/comptes-rendus/2026-12-22-locomotion.md)
 - [`docs/comptes-rendus/2026-12-22-audit-corrections.md`](docs/comptes-rendus/2026-12-22-audit-corrections.md)
 - [`docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md`](docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md)
+- [`docs/comptes-rendus/2026-12-26-design-mobile.md`](docs/comptes-rendus/2026-12-26-design-mobile.md)
 
 ## État
 
@@ -26,21 +27,23 @@ Fonctionnalités implémentées dans ce périmètre :
 - Double canal WebRTC : canal non ordonné/non fiable (`ordered: false, maxRetransmits: 0`) à **30 Hz** + canal fiable pour les événements critiques (repli automatique documenté).
 - Labyrinthe déterministe synchronisé par graine partagée (Rendu **Three.js + WebXR** côté VR, **Canvas 2D** vue de dessus côté mobile).
 - **Cône de vision** dynamique du joueur VR affiché en temps réel sur l'écran mobile.
-- **Doigt géant** (préavis ombre au sol de `0,4 s` → barrage/écrasement).
-- **Accroupissement** (calibrage debout, seuil à `70 %`, vitesse réduite de `40 %`, passage sous le doigt actif).
+- **Doigt géant** (préavis `0,2 s` réglable) : il s'écrase jusqu'au sol, barre le passage à tous et tue les fantômes pris dessous, qui réapparaissent à leur point de départ. Il plane au-dessus du joueur VR sans jamais l'écraser.
+- **Accroupissement** (calibrage debout, seuil à `70 %`, vitesse réduite de `40 %`, pas silencieux pour l'Aveugle).
 - **Pastilles** synchronisées + déblocage de la sortie après collecte complète.
 - **Jauge d'énergie mobile** (consommation au maintien, recharge par pastille + recharge très lente au repos, surchauffe de `4 s`).
 - **Vies** (`3` vies, invincibilité `2 s` et recul au contact d'un fantôme).
 - **Cinq niveaux** (« Niveau suivant » après une victoire ; `?level=N` côté mobile pour commencer directement au niveau N) et **dix fantômes** :
-  - **Traqueur** (plus court chemin, bloqué par le doigt), **Timide** (rapide hors du regard ; observé, il recule doucement), **Rampant** (passe sous le barrage), **Électrique** (le toucher coupe le tactile `3 s`), **Spectre** (invisible sur la carte) ;
+  - **Traqueur** (plus court chemin, bloqué par le doigt), **Timide** (rapide hors du regard ; observé, il recule doucement), **Rampant** (au ras du sol, rapide en ligne droite), **Électrique** (le toucher coupe le tactile `3 s`), **Spectre** (invisible sur la carte) ;
   - **Gonflé** (éclate sous le doigt, revient `3 s` plus tard, plus rapide), **Aveugle** (chasse au bruit), **Mime** (a l'air d'une pastille sur la carte), **Voleur** (lance les pastilles ailleurs), **Jumeaux** (reliés par un fil).
 - **Mécanismes à deux** : manivelle (recharge le doigt), porte à code, double interrupteur (levier VR + dalle mobile), murs coulissants.
 - **Pannes** : courant (écran mobile noir, disjoncteur à réarmer en VR), écran verrouillé (solution à lire dans le ciel en VR), lampe (seul le doigt éclaire). Une seule à la fois.
-- **Balise de guidage** : un tap bref sur la carte, visible et audible `3 s` en VR.
+- **Colonnes de lumière** : chaque case touchée sur la carte s'éclaire en VR et s'estompe en `5 s` ; glisser aussitôt trace un chemin sans faire tomber le doigt.
+- **Géant du ciel** : en VR, la silhouette floue du joueur mobile, dont les yeux clignent et suivent le doigt.
 - **Bonus** : Super-Gomme, Doigt Titanesque, Vision Rayon-X, Grenade leurre, Téléporteur d'urgence.
-- **Fusil laser** : chaque pastille donne une munition ; un tir au but immobilise le fantôme `3 s`, et les tirs enchaînés s'additionnent. En VR, le fusil est tenu par la manette, avec œilleton, guidon et mire au point d'impact ; sur ordinateur, le tir part au centre de l'écran.
+- **Fusil à éclairs** : chaque pastille donne une munition ; un tir au but électrocute le fantôme et l'immobilise `3 s`, et les tirs enchaînés s'additionnent. En VR, le fusil est tenu par la manette, avec œilleton, guidon et mire au point d'impact ; sur ordinateur, le tir part au centre de l'écran.
 - **Audio spatialisé** synthétisé (aucun fichier son) et vibrations des manettes.
 - **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
+- **Habillage mobile** : fantômes vectoriels animés, séries de pastilles, éclats, sons et vibrations de récompense, étoiles de fin de niveau (animations réduites si le système le demande).
 - **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
 
 Non implémenté : malus (encre, glu, brouillage) et chat vocal.
@@ -76,9 +79,9 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
    *(ou ouvrir `http://localhost:5173/`, cocher **Mode session de bureau (`?desktop=1`)**, puis cliquer sur **« Créer la partie (Mobile) »**)*.
    - **À l'écran** :
      - Bandeau discret en haut : **`Session de bureau — pause d’arrière-plan désactivée`**.
-     - **Code de salle à 4 caractères** (ex. `F8K2`) en haut à gauche.
-     - Badge **`En attente du joueur VR`** et bannière d'attente (aucun fantôme ne bouge).
-     - `❤️❤️❤️` et `Pastilles : 0/<N>`.
+     - **Salon d'attente** au centre : fantôme animé, **code de salle à 4 caractères** (ex. `F8K2`), boutons **Copier** et **QR code**.
+     - Badge **`En attente du joueur VR`** en bas (aucun fantôme ne bouge).
+     - `❤️❤️❤️` et la barre des pastilles `0/<N>` en haut.
 3. **Onglet 2 — VR simulé (Client)** : depuis l'onglet 1, cliquer sur **« Ouvrir simulateur VR »** *(le lien propage automatiquement `&code=<CODE>&desktop=1`)* ; ou ouvrir manuellement `http://localhost:5173/?mode=sim&desktop=1` et saisir le code à 4 caractères.
    - **À l'écran** :
      - Bandeau discret en haut : **`Session de bureau — pause d’arrière-plan désactivée`**.
@@ -91,23 +94,23 @@ Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibility
    - **À l'écran** :
      - L'overlay de démarrage disparaît.
      - Le badge passe au vert (**`En cours`** côté VR, **`VR connecté · En cours`** côté mobile).
-     - Les fantômes se mettent en mouvement ; se déplacer avec `WASD` / `ZQSD` permet de ramasser les pastilles et de voir le compteur **`Pastilles : k/<N>`** augmenter des deux côtés.
+     - Les fantômes se mettent en mouvement ; se déplacer avec `WASD` / `ZQSD` permet de ramasser les pastilles et de voir le compteur de pastilles augmenter des deux côtés.
 5. **Tester le doigt géant et la vue hôte** : rebasculer sur l'onglet 1 (mobile) et maintenir le clic sur la carte 2D.
    - **À l'écran** :
      - L'onglet 2 (simulateur VR) en arrière-plan **ne met pas la partie en pause** (`vr_inactive` ignoré + keepalive réseau actif en mode bureau).
-     - On voit le joueur, son cône de vision, les fantômes, les pastilles restantes, l'ombre de préavis (`0,4 s`) puis le doigt géant et la jauge d'énergie qui diminue.
+     - On voit le joueur, son cône de vision, les fantômes, les pastilles restantes, l'ombre de préavis (`0,2 s`) puis le doigt géant et la jauge d'énergie qui diminue.
 
 ### Contrôles du simulateur (`?mode=sim&desktop=1`)
 - **Déplacement** : `WASD` (QWERTY) ou `ZQSD` (AZERTY) — basé sur `event.code` — ou flèches haut/bas.
 - **Regarder** : cliquer dans la scène (verrouillage souris / PointerLock) ou cliquer-glisser. Les flèches `←` / `→` pivotent également la vue en secours.
 - **Tirer au laser** : clic gauche une fois la souris capturée (le premier clic la capture), ou touche `F`.
-- **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, permet de passer sous le doigt géant avec vitesse `-40 %`).
+- **S'accroupir / se relever** : touche `C` (seuil simulé sous `70 %`, vitesse `-40 %`, silencieux).
 - **Recalibrer** : touche `K`.
 - **Utiliser l'objet tenu** (leurre, téléporteur) ou valider : touche `E`.
 - **Actionner un mécanisme** (manivelle, disjoncteur, levier) : lui faire face et maintenir `E`. **Clavier de porte** : viser une touche et tirer (clic ou `F`), sans dépenser de munition.
 - **Recentrer la vue** : touche `R` ; **mode assis** : touche `M`.
 - **Couper / remettre le son** : touche `N`.
-- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; un clic bref pose une balise ; glisser un mur violet le déplace.
+- **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; glisser aussitôt trace un chemin de lumière ; glisser un mur violet le déplace.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
 

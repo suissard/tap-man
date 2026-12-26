@@ -12,8 +12,9 @@ Un jeu d'arcade coopératif asymétrique inspiré de *Pac-Man* réunissant deux 
 
 ### 1.2 Piliers de l'expérience
 1. **Accessibilité immédiate & Sans serveur (Web App P2P) :** Connexion directe entre le smartphone et le casque VR via navigateur (Meta Quest Browser, Safari, Chrome) grâce à WebRTC et un simple code de salle à 4 caractères.
-2. **Interaction physique et comique :** Chaque pression sur l'écran mobile fait descendre un **doigt géant** du ciel dans le monde VR. Le joueur VR doit physiquement **s'accroupir** pour passer dessous.
-3. **Interdépendance totale :** Le joueur mobile a l'information visuelle mais dépend du joueur VR pour collecter les ressources qui alimentent ses pouvoirs.
+2. **Interaction physique et comique :** Chaque pression sur l'écran mobile fait descendre un **doigt géant** du ciel dans le monde VR. Il s'écrase jusqu'au sol : il barre le passage et tue les fantômes pris dessous.
+3. **Retour croisé (règle de conception) :** Toute action faite en VR ou sur mobile doit, autant que possible, avoir un **élément visuel sur l'autre interface** qui en donne l'information. À se demander pour chaque nouvelle action : « que voit l'autre joueur ? » (tableau au § 6.1).
+4. **Interdépendance totale :** Le joueur mobile a l'information visuelle mais dépend du joueur VR pour collecter les ressources qui alimentent ses pouvoirs.
 
 ---
 
@@ -21,18 +22,18 @@ Un jeu d'arcade coopératif asymétrique inspiré de *Pac-Man* réunissant deux 
 
 ### 2.1 Rôle du Joueur VR (WebXR)
 * **Déplacement :** Joystick du contrôleur (déplacement fluide avec option de vignettage anti-cinétose) combiné au déplacement physique dans la pièce (*room-scale*).
-* **Mécanique d'accroupissement :** Le système calibre la taille debout du joueur au lancement. Lorsque la hauteur du casque passe sous un seuil défini (ex. $70\%$ de la taille initiale), le joueur passe en posture accroupie, réduisant sa vitesse de déplacement de $40\%$ mais lui permettant de passer sous le doigt géant.
+* **Mécanique d'accroupissement :** Le système calibre la taille debout du joueur au lancement. Lorsque la hauteur du casque passe sous un seuil défini (ex. $70\%$ de la taille initiale), le joueur passe en posture accroupie, réduisant sa vitesse de déplacement de $40\%$ mais devenant silencieux pour l'Aveugle. S'accroupir ne permet plus de passer sous le doigt géant.
 * **Audio spatialisé :** Les fantômes émettent des sons directionnels (3D) permettant de les repérer à l'oreille.
 * **Objectif :** Ramasser toutes les pastilles du niveau pour débloquer la sortie tout en évitant les fantômes.
 
 ### 2.2 Rôle du Joueur Mobile (Web Tactile)
 * **Affichage :** Carte complète du labyrinthe en vue de dessus, position des pastilles, des bonus, des fantômes et **cône de vision dynamique** du joueur VR.
 * **Le Doigt Géant (Maintenir appuyé) :**
-  * Fait apparaître une ombre grandissante au sol en VR ($0,4\text{ s}$ de préavis), puis fait descendre un doigt géant.
-  * **Sur un fantôme :** L'écrase ou le plaque au sol, le ralentissant fortement ou l'immobilisant.
-  * **En barrage de couloir :** Bloque les fantômes de taille normale tout en laissant le joueur VR se faufiler accroupi dessous.
-  * **Friendly Fire :** Poser le doigt sur le joueur VR l'oblige à s'accroupir (ralentissement) et bloque sa vue vers le haut.
-* **Balise de guidage (Tap rapide) :** Crée un faisceau lumineux temporaire ($3\text{ s}$) visible au-dessus des murs en VR pour indiquer une direction.
+  * Fait apparaître une ombre grandissante au sol en VR (préavis de $0,2\text{ s}$ par défaut, réglable), puis écrase un doigt géant **jusqu'au sol**.
+  * **Sur un fantôme :** Le tue. Il réapparaît à son point de départ après $4\text{ s}$ ($3\text{ s}$ pour le Gonflé). Vaut aussi pour un fantôme sur lequel on glisse le doigt déjà posé.
+  * **En barrage de couloir :** Bloque tout le monde : tous les fantômes, et le joueur VR, debout comme accroupi.
+  * **Au-dessus du joueur VR :** Le doigt ne l'écrase pas : il plane au-dessus de lui et ne tombe qu'une fois la place libre. Posé, il ne peut pas non plus être poussé dans le joueur (un déplacement imposé de la caméra rend malade en VR).
+* **Colonnes de lumière (Toucher / glisser) :** Chaque case touchée s'éclaire d'une colonne visible au-dessus des murs en VR, qui s'estompe en $5\text{ s}$. **Glisser avant l'impact trace un chemin** : le doigt géant ne tombe pas et l'énergie est rendue. Gratuit, possible même en surchauffe, mais chaque case éclairée fait du bruit pour l'Aveugle.
 * **Jauge d'énergie :** Maintenir le doigt consomme une jauge. Elle se recharge **uniquement** lorsque le joueur VR ramasse des pastilles (ou très lentement au repos pour éviter tout blocage).
 
 ### 2.3 Conditions de victoire et de défaite
@@ -47,16 +48,16 @@ Chaque fantôme est conçu pour solliciter une facette différente de la coopér
 
 | Nom | Apparence & Comportement | Interaction avec le Doigt / Cône de vision | Stratégie de contre |
 | :--- | :--- | :--- | :--- |
-| **1. Le Traqueur** *(Rouge)* | Poursuit directement le joueur VR par le chemin le plus court. Vitesse moyenne. | Complètement bloqué par le doigt géant posé dans un couloir. | Le joueur mobile crée un « barrage sélectif » : le joueur VR passe accroupi dessous pendant que le Traqueur reste coincé. |
-| **2. Le Rampant** *(Vert)* | Petit fantôme bas qui se déplace au ras du sol. Rapide dans les lignes droites. | **Passe sous le doigt géant** s'il est posé en barrage ! | Le joueur mobile doit le cibler *directement* avec un appui précis pour l'écraser sur place, ou guider le joueur VR vers un virage serré. |
+| **1. Le Traqueur** *(Rouge)* | Poursuit directement le joueur VR par le chemin le plus court. Vitesse moyenne. | Bloqué par le doigt géant posé dans un couloir, tué dessous. | Barrer le couloir entre lui et le joueur VR, ou l'écraser pour le renvoyer au départ. |
+| **2. Le Rampant** *(Vert)* | Petit fantôme bas qui se déplace au ras du sol. Rapide dans les lignes droites. | Bloqué et tué comme les autres. | Le viser avec de l'avance dans les lignes droites, ou guider le joueur VR vers un virage serré. |
 | **3. Le Timide / L'Ange** *(Blanc)* | Très rapide lorsqu'il n'est pas observé ; regardé, il **recule doucement** ($0{,}8\text{ m/s}$) face au joueur et s'arrête dos au mur. | Recule tant qu'il est dans le cône de vision. Le doigt posé derrière lui **barre sa retraite**. | Le joueur mobile surveille les angles morts et prévient le joueur VR de se retourner ; ensemble, ils le coincent. |
-| **4. L'Électrique** *(Jaune)* | Patrouille autour des bonus et des zones riches en pastilles. Émet des arcs électriques. | **Contre le joueur mobile :** poser le doigt dessus provoque une décharge qui désactive le tactile pendant $3\text{ s}$ (vibration forte). | Le joueur mobile ne doit jamais le toucher ; il doit guider le joueur VR pour le contourner ou utiliser un bonus offensif. |
+| **4. L'Électrique** *(Jaune)* | Patrouille autour des bonus et des zones riches en pastilles. Émet des arcs électriques. | **Contre le joueur mobile :** l'écraser le tue, mais comme tout contact avec le doigt posé, cela provoque une décharge qui désactive le tactile pendant $3\text{ s}$ (vibration forte). | Le joueur mobile ne l'écrase qu'en dernier recours ; il doit plutôt guider le joueur VR pour le contourner ou utiliser un bonus offensif. |
 | **5. Le Spectre** *(Violet)* | Se déplace lentement et traverse parfois les murs fins. | **Invisible sur l'écran mobile** (ne provoque qu'un léger grésillement dans sa zone). Visible uniquement en VR. | Inverse la dynamique : c'est le joueur VR qui décrit où se trouve le Spectre pour que le joueur mobile pose son doigt « à l'aveugle ». |
 | **6. Le Gonflé** *(Rose vif)* | Baudruche assez lente. | **Un appui direct l'éclate** : il repart de son point de départ après $3\text{ s}$, un peu plus rapide à chaque fois (plafonné). | L'éclater au bon moment, sans en abuser. |
-| **7. L'Aveugle** *(Gris, yeux bandés)* | Ne voit rien, mais va vers les bruits : pas d'un joueur debout, tirs, manivelle. | **Un tap bref du mobile l'attire** à cet endroit. | Marcher accroupi (silencieux) pendant que le mobile fait du bruit ailleurs. |
+| **7. L'Aveugle** *(Gris, yeux bandés)* | Ne voit rien, mais va vers les bruits : pas d'un joueur debout, tirs, manivelle. | **Chaque case éclairée par le mobile l'attire.** | Marcher accroupi (silencieux) pendant que le mobile fait du bruit ailleurs. |
 | **8. Le Mime** *(Orange)* | Attend immobile, puis attaque de près avant d'aller se cacher ailleurs. | **Ressemble à une pastille sur la carte mobile** ; visible tel quel en VR. | Le joueur VR annonce ce qu'il voit avant de s'approcher. |
-| **9. Le Voleur** *(Vert sombre, masqué)* | Prend une pastille du sol et **la lance ailleurs** dans le labyrinthe. Fuit le joueur, ne le blesse pas, laisse les dernières pastilles. | Bloqué et écrasé normalement par le doigt. | L'immobiliser pendant qu'il brandit une pastille. |
-| **10. Les Jumeaux** *(Rose, reliés par un fil visible)* | L'un **fonce** sur le joueur ; l'autre reste loin, caché à un tournant, et **dépasse légèrement** pour l'épier. | Toucher l'un l'immobilise et **gonfle l'autre pendant $4\text{ s}$**. Éclater le gonflé dans ce délai élimine la paire pour $12\text{ s}$ ; les rôles s'inversent au retour. | Suivre le fil pour trouver le second, et enchaîner laser et doigt. |
+| **9. Le Voleur** *(Vert sombre, masqué)* | Prend une pastille du sol et **la lance ailleurs** dans le labyrinthe. Fuit le joueur, ne le blesse pas, laisse les dernières pastilles. | Bloqué et tué normalement par le doigt. | L'écraser pendant qu'il brandit une pastille. |
+| **10. Les Jumeaux** *(Rose, reliés par un fil visible)* | L'un **fonce** sur le joueur ; l'autre reste loin, caché à un tournant, et **dépasse légèrement** pour l'épier. | Toucher l'un (paralysé par l'éclair, tué par le doigt) **gonfle l'autre pendant $4\text{ s}$**. Éclater le gonflé dans ce délai élimine la paire pour $12\text{ s}$ ; les rôles s'inversent au retour. | Suivre le fil pour trouver le second, et enchaîner éclair et doigt. |
 
 ---
 
@@ -117,7 +118,7 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 
 ### 5.3 Flux de données WebRTC (Fréquence cible : 30 Hz)
 * **Client VR $\rightarrow$ Mobile (Hôte) :** Position $(x, z)$, hauteur du casque $y$ (état debout/accroupi), angle de rotation (yaw) pour le cône de vision, action d'utilisation d'objet.
-* **Mobile (Hôte) $\rightarrow$ Client VR :** Coordonnées et état du doigt géant (`down`, `move`, `up`), balises de guidage, positions/états des fantômes, état des pastilles, bonus/malus actifs et points de vie.
+* **Mobile (Hôte) $\rightarrow$ Client VR :** Coordonnées et état du doigt géant (`down`, `move`, `up`), colonnes de lumière, positions/états des fantômes, état des pastilles, bonus/malus actifs et points de vie.
 
 ### 5.4 Contraintes techniques WebXR, Mobile & WebRTC
 * **HTTPS obligatoire :** Requis par les navigateurs pour WebXR, le micro (si vocal) et certains capteurs.
@@ -134,6 +135,24 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 4. **Feedbacks sensoriels :**
    * **Sur Mobile :** Vibrations courtes (`navigator.vibrate`) lors du blocage d'un fantôme, vibration longue en cas de choc électrique ou de perte de vie du joueur VR.
    * **En VR :** Ombre circulaire au sol + grondement grave quand le doigt descend ; léger retour haptique dans les manettes à proximité des fantômes.
+
+### 6.1 Retour croisé entre les deux interfaces
+
+Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. Une exception volontaire : la carte ne doit jamais trahir le Spectre ni le Mime caché.
+
+| Action | Ce que voit celui qui agit | Ce que voit l'autre |
+| :--- | :--- | :--- |
+| Mobile : pose ou glisse le doigt | Cases éclairées et reliées, qui s'estompent | VR : colonnes de lumière au-dessus des murs |
+| Mobile : maintient le doigt | Anneau, empreinte, énergie ; anneau rouge si le coureur est dessous | VR : ombre, doigt géant qui s'écrase, poussière et onde au sol |
+| Mobile : tue un fantôme | « Écrasé ! », éclats, vibration | VR : le fantôme éclate en morceaux de sa couleur |
+| Mobile : regarde et touche la carte | — | VR : le géant dans le ciel suit le doigt des yeux |
+| VR : tire | Éclair ramifié, fantôme électrocuté | Mobile : éclair sur la carte, arcs autour du fantôme |
+| VR : se déplace, tourne la tête, s'accroupit | Vue à la première personne | Mobile : position, cône de vision, cercle d'accroupissement |
+| VR : ramasse une pastille ou un bonus | Compteur, message | Mobile : éclats, série, énergie |
+| VR : est touché | Flash rouge | Mobile : flash, secousse, cœur perdu |
+| VR : lance le leurre | Leurre lumineux | Mobile : ondes roses |
+
+**Le géant du ciel (VR) :** le joueur mobile apparaît comme une immense silhouette humaine aux grands yeux qui clignent, floue derrière une paroi translucide. Il se tient toujours du côté du bas de la carte : il sert donc aussi de repère d'orientation.
 
 ---
 

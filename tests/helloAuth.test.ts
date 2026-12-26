@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvas2DStub } from './helpers/canvasStub.ts';
 import type { PeerDiagnostics, PeerSessionCallbacks } from '../src/net/peerSession.ts';
 import { PROTOCOL_VERSION, type ReliableMessage } from '../src/net/protocol.ts';
 
@@ -57,7 +58,7 @@ describe('Authentification du handshake hello côté hôte mobile', () => {
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(1);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-      () => new Proxy({}, { get: () => () => {}, set: () => true }) as unknown as RenderingContext,
+      () => createCanvas2DStub() as unknown as RenderingContext,
     );
     const root = document.createElement('div');
     document.body.appendChild(root);
