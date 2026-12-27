@@ -1,3 +1,5 @@
+import { AiRunner } from '../ai/RunnerBot.ts';
+import { AI_SKILLS, AI_SKILL_LABELS, isAiSkillName, type AiSkillName } from '../ai/skill.ts';
 import {
   AudioBus,
   loadMobileAudioEnabled,
@@ -21,15 +23,18 @@ import {
 import {
   BONUS_LABELS,
   FixedStepRunner,
-  GATE_FROM_LEVEL,
   INCIDENT_LABELS,
+  LESSONS,
   MAX_ENERGY,
   MAX_FRAME_DT,
   MAX_LEVEL,
+  TUTORIAL_NAME,
   NETWORK_SYNC_INTERVAL,
   RemotePoseGate,
   consumeHeldItem,
   createSimState,
+  createTutorialSimState,
+  describeSeed,
   fireLaser,
   generateRoomCodeFromSeed,
   getSimTuning,
@@ -39,9 +44,13 @@ import {
   loadTuning,
   markVrConnected,
   markVrReady,
+  nextMap,
   pauseSimForVrDisconnect,
+  pickSeed,
   pressLockKey,
+  rateSeed,
   saveTuning,
+  skipLesson,
   slideWall,
   stepSimulation,
   submitVaultCode,
@@ -51,9 +60,14 @@ import {
 } from '../sim/index.ts';
 import {
   HostBackgroundGuard,
+  TUTORIAL_PARAM,
   VrInactivityGuard,
   buildModeUrl,
+  parseSeedText,
 } from '../sessionPolicy.ts';
+import { VoiceChat, type VoiceView } from '../voice/VoiceChat.ts';
+import { VoicePanel } from '../voice/VoicePanel.ts';
+import { TutorialCard } from '../ui/TutorialCard.ts';
 import { DoorCodeModal, isVaultDoorAt } from './DoorCodeModal.ts';
 import { LockScreen } from './LockScreen.ts';
 import { MobileFeedback } from './MobileFeedback.ts';
@@ -63,6 +77,7 @@ import { getVictoryStars } from './combo.ts';
 import { prefersReducedMotion } from './ghostSvg.ts';
 import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
 import { TuningPanel } from './TuningPanel.ts';
+import { VoiceBar } from './VoiceBar.ts';
 import { WallSlideGesture } from './WallSlideGesture.ts';
 import { renderMobileTemplate } from './mobileTemplate.ts';
 
@@ -92,6 +107,31 @@ function safeLocalStorage(): AudioPreferenceStorage | null {
 
 function formatMobileAudioLabel(enabled: boolean): string {
   return enabled ? 'Son : activé' : 'Son : coupé';
+}
+
+export interface MobileAppOptions {
+  /** Le coureur est joué par une IA de ce niveau : aucune connexion réseau. */
+  ai?: AiSkillName | null;
+  /** Carte imposée, rejouée jusqu'à la victoire ; sinon une carte du niveau. */
+  seed?: number | null;
+  /** Commence par le tutoriel à deux. */
+  tutorial?: boolean;
+}
+
+/** Garde l'IA, le niveau et la carte choisie dans l'adresse, pour les retrouver après un rechargement. */
+function rememberInUrl(
+  ai: AiSkillName | null,
+  { level, tutorial }: Pick<SimState, 'level' | 'tutorial'>,
+  pinnedSeed: number | null,
+): void {
+  const url = new URL(window.location.href);
+  if (ai) url.searchParams.set('ai', ai);
+  url.searchParams.set('level', String(level));
+  if (pinnedSeed === null) url.searchParams.delete('seed');
+  else url.searchParams.set('seed', String(pinnedSeed));
+  if (tutorial) url.searchParams.set(TUTORIAL_PARAM, '1');
+  else url.searchParams.delete(TUTORIAL_PARAM);
+  window.history.replaceState(window.history.state, '', url);
 }
 
 /**
@@ -125,8 +165,17 @@ export class MobileApp {
   private backgroundTickerId: number | null = null;
   private wakeLock: WakeLockSentinel | null = null;
 
+  private aiSkill: AiSkillName | null;
+  /** Joue le coureur à la place d'un humain ; `null` tant que la partie n'est pas lancée. */
+  private aiRunner: AiRunner | null = null;
+  /** Carte choisie par le joueur, ou `null` quand le jeu tire lui-même une carte du niveau. */
+  private pinnedSeed: number | null;
+
   private session!: PeerSession;
   private readonly audio: SoundBus;
+  private readonly voice: VoiceChat;
+  private readonly voiceBar: VoiceBar;
+  private readonly voicePanel: VoicePanel;
   private readonly renderer: MobileRenderer;
   private readonly feedback: MobileFeedback;
   private readonly gestureController: PointerGestureController;
@@ -134,6 +183,7 @@ export class MobileApp {
   private readonly lockScreen: LockScreen;
   private readonly tuningPanel: TuningPanel;
   private readonly doorCodeModal: DoorCodeModal;
+  private readonly tutorialCard: TutorialCard;
 
   private readonly statusBadgeEl: HTMLElement;
   private readonly statusBannerEl: HTMLElement;
@@ -149,8 +199,16 @@ export class MobileApp {
   private readonly pelletFillEl: HTMLElement;
   private readonly energyWrapEl: HTMLElement;
   private readonly lobbyEl: HTMLElement;
+  private readonly lobbyMapEl: HTMLElement;
+  private readonly mapLevelEl: HTMLSelectElement;
+  private readonly mapSeedEl: HTMLInputElement;
+  private shownMap: number | 'tutorial' | null = null;
   private readonly lobbyStatusEl: HTMLElement;
   private readonly lobbyInviteEl: HTMLElement;
+  private readonly lobbyAiEl: HTMLElement;
+  private readonly aiSkillEl: HTMLSelectElement;
+  private readonly aiStartBtnEl: HTMLButtonElement;
+  private readonly aiSpeechEl: HTMLElement;
   private readonly energyFillEl: HTMLElement;
   private readonly energyTextEl: HTMLElement;
   private readonly footerDiagEl: HTMLElement;
@@ -165,8 +223,16 @@ export class MobileApp {
   private readonly onUnlockAudioBound = () => this.audio.unlock();
   private readonly onVaultDoorTapBound = (event: PointerEvent) => this.handleVaultDoorTap(event);
 
-  constructor(root: HTMLElement, desktopSession = false, startLevel = 1, audioBus?: SoundBus) {
+  constructor(
+    root: HTMLElement,
+    desktopSession = false,
+    startLevel = 1,
+    audioBus?: SoundBus,
+    options: MobileAppOptions = {},
+  ) {
     this.root = root;
+    this.aiSkill = options.ai ?? null;
+    this.pinnedSeed = options.seed ?? null;
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
     this.inactivityGuard = new VrInactivityGuard(desktopSession);
@@ -175,14 +241,21 @@ export class MobileApp {
     this.audio = audioBus ?? new AudioBus(loadMobileAudioEnabled(safeLocalStorage()));
     // Après un rechargement de l'onglet, reprend la même salle et la même partie.
     const saved = loadSavedGame();
-    if (saved) {
+    const isAskedMap = this.pinnedSeed === null || saved?.state.seed === this.pinnedSeed;
+    const wantsTutorial = options.tutorial ?? false;
+    if (saved && isAskedMap && !!saved.state.tutorial === wantsTutorial) {
       this.roomCode = saved.roomCode;
-      this.simState = saved.state;
-      this.roundId = saved.state.roundId;
+      // Rouvrir le lien d'un tutoriel terminé, c'est vouloir le refaire.
+      const isOver = wantsTutorial && saved.state.status === 'victory';
+      this.simState = isOver ? createTutorialSimState(saved.state.roundId + 1) : saved.state;
+      this.roundId = this.simState.roundId;
     } else {
-      const initialSeed = generateCryptoSeed();
-      this.roomCode = generateRoomCodeFromSeed(initialSeed);
-      this.simState = createSimState(initialSeed, this.roundId, startLevel, this.tuning);
+      // Le code de salle reste imprévisible, même quand la carte est imposée.
+      this.roomCode = generateRoomCodeFromSeed(generateCryptoSeed());
+      const seed = this.pinnedSeed ?? pickSeed(startLevel, generateCryptoSeed());
+      this.simState = wantsTutorial
+        ? createTutorialSimState(this.roundId)
+        : createSimState(seed, this.roundId, this.tuning);
     }
 
     const playUrl = buildModeUrl('play', {
@@ -211,8 +284,16 @@ export class MobileApp {
     this.pelletFillEl = this.mustEl('pellet-fill');
     this.energyWrapEl = this.mustEl('energy-wrap');
     this.lobbyEl = this.mustEl('lobby');
+    this.lobbyMapEl = this.mustEl('lobby-map');
+    this.mapLevelEl = this.mustEl('map-level') as HTMLSelectElement;
+    this.mapSeedEl = this.mustEl('map-seed') as HTMLInputElement;
     this.lobbyStatusEl = this.mustEl('lobby-status');
     this.lobbyInviteEl = this.mustEl('lobby-invite');
+    this.lobbyAiEl = this.mustEl('lobby-ai');
+    this.aiSkillEl = this.mustEl('ai-skill') as HTMLSelectElement;
+    this.aiSkillEl.value = this.aiSkill ?? 'normal';
+    this.aiStartBtnEl = this.mustEl('btn-ai-start') as HTMLButtonElement;
+    this.aiSpeechEl = this.mustEl('ai-speech');
     this.energyFillEl = this.mustEl('energy-fill');
     this.energyTextEl = this.mustEl('energy-text');
     this.footerDiagEl = this.mustEl('footer-diag');
@@ -258,6 +339,14 @@ export class MobileApp {
         return false;
       },
     });
+    this.tutorialCard = new TutorialCard(this.mustEl('tutorial-card'), {
+      role: 'hand',
+      onSkip: () => {
+        if (this.pausedForBackground) return;
+        this.dispatchSimEvents(skipLesson(this.simState));
+        this.sendSnapshotNow();
+      },
+    });
     this.canvasEl.addEventListener('pointerdown', this.onVaultDoorTapBound);
     // Avant le doigt géant : un geste commencé sur un mur coulissant lui est réservé.
     this.slideGesture = new WallSlideGesture(this.canvasEl, {
@@ -277,6 +366,7 @@ export class MobileApp {
         !this.pausedForBackground &&
         this.simState.status === 'playing' &&
         !this.doorCodeModal.isOpen() &&
+        !this.voicePanel.isOpen() &&
         !this.tuningPanel.isOpen(),
       callbacks: {
         onFingerDown: (pt) => {
@@ -310,6 +400,29 @@ export class MobileApp {
       },
     });
 
+    this.voice = new VoiceChat({
+      storage: safeLocalStorage(),
+      onChange: (view) => this.renderVoice(view),
+    });
+    this.audio.setVolume?.(this.voice.getView().settings.gameVolume);
+    this.voiceBar = new VoiceBar(
+      { talkButton: this.mustEl('btn-talk'), partnerBadge: this.mustEl('voice-partner') },
+      this.voice,
+    );
+    this.voiceBar.setHidden(this.aiSkill !== null);
+    this.voicePanel = new VoicePanel({
+      overlayEl: this.mustEl('voice-overlay'),
+      voice: this.voice,
+      partnerLabel: 'du coureur',
+      talkHint: 'Le micro ne s’ouvre que pendant l’appui sur le bouton « parler ».',
+      onGameVolume: (volume) => this.setGameVolume(volume),
+      hasPartner: () => this.aiSkill === null,
+    });
+    this.mustEl('btn-voice').addEventListener('click', () => {
+      this.resetGestureState();
+      this.voicePanel.open();
+    });
+
     this.root.addEventListener('pointerdown', this.onUnlockAudioBound);
     this.audioBtnEl.addEventListener('click', () => this.toggleAudio());
 
@@ -335,10 +448,30 @@ export class MobileApp {
         () => {},
       );
     });
+    this.aiStartBtnEl.addEventListener('click', () => {
+      const { value } = this.aiSkillEl;
+      this.playWithAi(isAiSkillName(value) ? value : 'normal');
+    });
     this.mustEl('btn-restart').addEventListener('click', () => this.restartGame());
-    this.mustEl('btn-restart-modal').addEventListener('click', () =>
-      this.restartGame(this.simState.status === 'victory' ? 1 : 0),
-    );
+    this.mustEl('btn-restart-modal').addEventListener('click', () => this.restartGame());
+    this.mustEl('btn-tutorial').addEventListener('click', () => {
+      this.pinnedSeed = null;
+      if (this.simState.tutorial) this.loadMap(pickSeed(1, generateCryptoSeed()));
+      else this.loadTutorial();
+    });
+    this.mapLevelEl.addEventListener('change', () => {
+      this.pinnedSeed = null;
+      this.loadMap(pickSeed(Number(this.mapLevelEl.value), generateCryptoSeed(), this.simState.seed));
+    });
+    this.mapSeedEl.addEventListener('change', () => {
+      const seed = parseSeedText(this.mapSeedEl.value);
+      if (seed === null) {
+        this.mapSeedEl.value = String(this.simState.seed);
+        return;
+      }
+      this.pinnedSeed = seed;
+      this.loadMap(seed);
+    });
     this.mustEl('btn-qr').addEventListener('click', () => void this.showQrCode());
     this.mustEl('btn-qr-close').addEventListener('click', () =>
       this.mustEl('qr-overlay').classList.add('hidden'),
@@ -371,6 +504,9 @@ export class MobileApp {
     this.slideGesture.destroy();
     this.doorCodeModal.destroy();
     this.tuningPanel.destroy();
+    this.voiceBar.destroy();
+    this.voicePanel.destroy();
+    this.voice.dispose();
     this.audio.dispose();
     document.removeEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.removeEventListener('pagehide', this.onPageHideBound);
@@ -378,6 +514,41 @@ export class MobileApp {
     void this.wakeLock?.release?.().catch(() => {});
     this.session.leave();
     clearSavedGame();
+  }
+
+  /** Confie le coureur à une IA et lance (ou reprend) la partie, sans réseau. */
+  private playWithAi(skill: AiSkillName): void {
+    if (this.peerConnected || this.simState.status !== 'waiting') return;
+    this.aiSkill = skill;
+    this.networkErrorText = null;
+    this.session.leave();
+    this.voice.onPartnerDisconnected();
+    this.voice.stopCapture();
+    this.voiceBar.setHidden(true);
+    this.footerDiagEl.textContent = 'Partie locale, sans réseau';
+    rememberInUrl(skill, this.simState, this.pinnedSeed);
+    this.audio.unlock();
+    this.startAiRunner(skill);
+    this.updateHud();
+    void this.requestWakeLock();
+  }
+
+  private startAiRunner(skill: AiSkillName): void {
+    markVrConnected(this.simState);
+    if (!markVrReady(this.simState)) return;
+    this.aiRunner = new AiRunner(AI_SKILLS[skill], generateCryptoSeed());
+    this.runner.reset();
+    this.lastFrameMs = performance.now();
+  }
+
+  /** Avance d'un pas : l'IA joue le coureur, sinon ses poses arrivent par le réseau. */
+  private stepGame(dt: number): SimEvent[] {
+    const { aiRunner } = this;
+    if (!aiRunner) return stepSimulation(this.simState, dt);
+    const hitsBefore = aiRunner.shotsHit;
+    const events = aiRunner.step(this.simState, dt);
+    if (aiRunner.shotsHit > hitsBefore) navigator.vibrate?.(40);
+    return events;
   }
 
   private connectSession(): void {
@@ -397,6 +568,7 @@ export class MobileApp {
         this.inactivityGuard.reset();
         this.poseGate.reset();
         markVrConnected(this.simState);
+        this.voice.onPartnerConnected(this.session);
         this.sendWelcomeBundle();
         void this.requestWakeLock();
       },
@@ -404,8 +576,10 @@ export class MobileApp {
         if (this.activePeerId !== null && peerId !== this.activePeerId) return;
         this.peerConnected = false;
         this.activePeerId = null;
+        this.voice.onPartnerDisconnected();
         this.handleVrPaused();
       },
+      onVoiceStream: (stream) => this.voice.onPartnerStream(stream),
       onRealtimeMessage: (msg) => {
         if (msg.t !== 'p') return;
         if (!this.poseSeqGuard.accept(msg.seq)) return;
@@ -440,6 +614,10 @@ export class MobileApp {
           if (peerId !== undefined) this.activePeerId = peerId;
           markVrConnected(this.simState);
           this.sendWelcomeBundle();
+          return;
+        }
+        if (msg.t === 'voice') {
+          this.voice.onPartnerState(msg);
           return;
         }
         if (msg.t === 'vr_ready') {
@@ -491,11 +669,13 @@ export class MobileApp {
       },
     });
 
-    this.session.connect();
+    if (this.aiSkill) this.footerDiagEl.textContent = 'Partie locale, sans réseau';
+    else this.session.connect();
   }
 
   private retryNetworkConnection(): void {
     this.session.leave();
+    this.voice.onPartnerDisconnected();
     this.peerConnected = false;
     this.activePeerId = null;
     this.networkErrorText = null;
@@ -520,14 +700,13 @@ export class MobileApp {
 
     if (!this.bgGuard.canSimulate()) return;
 
-    if (this.inactivityGuard.shouldPause(this.simState.status, nowMs)) {
+    if (!this.aiRunner && this.inactivityGuard.shouldPause(this.simState.status, nowMs)) {
       this.handleVrPaused();
       this.sendSnapshotNow();
     }
 
     this.runner.advance(rawDt, (dt) => {
-      const events = stepSimulation(this.simState, dt);
-      this.dispatchSimEvents(events);
+      this.dispatchSimEvents(this.stepGame(dt));
     });
 
     this.syncAccumulator += Math.min(rawDt, 0.1);
@@ -615,6 +794,18 @@ export class MobileApp {
     this.updateHud();
   }
 
+  private renderVoice(view: VoiceView): void {
+    this.voiceBar.update(view);
+    this.voicePanel.update(view);
+    this.renderer.runnerTalking = view.partnerTalking;
+  }
+
+  /** Remonter le volume rétablit aussi un son coupé par le bouton haut-parleur. */
+  private setGameVolume(volume: number): void {
+    this.audio.setVolume?.(volume);
+    if (volume > 0 && !this.audio.isEnabled()) this.toggleAudio();
+  }
+
   private toggleAudio(): void {
     const nextEnabled = !this.audio.isEnabled();
     this.audio.unlock();
@@ -630,6 +821,7 @@ export class MobileApp {
       this.simState.status !== 'playing' ||
       isTouchBlocked(this.simState) ||
       this.doorCodeModal.isOpen() ||
+      this.voicePanel.isOpen() ||
       this.tuningPanel.isOpen()
     ) {
       return;
@@ -731,6 +923,13 @@ export class MobileApp {
           navigator.vibrate?.([60, 40, 60]);
           this.sendSnapshotNow();
           break;
+        case 'tutorial_step':
+          if (evt.done) {
+            this.audio.playReward('exit');
+            navigator.vibrate?.([60, 40, 60]);
+          }
+          this.sendSnapshotNow();
+          break;
         case 'door_opened':
           if (evt.door === 'vault') this.doorCodeModal.close();
           this.audio.playDoorUnlock();
@@ -756,6 +955,7 @@ export class MobileApp {
   }
 
   private handleVisibilityChange(): void {
+    if (document.hidden) this.voice.releaseAll();
     const transition = this.bgGuard.onVisibilityChange(document.hidden);
     if (transition.needsBackgroundTicker) {
       this.startBackgroundTicker();
@@ -815,14 +1015,40 @@ export class MobileApp {
     void this.requestWakeLock();
   }
 
-  /** Nouvelle manche ; `levelStep` vaut 1 pour passer au niveau suivant après une victoire. */
-  private restartGame(levelStep = 0): void {
+  /** Nouvelle manche : niveau suivant après une victoire, même niveau sinon. */
+  private restartGame(): void {
+    const { simState } = this;
+    if (simState.tutorial && simState.status !== 'victory') {
+      this.loadTutorial();
+      if (this.aiSkill) this.startAiRunner(this.aiSkill);
+      return;
+    }
+    const next = nextMap(
+      simState, simState.status === 'victory', this.pinnedSeed !== null, generateCryptoSeed(),
+    );
+    this.pinnedSeed = next.pinned ? next.seed : null;
+    this.loadMap(next.seed);
+    if (this.aiSkill) this.startAiRunner(this.aiSkill);
+    this.updateHud();
+  }
+
+  /** Remplace la carte en cours et l'annonce au coureur, qui doit confirmer son départ. */
+  private loadMap(seed: number): void {
+    this.startRound(createSimState(seed, this.roundId + 1, this.tuning));
+  }
+
+  private loadTutorial(): void {
+    this.pinnedSeed = null;
+    this.startRound(createTutorialSimState(this.roundId + 1));
+  }
+
+  private startRound(state: SimState): void {
     this.resetGestureState();
     this.doorCodeModal.close();
-    const newSeed = generateCryptoSeed();
-    this.roundId += 1;
-    const level = Math.min(MAX_LEVEL, this.simState.level + levelStep);
-    this.simState = createSimState(newSeed, this.roundId, level, this.tuning);
+    this.roundId = state.roundId;
+    this.simState = state;
+    this.aiRunner = null;
+    rememberInUrl(this.aiSkill, this.simState, this.pinnedSeed);
     if (this.peerConnected) {
       markVrConnected(this.simState);
     }
@@ -838,7 +1064,7 @@ export class MobileApp {
     const snapshot = this.buildCurrentSnapshot();
     this.session.sendReliable(
       createRestartEvent({
-        seed: newSeed,
+        seed: state.seed,
         roundId: this.simState.roundId,
         snapshot,
       }),
@@ -858,6 +1084,17 @@ export class MobileApp {
       playing ? this.simState.gadgets.lock : null,
     );
 
+    const speech = (playing && this.aiRunner?.bot.getMessage(this.simState)) || '';
+    if (this.aiSpeechEl.textContent !== speech) {
+      this.aiSpeechEl.textContent = speech;
+      this.aiSpeechEl.classList.toggle('hidden', speech === '');
+    }
+
+    const { tutorial } = this.simState;
+    this.tutorialCard.update(
+      playing && tutorial ? { step: tutorial.step, done: tutorial.praise > 0 } : null,
+    );
+
     // Appelé à chaque image : n'écrit dans le DOM que si une valeur affichée a changé.
     const maxLives = getSimTuning(this.simState).lives;
     const effects = this.describeEffects();
@@ -869,7 +1106,7 @@ export class MobileApp {
     if (signature === this.lastHudSignature) return;
     this.lastHudSignature = signature;
 
-    this.levelEl.textContent = `Niveau ${this.simState.level}`;
+    this.levelEl.textContent = tutorial ? 'Tutoriel' : `Niveau ${this.simState.level}`;
     this.effectsEl.textContent = effects;
     this.effectsEl.classList.toggle('hidden', effects === '');
     this.livesEl.textContent =
@@ -893,9 +1130,14 @@ export class MobileApp {
     if (status === 'victory' || status === 'defeat') {
       this.gameOverOverlayEl.classList.remove('hidden');
       this.showGameOverRewards(status, collected, maxLives);
-      this.gameOverTitleEl.textContent = status === 'victory' ? 'Victoire !' : 'Défaite';
-      this.gameOverDescEl.textContent =
-        status === 'victory'
+      this.gameOverTitleEl.textContent = tutorial
+        ? 'Tutoriel terminé !'
+        : status === 'victory'
+          ? 'Victoire !'
+          : 'Défaite';
+      this.gameOverDescEl.textContent = tutorial
+        ? 'Vous connaissez toutes les façons de vous entraider. Place à une vraie partie !'
+        : status === 'victory'
           ? 'Le coureur a ramassé toutes les pastilles et atteint la sortie !'
           : maxLives === 1
             ? 'Le coureur a perdu sa vie face aux fantômes.'
@@ -930,6 +1172,9 @@ export class MobileApp {
     const seconds = Math.floor(elapsedTime);
     this.mustEl('stat-pellets').textContent = `${collected}/${pellets.length}`;
     this.mustEl('stat-combo').textContent = `×${this.feedback.combo.best}`;
+    this.mustEl('gameover-map').textContent = this.simState.tutorial
+      ? TUTORIAL_NAME
+      : describeSeed(this.simState.seed);
     this.mustEl('stat-time').textContent =
       `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -945,7 +1190,7 @@ export class MobileApp {
   }
 
   private describeEffects(): string {
-    const { extras, gadgets, maze, level } = this.simState;
+    const { extras, gadgets, maze } = this.simState;
     const parts: string[] = [];
     if (gadgets.incident) {
       parts.push(`⚠ ${INCIDENT_LABELS[gadgets.incident]} ${Math.ceil(gadgets.incidentRemaining)} s`);
@@ -955,7 +1200,7 @@ export class MobileApp {
     if (maze.gadgets?.vault && !gadgets.vaultOpen && !isTouchBlocked(this.simState)) {
       parts.push('🔒 Porte verrouillée');
     }
-    if (maze.gadgets?.gate && level >= GATE_FROM_LEVEL && gadgets.leverHeld) {
+    if (maze.gadgets?.gate && gadgets.leverHeld) {
       parts.push('Levier tenu : appuyez sur la dalle !');
     }
     if (extras.ammo > 0) parts.push(`🔫 ${extras.ammo}`);
@@ -971,8 +1216,14 @@ export class MobileApp {
   }
 
   private updateStatusBadge(): void {
-    const diag = this.session.getDiagnostics();
     this.statusBadgeEl.className = 'badge';
+    if (this.aiSkill) {
+      const playing = this.simState.status === 'playing';
+      this.statusBadgeEl.classList.add(playing ? 'badge-ok' : 'badge-warn');
+      this.statusBadgeEl.textContent = `Coureur IA · ${AI_SKILL_LABELS[this.aiSkill]}`;
+      return;
+    }
+    const diag = this.session.getDiagnostics();
     if (diag.status === 'error') {
       this.statusBadgeEl.classList.add('badge-err');
       this.statusBadgeEl.textContent = 'Erreur P2P';
@@ -1018,7 +1269,23 @@ export class MobileApp {
     const visible = waiting || status === 'ready';
     this.lobbyEl.classList.toggle('hidden', !visible);
     if (!visible) return;
-    this.lobbyInviteEl.classList.toggle('hidden', !waiting);
+    this.lobbyInviteEl.classList.toggle('hidden', !waiting || this.aiSkill !== null);
+    this.lobbyAiEl.classList.toggle('hidden', !waiting);
+    this.updateMapPicker(tick === 0);
+    if (this.aiSkill) {
+      const text =
+        tick > 0
+          ? 'Partie en pause (progression conservée).'
+          : 'Une IA joue le coureur : aidez-la depuis la carte.';
+      const button = tick > 0 ? 'Reprendre' : 'Commencer';
+      if (this.lobbyStatusEl.textContent !== text) {
+        this.lobbyStatusEl.textContent = text;
+        this.mustEl('lobby-ai-hint').textContent = 'Niveau de l’IA';
+        this.aiStartBtnEl.textContent = button;
+        this.aiStartBtnEl.classList.add('btn-cta');
+      }
+      return;
+    }
     const text = waiting
       ? tick > 0
         ? 'Partie en pause : en attente du coureur (progression conservée).'
@@ -1028,6 +1295,28 @@ export class MobileApp {
         : 'Coureur connecté — en attente de son départ…';
     // Appelé à chaque image : ne réécrit le texte que s'il change.
     if (this.lobbyStatusEl.textContent !== text) this.lobbyStatusEl.textContent = text;
+  }
+
+  /** Choix de la carte, tant que la partie n'a pas commencé. */
+  private updateMapPicker(visible: boolean): void {
+    this.lobbyMapEl.classList.toggle('hidden', !visible);
+    const { seed, level, tutorial } = this.simState;
+    const shown = tutorial ? 'tutorial' : seed;
+    if (!visible || this.shownMap === shown) return;
+    this.shownMap = shown;
+    this.mustEl('map-fields').classList.toggle('hidden', !!tutorial);
+    const tutorialBtn = this.mustEl('btn-tutorial');
+    tutorialBtn.textContent = tutorial ? 'Passer le tutoriel' : 'Première partie ? Tutoriel à deux';
+    if (tutorial) {
+      this.mustEl('map-note').textContent =
+        `${TUTORIAL_NAME} : ${LESSONS.length} étapes pour découvrir comment vous entraider, sans pouvoir perdre.`;
+      return;
+    }
+    this.mapLevelEl.value = String(level);
+    this.mapSeedEl.value = String(seed);
+    const { difficulty, measured } = rateSeed(seed);
+    this.mustEl('map-note').textContent =
+      `Difficulté ${measured ? 'mesurée' : 'estimée'} : ${difficulty} sur 100`;
   }
 
   private updateDiagnostics(diag: PeerDiagnostics): void {

@@ -84,16 +84,16 @@ Des éléments perturbateurs qui maintiennent la pression et forcent l'adaptatio
 
 * **Manivelle :** le joueur VR la saisit et tourne ; chaque tour rend $15$ d'énergie au doigt, mais fait du bruit.
 * **Porte à code :** le code à 4 chiffres n'apparaît que sur le mobile ; le joueur VR le compose sur la porte. Elle abrite un bonus.
-* **Double interrupteur** (dès le niveau 3) : le joueur VR tient un levier pendant que le mobile maintient le doigt sur une dalle éloignée, $1{,}5\text{ s}$ ensemble.
-* **Murs coulissants** (dès le niveau 2) : le mobile fait glisser les murs violets ($10$ d'énergie), jamais sur quelqu'un.
+* **Double interrupteur** (dès le niveau 2, selon la graine) : le joueur VR tient un levier pendant que le mobile maintient le doigt sur une dalle éloignée, $1{,}5\text{ s}$ ensemble.
+* **Murs coulissants** (dès le niveau 2, de 0 à 3 selon la graine) : le mobile fait glisser les murs violets ($10$ d'énergie), jamais sur quelqu'un.
 
 ### 4.4 Pannes
 
 Une seule à la fois : la première après $40\text{ s}$, puis au moins $30\text{ s}$ de répit. Toute panne non résolue cesse seule après $90\text{ s}$.
 
 * **Panne de courant :** écran mobile noir et doigt indisponible. Le joueur VR trouve au son et aux étincelles le bon disjoncteur, puis relève son levier. Fantômes ralentis.
-* **Écran verrouillé** (dès le niveau 2) : le mobile affiche une grille de chiffres. Dans le ciel, le joueur VR voit cet écran **par derrière** (colonnes inversées, chiffres lisibles), les appuis en direct et la suite à dicter. Fantômes ralentis.
-* **Panne de lampe** (dès le niveau 3) : noir pendant $20\text{ s}$ en VR ; le doigt géant, alors gratuit, sert de lampe.
+* **Écran verrouillé** (selon la graine) : le mobile affiche une grille de chiffres. Dans le ciel, le joueur VR voit cet écran **par derrière** (colonnes inversées, chiffres lisibles), les appuis en direct et la suite à dicter. Fantômes ralentis.
+* **Panne de lampe** (selon la graine) : noir pendant $20\text{ s}$ en VR ; le doigt géant, alors gratuit, sert de lampe.
 
 ---
 
@@ -107,7 +107,7 @@ Une seule à la fois : la première après $40\text{ s}$, puis au moins $30\text
 * **Réseau P2P (WebRTC) :**
   * **Transport des données :** `RTCDataChannel` configuré en mode **non-ordonné / non-fiable** (`ordered: false, maxRetransmits: 0`) pour les positions en temps réel (faible latence type UDP), couplé à un second canal **fiable** pour les événements critiques (ramassage de bonus, perte de vie, début/fin de partie).
   * **Signaling sans serveur dédié :** Utilisation d'une bibliothèque comme **`Trystero`** (qui utilise des relais publics MQTT, BitTorrent ou Nostr pour mettre en relation les deux navigateurs via un simple code de salle) ou **`PeerJS`** (serveur de signalisation public gratuit). Une fois la connexion établie, tout transite directement entre le mobile et le casque.
-  * **Chat vocal intégré (Optionnel) :** WebRTC permet d'ajouter gratuitement un flux audio bidirectionnel (`MediaStream`) si les deux joueurs ne sont pas dans la même pièce.
+  * **Chat vocal intégré :** flux audio WebRTC bidirectionnel (`MediaStream`), pour les joueurs qui ne sont pas dans la même pièce. Micro coupé au départ ; chacun règle son micro (ouvert ou push-to-talk), le volume de la voix et celui du jeu.
 * **Audio :**
   * `Web Audio API` (`PannerNode` en mode `HRTF`) pour la spatialisation 3D des fantômes et du bruit sourd du doigt géant en VR.
 
@@ -132,7 +132,8 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 1. **Écran d'accueil (URL unique) :** Deux gros boutons : « Jouer sur Mobile (Créer la partie) » et « Jouer en VR (Rejoindre) ».
 2. **Appairage P2P :** Le joueur mobile clique sur « Créer » : la bibliothèque WebRTC (ex. `Trystero`) ouvre une salle et affiche un **code à 4 lettres** (ex. `F8K2`). Le joueur VR saisit ce code dans son navigateur, la poignée de main WebRTC s'effectue automatiquement, puis il clique sur « Entrer en VR ».
 3. **Calibrage express (VR) :** Un écran de 3 secondes demande au joueur VR de se tenir droit et d'appuyer sur la gâchette pour enregistrer sa taille de référence.
-4. **Feedbacks sensoriels :**
+4. **Première partie :** Un tutoriel à deux, proposé à l'accueil et dans le salon, fait découvrir une à une les interactions entre les deux joueurs. Chacun voit aussi ce que lit l'autre, pour apprendre à se parler. On ne peut pas y perdre.
+5. **Feedbacks sensoriels :**
    * **Sur Mobile :** Vibrations courtes (`navigator.vibrate`) lors du blocage d'un fantôme, vibration longue en cas de choc électrique ou de perte de vie du joueur VR.
    * **En VR :** Ombre circulaire au sol + grondement grave quand le doigt descend ; léger retour haptique dans les manettes à proximité des fantômes.
 
@@ -151,6 +152,12 @@ Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. « VR » 
 | VR : ramasse une pastille ou un bonus | Compteur, message | Mobile : éclats, série, énergie |
 | VR : est touché | Flash rouge | Mobile : flash, secousse, cœur perdu |
 | VR : lance le leurre | Leurre lumineux | Mobile : ondes roses |
+| Mobile : choisit un niveau ou un numéro de carte | Numéro, niveau et difficulté dans le salon | VR : numéro et niveau de la carte avant le départ, et à la fin sur l'écran |
+| VR : parle | État du micro | Mobile : ondes vertes autour du coureur, « Le coureur parle » |
+| Mobile : parle | État du micro sur le bouton | VR : la bouche du géant bouge, « Le mobile parle » |
+| Tutoriel : une étape commence ou réussit | Sa consigne, et celle de son partenaire ; « Réussi à deux ! » | La même chose, de son point de vue |
+| Tutoriel, mobile : passe une étape | Consigne suivante | VR : consigne suivante au même moment |
+| Coureur IA : lit un code, tient le levier, court au disjoncteur | — | Mobile : bulle de texte, à la place de la voix |
 
 **Le géant du ciel (VR) :** le joueur mobile apparaît comme une immense silhouette humaine aux grands yeux qui clignent, floue derrière une paroi translucide. Il se tient toujours du côté du bas de la carte : il sert donc aussi de repère d'orientation.
 
@@ -171,5 +178,5 @@ Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. « VR » 
   * Intégration de l'audio spatial 3D et modélisation 3D propre du doigt géant.
 * **Phase 4 — Polish & Tests (Semaines 7-8) :**
   * Équilibrage de la vitesse des fantômes, de la taille du doigt et de la consommation d'énergie.
-  * Création de 5 niveaux de labyrinthes à difficulté croissante.
+  * Niveaux procéduraux : une graine décrit un niveau complet, classé dans l'un des 5 paliers de difficulté croissante.
   * Tests de connexion WebRTC (Wi-Fi local + 4G/5G) et de performance sur Meta Quest et smartphones iOS/Android, puis déploiement statique.

@@ -16,6 +16,7 @@ function createElements(): TouchElements {
     fireButton: child(),
     actionButton: child(),
     crouchButton: child(),
+    talkButton: child(),
   };
 }
 
@@ -63,6 +64,15 @@ describe('Écran tactile', () => {
     expect(next.firePressed).toBe(false);
     expect(next.moveForward).toBe(0);
     expect(next.yaw).toBeLessThan(frame.yaw);
+  });
+
+  it('garde le micro ouvert tant que le bouton « parler » est tenu, même en marchant', () => {
+    touch(el.talkButton, 'pointerdown', 1);
+    touch(el.moveStick, 'pointerdown', 2, 50, 50);
+    expect(input.sample(0.1, 1.7).talkHeld).toBe(true);
+    expect(input.sample(0.1, 1.7).talkHeld).toBe(true);
+    touch(el.layer, 'pointerup', 1);
+    expect(input.sample(0.1, 1.7).talkHeld).toBe(false);
   });
 
   it('glisser sur l’écran vise, vers la droite et vers le haut', () => {

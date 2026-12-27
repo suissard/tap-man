@@ -206,7 +206,7 @@ function makePointerEvent(
 
 describe('Événements de simulation et sons du doigt', () => {
   it('émet un seul finger_appear à l’apparition et un seul finger_retract à la remontée', () => {
-    const state = createSimState(42, 1, 1, cloneTuning(DEFAULT_TUNING));
+    const state = createSimState(42, 1, cloneTuning(DEFAULT_TUNING));
     state.status = 'playing';
     state.ghosts = [];
 

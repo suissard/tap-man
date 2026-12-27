@@ -2,7 +2,6 @@ import {
   CRANK_ENERGY_PER_TURN,
   CRANK_MAX_TURNS_PER_SEC,
   DARK_SECONDS,
-  GATE_FROM_LEVEL,
   GATE_HOLD_SECONDS,
   GHOST_RADIUS,
   INCIDENT_FIRST_SECONDS,
@@ -16,7 +15,6 @@ import {
   NOISE_STEP_MIN_SPEED,
   NOISE_STEP_RANGE,
   PLAYER_RADIUS,
-  SLIDERS_FROM_LEVEL,
   SLIDER_COOLDOWN_SECONDS,
   SLIDER_ENERGY_COST,
   VAULT_BONUS_SECONDS,
@@ -25,6 +23,7 @@ import { checkDoorCode, deriveVaultCode } from './doorCode.ts';
 import { BONUS_KINDS } from './extras.ts';
 import { addFingerEnergy, getFingerRadius } from './finger.ts';
 import { applyGadgetCells, sameCell } from './gadgetLayout.ts';
+import { planLevel } from './levelPlan.ts';
 import { gridToWorld, worldToGrid } from './maze.ts';
 import { emitNoise } from './noise.ts';
 import { createRng } from './rng.ts';
@@ -41,15 +40,6 @@ import type {
   Vec2,
 } from './types.ts';
 
-/** Pannes possibles à chaque niveau (indice 0 = niveau 1). */
-export const LEVEL_INCIDENTS: readonly (readonly IncidentKind[])[] = [
-  ['blackout'],
-  ['blackout', 'lock'],
-  ['blackout', 'lock', 'dark'],
-  ['blackout', 'lock', 'dark'],
-  ['blackout', 'lock', 'dark'],
-];
-
 export const INCIDENT_LABELS: Readonly<Record<IncidentKind, string>> = {
   blackout: 'Panne de courant',
   lock: 'Écran verrouillé',
@@ -61,7 +51,7 @@ export const KEYPAD_CLEAR = 10;
 
 const TURN = Math.PI * 2;
 
-export function createGadgetsState(maze: MazeData, level: number): GadgetsState {
+export function createGadgetsState(maze: MazeData): GadgetsState {
   const layout = maze.gadgets;
   return {
     incident: null,
@@ -70,10 +60,10 @@ export function createGadgetsState(maze: MazeData, level: number): GadgetsState 
     lock: null,
     vaultOpen: !layout?.vault,
     entry: [],
-    gateOpen: !layout?.gate || level < GATE_FROM_LEVEL,
+    gateOpen: !layout?.gate,
     gateProgress: 0,
     leverHeld: false,
-    sliders: level >= SLIDERS_FROM_LEVEL ? (layout?.sliders.map(() => false) ?? []) : [],
+    sliders: layout?.sliders.map(() => false) ?? [],
     crankAngle: 0,
     vaultCode: deriveVaultCode(maze.seed),
     vaultTeleportRescue: false,
@@ -125,7 +115,7 @@ export function startIncident(state: SimState, kind: IncidentKind): SimEvent {
   return { type: 'incident_started', kind };
 }
 
-function endIncident(state: SimState): SimEvent | null {
+export function endIncident(state: SimState): SimEvent | null {
   const { gadgets } = state;
   const kind = gadgets.incident;
   if (!kind) return null;
@@ -145,7 +135,7 @@ function stepIncident(state: SimState, dt: number): SimEvent | null {
   }
   gadgets.incidentCooldown -= dt;
   if (gadgets.incidentCooldown > 0) return null;
-  const pool = (LEVEL_INCIDENTS[state.level - 1] ?? []).filter(
+  const pool = planLevel(state.seed).incidents.filter(
     (kind) => kind !== 'blackout' || (maze.gadgets?.breakers.length ?? 0) > 0,
   );
   const rng = createRng((state.seed + (gadgets.incidentCount + 1) * 15485863) >>> 0);

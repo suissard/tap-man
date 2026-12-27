@@ -10,6 +10,7 @@ import {
   createHostStatus,
   createPelletEvent,
   createRestartEvent,
+  createVoiceState,
   createWelcomeMessage,
 } from '../src/net/protocol.ts';
 import { createSimState } from '../src/sim/engine.ts';
@@ -82,6 +83,7 @@ describe('Contrat protocole hôte mobile -> client VR', () => {
         z: 3,
       }).t,
       createExitEvent: createExitEvent().t,
+      onPartnerConnected: createVoiceState({ on: false, talking: false }).t,
     };
 
     // Recense toutes les fabriques réellement appelées dans MobileApp.ts.

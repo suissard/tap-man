@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { FULL_PLAN } from './helpers/levels.ts';
 import { DEFAULT_STANDING_HEIGHT } from '../src/sim/constants.ts';
 import { createSimState } from '../src/sim/engine.ts';
 import { startIncident } from '../src/sim/gadgets.ts';
@@ -580,7 +581,7 @@ describe('6. Prise unifiée : poing (suivi des mains) === squeeze (manette)', ()
 
   it('saisit et relève le disjoncteur à l’identique au poing et au squeeze via GadgetInteraction', () => {
     const runBreakerWith = (mode: 'controller' | 'hand') => {
-      const state = createSimState(3, 1, 5);
+      const state = createSimState(3, 1, undefined, FULL_PLAN);
       state.status = 'playing';
       state.ghosts = [];
       startIncident(state, 'blackout');
@@ -634,7 +635,6 @@ describe('6. Prise unifiée : poing (suivi des mains) === squeeze (manette)', ()
         );
         const res = gestures.update({
           maze: state.maze,
-          level: state.level,
           gadgets: state.gadgets,
           player: state.player,
           ray: null,

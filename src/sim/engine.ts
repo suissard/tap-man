@@ -9,13 +9,13 @@ import {
   KNOCKBACK_DURATION,
   KNOCKBACK_SPEED,
   MAX_FRAME_DT,
-  MAX_LEVEL,
   NETWORK_SYNC_INTERVAL,
   PELLET_PICKUP_RADIUS,
   PLAYER_RADIUS,
   POWER_EAT_ENERGY,
   TRACE_START_METERS,
 } from './constants.ts';
+import { getSeedLevel } from './difficulty.ts';
 import { createExtrasState, lightPath, stepExtras } from './extras.ts';
 import {
   addFingerEnergy,
@@ -28,7 +28,8 @@ import {
 } from './finger.ts';
 import { applyGadgetCells, isGadgetCell } from './gadgetLayout.ts';
 import { createGadgetsState, isTouchBlocked, stepGadgets } from './gadgets.ts';
-import { LEVEL_GHOSTS, applyElectricShock, crushGhostsUnderFinger, stepGhosts } from './ghosts.ts';
+import { applyElectricShock, crushGhostsUnderFinger, stepGhosts } from './ghosts.ts';
+import { planLevel, type LevelPlan } from './levelPlan.ts';
 import {
   generateMaze,
   gridToWorld,
@@ -45,6 +46,7 @@ import {
   sanitizeTuning,
   type Tuning,
 } from './tuning.ts';
+import { TUTORIAL_SEED, getTutorialPlan, getTutorialTuning, startTutorial, stepTutorial } from './tutorial.ts';
 import type {
   FingerCommand,
   GhostState,
@@ -57,8 +59,7 @@ import type {
 } from './types.ts';
 import { hasLineOfSight } from './vision.ts';
 
-function createGhosts(maze: MazeData, level: number): GhostState[] {
-  const kinds = LEVEL_GHOSTS[level - 1] ?? [];
+function createGhosts(maze: MazeData, kinds: LevelPlan['ghosts']): GhostState[] {
   const extraCells = pickExtraGhostSpawns(
     maze,
     kinds.filter((kind) => kind !== 'stalker' && kind !== 'shy').length,
@@ -91,24 +92,26 @@ function createGhosts(maze: MazeData, level: number): GhostState[] {
   });
 }
 
-/** Crée un état de simulation initial déterministe en attente du joueur VR. */
+/**
+ * Crée un état de simulation initial déterministe en attente du joueur VR.
+ * La graine décide de tout le niveau ; `plan` ne sert qu'à imposer une composition dans les tests.
+ */
 export function createSimState(
   seed: number,
   roundId = 1,
-  level = 1,
   tuning?: Tuning,
+  plan: LevelPlan = planLevel(seed),
 ): SimState {
   const resolvedTuning = tuning ? sanitizeTuning(tuning) : cloneTuning(DEFAULT_TUNING);
-  const maze = generateMaze(seed);
+  const maze = generateMaze(seed, plan);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
-  const safeLevel = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
-  const gadgets = createGadgetsState(maze, safeLevel);
+  const gadgets = createGadgetsState(maze);
   applyGadgetCells(maze, gadgets);
 
   return {
     seed: maze.seed,
     roundId: Math.max(1, Math.floor(roundId)),
-    level: safeLevel,
+    level: getSeedLevel(maze.seed),
     poseEpoch: 0,
     tick: 0,
     elapsedTime: 0,
@@ -128,7 +131,7 @@ export function createSimState(
       knockbackVz: 0,
     },
     finger: createInitialFingerState(resolvedTuning.fingerRadius),
-    ghosts: createGhosts(maze, safeLevel),
+    ghosts: createGhosts(maze, plan.ghosts),
     pellets: maze.pelletCells.map((cell) => {
       const pos = gridToWorld(cell.col, cell.row, maze.cellSize);
       return { x: pos.x, z: pos.z, collected: false };
@@ -138,6 +141,13 @@ export function createSimState(
     gadgets,
     tuning: resolvedTuning,
   };
+}
+
+/** Partie d'entraînement : une étape par interaction entre les deux joueurs. */
+export function createTutorialSimState(roundId = 1): SimState {
+  const state = createSimState(TUTORIAL_SEED, roundId, getTutorialTuning(), getTutorialPlan());
+  startTutorial(state);
+  return state;
 }
 
 /** Passe l'état de `waiting` à `ready` quand le client VR est connecté. */
@@ -309,7 +319,7 @@ export function stepSimulation(
   }
 
   const phaseBeforeGadgets = state.finger.phase;
-  events.push(...stepExtras(state, safeDt), ...stepGadgets(state, safeDt));
+  events.push(...stepExtras(state, safeDt), ...stepGadgets(state, safeDt), ...stepTutorial(state, safeDt));
   const gadgetFingerTransition = detectFingerTransitionEvent(
     phaseBeforeGadgets,
     state.finger.phase,
@@ -376,7 +386,8 @@ export function stepSimulation(
     }
   }
 
-  if (!state.exitUnlocked && state.pellets.length > 0 && collectedCount === state.pellets.length) {
+  // Dans le tutoriel, la sortie est la dernière étape.
+  if (!state.tutorial && !state.exitUnlocked && state.pellets.length > 0 && collectedCount === state.pellets.length) {
     state.exitUnlocked = true;
     events.push({ type: 'exit_unlocked' });
   }

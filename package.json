@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "maps": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/bench-maps.mjs",
+    "maps:catalog": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/build-catalog.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src tests vite.config.ts eslint.config.js"

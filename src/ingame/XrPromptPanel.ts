@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { computeFollowAlpha } from './xrHudModel.ts';
-import type { XrPrompt, XrPromptTone } from './xrPrompt.ts';
+import { wrapText, type XrPrompt, type XrPromptTone } from './xrPrompt.ts';
 
 const CANVAS_WIDTH = 1024;
 const CANVAS_HEIGHT = 320;
+/** Au-delà, un message passe sur plusieurs lignes plus petites. */
+const LINE_CHARS = 46;
 const PANEL_WIDTH_M = 1.15;
 const PANEL_DISTANCE_M = 1.9;
 
@@ -91,12 +93,20 @@ export class XrPromptPanel {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 84px system-ui, sans-serif';
-    ctx.fillText(prompt.title, CANVAS_WIDTH / 2, prompt.body ? 110 : CANVAS_HEIGHT / 2, maxWidth);
-    if (prompt.body) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '500 46px system-ui, sans-serif';
-      ctx.fillText(prompt.body, CANVAS_WIDTH / 2, 218, maxWidth);
-    }
+    const lines = prompt.body ? wrapText(prompt.body, LINE_CHARS) : [];
+    // Un message long réduit le titre pour garder un texte lisible.
+    const long = lines.length > 2;
+    ctx.font = `700 ${long ? 60 : 84}px system-ui, sans-serif`;
+    const titleY = lines.length === 0 ? CANVAS_HEIGHT / 2 : long ? 62 : lines.length === 2 ? 90 : 110;
+    ctx.fillText(prompt.title, CANVAS_WIDTH / 2, titleY, maxWidth);
+    if (lines.length === 0) return;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `500 ${long ? 42 : 46}px system-ui, sans-serif`;
+    const lineHeight = long ? 54 : 56;
+    const middle = long ? 200 : 218;
+    lines.forEach((line, i) => {
+      const y = middle + (i - (lines.length - 1) / 2) * lineHeight;
+      ctx.fillText(line, CANVAS_WIDTH / 2, y, maxWidth);
+    });
   }
 }

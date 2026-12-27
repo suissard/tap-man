@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FULL_PLAN } from './helpers/levels.ts';
 import {
   ROMAN_DIGITS,
   ROMAN_FALLBACK_GLYPH,
@@ -16,7 +17,7 @@ import { VAULT_PLAQUE_CONFIG, drawVaultPlaque } from '../src/ingame/GadgetView.t
 const DT = 1 / 60;
 
 function makeVaultGame(seed = 3) {
-  const state = createSimState(seed, 1, 5);
+  const state = createSimState(seed, 1, undefined, FULL_PLAN);
   state.status = 'playing';
   state.ghosts = [];
   const vault = state.maze.gadgets?.vault;

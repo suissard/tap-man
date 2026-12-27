@@ -84,7 +84,6 @@ export class PlayerInteractions {
 
     const gadget = this.gadgets.update({
       maze,
-      level: snapshot.level,
       gadgets: snapshot.gadgets,
       player,
       ray: computeAimRay(input, world),

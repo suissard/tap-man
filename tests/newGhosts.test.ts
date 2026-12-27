@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { planWith } from './helpers/levels.ts';
 import {
   BALLOON_RESPAWN_SECONDS,
   THIEF_MIN_PELLETS,
   TWIN_WINDOW_SECONDS,
 } from '../src/sim/constants.ts';
 import { createSimState, handleFingerCommand, stepSimulation } from '../src/sim/engine.ts';
-import { LEVEL_GHOSTS, hitTwin } from '../src/sim/ghosts.ts';
+import { hitTwin } from '../src/sim/ghosts.ts';
 import { cellIndex, computeDistanceMap, gridToWorld, isWallAtWorld, worldToGrid } from '../src/sim/maze.ts';
 import { emitNoise } from '../src/sim/noise.ts';
 import { computeTwinRope } from '../src/sim/rope.ts';
@@ -15,8 +16,7 @@ import { hasLineOfSight } from '../src/sim/vision.ts';
 const DT = 1 / 60;
 
 function game(kind: GhostKind, seed = 11): SimState {
-  const level = LEVEL_GHOSTS.findIndex((kinds) => kinds.includes(kind)) + 1;
-  const state = createSimState(seed, 1, level);
+  const state = createSimState(seed, 1, undefined, planWith([kind]));
   state.status = 'playing';
   state.gadgets.incidentCooldown = 1e9;
   state.ghosts = state.ghosts.filter((g) => g.kind === kind);
@@ -214,9 +214,9 @@ describe('Jumeaux', () => {
   });
 });
 
-it('aucun fantôme ne reste coincé hors du labyrinthe accessible, à aucun niveau', () => {
+it('aucun fantôme ne reste coincé hors du labyrinthe accessible, quelle que soit la graine', () => {
   for (let seed = 0; seed < 25; seed += 1) {
-    const state = createSimState(seed, 1, 1 + (seed % 5));
+    const state = createSimState(seed);
     const { maze } = state;
     const dist = computeDistanceMap(maze.cells, maze.cols, maze.rows, maze.playerSpawn);
     for (const g of state.ghosts) {

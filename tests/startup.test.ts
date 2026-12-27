@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { planWith } from './helpers/levels.ts';
 import { applyHostSnapshot, buildHostSnapshot } from '../src/net/protocol.ts';
 import { MAX_LIVES, MIN_GHOST_SPAWN_BFS_DISTANCE } from '../src/sim/constants.ts';
 import {
@@ -23,7 +24,7 @@ import {
 
 describe('Démarrage conditionné, pause/reprise, cohérence HUD et placement BFS', () => {
   it('gèle totalement la simulation en waiting et ready sur 300 pas', () => {
-    const state = createSimState(2026);
+    const state = createSimState(2026, 1, undefined, planWith(['stalker', 'shy']));
     expect(state.status).toBe('waiting');
 
     // Place volontairement un fantôme et une pastille sur le joueur.

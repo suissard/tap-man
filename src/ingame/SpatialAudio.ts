@@ -6,6 +6,8 @@ import type { KeyValueStorage } from './comfort.ts';
 /** Hauteur (m) du choc du doigt contre le sol. */
 const FINGER_IMPACT_Y = 0.2;
 
+const MASTER_GAIN = 0.8;
+
 export const AUDIO_STORAGE_KEY = 'tapman.audio';
 
 export interface GhostVoice {
@@ -100,6 +102,7 @@ export class SpatialAudio {
   /** Crépitement du disjoncteur à réarmer. */
   private hum: SpatialVoice | null = null;
   private enabled: boolean;
+  private volume = 1;
 
   constructor(enabled: boolean) {
     this.enabled = enabled;
@@ -111,9 +114,13 @@ export class SpatialAudio {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(enabled ? 0.8 : 0, this.ctx.currentTime, 0.05);
-    }
+    this.applyGain();
+  }
+
+  /** Volume des sons du jeu, de 0 à 1. */
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.applyGain();
   }
 
   unlock(): void {
@@ -121,7 +128,7 @@ export class SpatialAudio {
       if (typeof AudioContext === 'undefined') return;
       this.ctx = new AudioContext();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.enabled ? 0.8 : 0;
+      this.master.gain.value = this.targetGain();
       this.master.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
@@ -227,6 +234,15 @@ export class SpatialAudio {
     void this.ctx?.close().catch(() => {});
     this.ctx = null;
     this.master = null;
+  }
+
+  private targetGain(): number {
+    return this.enabled ? MASTER_GAIN * this.volume : 0;
+  }
+
+  private applyGain(): void {
+    if (!this.ctx || !this.master) return;
+    this.master.gain.setTargetAtTime(this.targetGain(), this.ctx.currentTime, 0.05);
   }
 
   private placeListener(

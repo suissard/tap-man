@@ -292,10 +292,27 @@ export interface PelletState {
 
 export type GameStatus = 'waiting' | 'ready' | 'playing' | 'victory' | 'defeat';
 
+/** Progression du tutoriel à deux (`tutorial.ts`). */
+export interface TutorialState {
+  /** Indice de l'étape dans `LESSONS`. */
+  step: number;
+  /** Temps écoulé depuis le début de l'étape (s). */
+  age: number;
+  /** Temps restant de félicitations ; 0 tant que l'étape n'est pas réussie. */
+  praise: number;
+  /** Case que le coureur doit rejoindre : le bout du chemin tracé. */
+  goal: Vec2 | null;
+  /** Mesure propre à l'étape : pastilles au départ, angle tourné, temps éclairé… */
+  progress: number;
+  crankAngle: number;
+  /** Vrai si le fantôme était paralysé au pas précédent. */
+  stunned: boolean;
+}
+
 export interface SimState {
   seed: number;
   roundId: number;
-  /** Niveau de difficulté (1 à MAX_LEVEL) : détermine les fantômes présents. */
+  /** Difficulté de la graine (1 à MAX_LEVEL), mesurée ou estimée (`difficulty.ts`). */
   level: number;
   /**
    * Incrémenté chaque fois que l'hôte impose une position au joueur (resynchronisation,
@@ -313,6 +330,8 @@ export interface SimState {
   exitUnlocked: boolean;
   extras: ExtrasState;
   gadgets: GadgetsState;
+  /** Présent uniquement dans le tutoriel. */
+  tutorial?: TutorialState | null;
   /** Réglages d'équilibrage de la partie (toujours initialisés par `createSimState`). */
   tuning?: Tuning;
 }
@@ -332,6 +351,7 @@ export type SimEvent =
   | { type: 'incident_started'; kind: IncidentKind }
   | { type: 'incident_ended'; kind: IncidentKind }
   | { type: 'door_opened'; door: 'vault' | 'gate' }
+  | { type: 'tutorial_step'; step: number; done: boolean }
   | { type: 'game_over'; status: 'victory' | 'defeat' };
 
 export interface Rng {

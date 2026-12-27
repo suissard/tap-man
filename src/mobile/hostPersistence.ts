@@ -1,12 +1,13 @@
 import type { KeyValueStorage } from '../ingame/comfort.ts';
 import { ROOM_CODE_LENGTH } from '../sim/constants.ts';
 import { applyGadgetCells } from '../sim/gadgetLayout.ts';
-import { createSimState } from '../sim/engine.ts';
+import { createSimState, createTutorialSimState } from '../sim/engine.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
 import { sanitizeTuning } from '../sim/tuning.ts';
 import type { SimState, Vec2 } from '../sim/types.ts';
 
-export const SAVED_GAME_KEY = 'tapman.host.v3';
+/** Version à incrémenter quand le générateur change : la carte est recréée depuis sa graine. */
+export const SAVED_GAME_KEY = 'tapman.host.v4';
 export const SAVED_GAME_MAX_AGE_MS = 30 * 60 * 1000;
 
 type SavedState = Omit<SimState, 'maze' | 'pellets'> & {
@@ -76,13 +77,16 @@ export function loadSavedGame(
 
     const { collected, pelletPositions, ...rest } = saved;
     const savedTuning = saved.tuning ? sanitizeTuning(saved.tuning) : undefined;
-    const fresh = createSimState(saved.seed, saved.roundId, saved.level, savedTuning);
+    const fresh = saved.tutorial
+      ? createTutorialSimState(saved.roundId)
+      : createSimState(saved.seed, saved.roundId, savedTuning);
     if (collected.length !== fresh.pellets.length || saved.ghosts.length !== fresh.ghosts.length) {
       return null;
     }
     const state: SimState = {
       ...fresh,
       ...rest,
+      level: fresh.level,
       tuning: fresh.tuning,
       player: { ...fresh.player, ...saved.player },
       finger: { ...fresh.finger, ...saved.finger, phase: 'idle', telegraphElapsed: 0 },

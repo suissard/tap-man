@@ -769,6 +769,10 @@ export class InGameScene {
     this.laserGun.update(view, dt);
   }
 
+  setGiantTalking(talking: boolean): void {
+    this.skyGiant.talking = talking;
+  }
+
   setHandsVisible(visible: boolean): void {
     this.xrHands.setVisible(visible);
   }

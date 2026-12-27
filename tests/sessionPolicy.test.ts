@@ -5,7 +5,9 @@ import {
   VrActivityGuard,
   buildModeUrl,
   parseAppMode,
+  parseAiSkill,
   parseDesktopSessionFlag,
+  parseSeed,
 } from '../src/sessionPolicy.ts';
 import {
   FixedStepRunner,
@@ -132,6 +134,10 @@ describe('Politique de session de bureau et cycle de vie WebXR', () => {
       'https://example.test/?mode=play&desktop=1',
     );
 
+    expect(buildModeUrl('play', { ai: 'expert', desktopSession: true })).toBe(
+      '?mode=play&ai=expert&desktop=1',
+    );
+
     // Aucun changement de visibilité ne peut activer desktopSession.
     const hostGuard = new HostBackgroundGuard(false);
     const vrGuard = new VrActivityGuard(false);
@@ -145,6 +151,20 @@ describe('Politique de session de bureau et cycle de vie WebXR', () => {
     }
     expect(hostGuard.desktopSession).toBe(false);
     expect(vrGuard.desktopSession).toBe(false);
+  });
+
+  it('lit le partenaire IA et la carte imposés par l’adresse', () => {
+    const ai = (search: string) => parseAiSkill(new URLSearchParams(search));
+    expect(ai('mode=mobile')).toBeNull();
+    expect(ai('ai=expert')).toBe('expert');
+    expect(ai('ai=1')).toBe('normal');
+
+    const seed = (search: string) => parseSeed(new URLSearchParams(search));
+    expect(seed('seed=0')).toBe(0);
+    expect(seed('seed=4294967295')).toBe(4294967295);
+    for (const bad of ['', 'seed=', 'seed=-1', 'seed=1.5', 'seed=4294967296', 'seed=abc']) {
+      expect(seed(bad)).toBeNull();
+    }
   });
 
   it('client VR en session WebXR simulée : la perte de focus et document.hidden ne mettent pas en pause, mais la mise en veille/fin XR oui', () => {

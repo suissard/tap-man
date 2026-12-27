@@ -66,7 +66,7 @@ Lorsqu'un pas physique rencontre un mur ou le doigt géant actif, la position si
 ## 3. Recentrage et gestion du `reset` système XR
 
 ### Commandes utilisateur
-- **Casque WebXR** : clic sur le thumbstick (`gp.buttons[3]`, front montant — les boutons `buttons[1]`/`[4]`/`[5]` restent dédiés au réglage de confort).
+- **Casque WebXR** : clic sur le thumbstick (`gp.buttons[3]`, front montant). Avec deux manettes, seul le **stick droit** recentre : le clic du stick gauche ouvre « Son et voix », et X sert à parler.
 - **Simulateur bureau (`?mode=play`)** : touche `R` (`KeyR`).
 - **Barre DOM** : bouton `#btn-recenter` (« Recentrer »).
 

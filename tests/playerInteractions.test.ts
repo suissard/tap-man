@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FULL_PLAN } from './helpers/levels.ts';
 import { PlayerInteractions, type InteractionWorld } from '../src/ingame/PlayerInteractions.ts';
 import { actionButtonLabel, gadgetHint } from '../src/ingame/controlHints.ts';
 import { verticalFov } from '../src/ingame/InGameScene.ts';
@@ -34,7 +35,7 @@ function frame(patch: Partial<PlayerInputFrame> = {}): PlayerInputFrame {
 }
 
 function game(): SimState {
-  const state = createSimState(3, 1, 5);
+  const state = createSimState(3, 1, undefined, FULL_PLAN);
   state.status = 'playing';
   state.ghosts = [];
   return state;

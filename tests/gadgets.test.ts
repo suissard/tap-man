@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FULL_PLAN } from './helpers/levels.ts';
 import {
   CRANK_ENERGY_PER_TURN,
   DARK_SECONDS,
@@ -17,6 +18,7 @@ import {
   submitVaultCode,
 } from '../src/sim/gadgets.ts';
 import { applyGadgetCells, getDynamicCells } from '../src/sim/gadgetLayout.ts';
+import { planLevel } from '../src/sim/levelPlan.ts';
 import { generateMaze, gridToWorld, isMazeConnected, isWallAtCell } from '../src/sim/maze.ts';
 import type { GadgetLayout, SimState, Vec2 } from '../src/sim/types.ts';
 import { loadSavedGame, saveGame } from '../src/mobile/hostPersistence.ts';
@@ -34,8 +36,8 @@ import { applyHostSnapshot, buildHostSnapshot, decodeProtocolMessage, encodeProt
 
 const DT = 1 / 60;
 
-function game(level = 5, seed = 3): { state: SimState; layout: GadgetLayout } {
-  const state = createSimState(seed, 1, level);
+function game(seed = 3): { state: SimState; layout: GadgetLayout } {
+  const state = createSimState(seed, 1, undefined, FULL_PLAN);
   state.status = 'playing';
   state.ghosts = [];
   const layout = state.maze.gadgets;
@@ -63,11 +65,11 @@ describe('Placement', () => {
   it('est identique des deux côtés et présent sur presque toutes les graines', () => {
     let complete = 0;
     for (let seed = 0; seed < 300; seed += 1) {
-      const layout = must(generateMaze(seed).gadgets);
-      expect(generateMaze(seed).gadgets).toEqual(layout);
+      const layout = must(generateMaze(seed, FULL_PLAN).gadgets);
+      expect(generateMaze(seed, FULL_PLAN).gadgets).toEqual(layout);
       expect(layout.crank).not.toBeNull();
       expect(layout.breakers).toHaveLength(3);
-      const { pelletCells } = generateMaze(seed);
+      const { pelletCells } = generateMaze(seed, FULL_PLAN);
       expect(new Set(pelletCells.map((c) => `${c.col}:${c.row}`)).size).toBe(36);
       for (const cell of getDynamicCells(layout)) expect(pelletCells).not.toContainEqual(cell);
       if (layout.vault && layout.gate && layout.sliders.length === 3) complete += 1;
@@ -77,7 +79,7 @@ describe('Placement', () => {
 
   it('aucune position des murs coulissants ne coupe le labyrinthe', () => {
     for (let seed = 0; seed < 150; seed += 1) {
-      const maze = generateMaze(seed);
+      const maze = generateMaze(seed, FULL_PLAN);
       const { sliders } = must(maze.gadgets);
       for (let mask = 0; mask < 1 << sliders.length; mask += 1) {
         applyGadgetCells(maze, {
@@ -92,7 +94,7 @@ describe('Placement', () => {
 
   it('les portes fermées n’isolent que leur salle', () => {
     for (let seed = 0; seed < 150; seed += 1) {
-      const maze = createSimState(seed, 1, 5).maze;
+      const maze = createSimState(seed, 1, undefined, FULL_PLAN).maze;
       const { vault, gate } = must(maze.gadgets);
       for (const door of [vault, gate]) {
         if (door) maze.cells[door.room.row * maze.cols + door.room.col] = 1;
@@ -235,9 +237,11 @@ describe('Portes', () => {
     expect(state.gadgets.gateOpen).toBe(true);
   });
 
-  it('le double interrupteur et les murs coulissants attendent leur niveau', () => {
-    const { state } = game(1);
-    expect(state.gadgets).toMatchObject({ gateOpen: true, sliders: [], vaultOpen: false });
+  it('la graine peut se passer du double interrupteur et des murs coulissants', () => {
+    const plan = { ...FULL_PLAN, sliderCount: 0, hasGate: false };
+    const { gadgets, maze } = createSimState(3, 1, undefined, plan);
+    expect(gadgets).toMatchObject({ gateOpen: true, sliders: [], vaultOpen: false });
+    expect(maze.gadgets).toMatchObject({ gate: null, sliders: [] });
   });
 });
 
@@ -273,21 +277,24 @@ describe('Réseau et reprise', () => {
     expect(JSON.stringify(packet)).not.toContain('vaultCode');
     const synced = applyHostSnapshot(packet, state.pellets.length);
     expect(synced.movedPellets).toEqual([[0, pellet.x, pellet.z]]);
-    const client = generateMaze(state.seed);
+    const client = generateMaze(state.seed, FULL_PLAN);
     applyGadgetCells(client, synced.gadgets);
     expect(client.cells).toEqual(state.maze.cells);
   });
 
   it('restaure portes, murs et pastilles déplacées après un rechargement', () => {
-    const { state } = game();
+    // Une vraie graine : la reprise recrée la carte à partir de ce seul nombre.
+    const seed = must(Array.from({ length: 50 }, (_, i) => i).find((s) => planLevel(s).sliderCount === 3 && must(generateMaze(s).gadgets).sliders.length > 0));
+    const state = createSimState(seed);
+    state.status = 'playing';
     slideWall(state, 0);
+    expect(state.gadgets.sliders[0]).toBe(true);
     must(state.pellets[2]).x += 2;
     const data = new Map<string, string>();
     const storage = {
       getItem: (k: string) => data.get(k) ?? null,
       setItem: (k: string, v: string) => void data.set(k, v),
     };
-    state.ghosts = createSimState(state.seed, 1, 5).ghosts;
     saveGame('ABCD', state, storage, 1000);
     const loaded = must(loadSavedGame(storage, 2000)).state;
     expect(loaded.maze.cells).toEqual(state.maze.cells);
@@ -299,7 +306,6 @@ describe('Gestes VR', () => {
   function input(state: SimState, extra: Partial<GadgetInteractionInput>): GadgetInteractionInput {
     return {
       maze: state.maze,
-      level: state.level,
       gadgets: state.gadgets,
       player: state.player,
       ray: null,

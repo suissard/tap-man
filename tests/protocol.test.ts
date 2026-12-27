@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FULL_PLAN } from './helpers/levels.ts';
 import {
   MAX_PROTOCOL_ABS_YAW,
   MAX_PROTOCOL_GHOSTS,
@@ -254,35 +255,35 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
     }
   });
 
-  it('rejette sans lever les paquets hors bornes sémantiques et accepte les snapshots complets (niveau 5)', () => {
+  it('rejette sans lever les paquets hors bornes sémantiques et accepte les snapshots complets', () => {
     const enc = new TextEncoder();
-    const state = createSimState(2026, 1, 5);
-    const level5Snap = buildHostSnapshot(state, 1, false, 1000);
-    // Niveau 5 réel (7 fantômes dans LEVEL_GHOSTS) doit rester accepté.
-    expect(level5Snap.ghosts.length).toBe(7);
-    expect(decodeProtocolMessage(encodeProtocolMessage(level5Snap))).toEqual(level5Snap);
+    const state = createSimState(2026, 1, undefined, FULL_PLAN);
+    const fullSnap = buildHostSnapshot(state, 1, false, 1000);
+    // Un niveau complet (7 fantômes, le maximum de `planLevel`) doit rester accepté.
+    expect(fullSnap.ghosts.length).toBe(7);
+    expect(decodeProtocolMessage(encodeProtocolMessage(fullSnap))).toEqual(fullSnap);
 
     // 10 000 fantômes et MAX_PROTOCOL_GHOSTS + 1 rejetés sans lever.
-    const oneGhost = level5Snap.ghosts[0];
+    const oneGhost = fullSnap.ghosts[0];
     if (!oneGhost) throw new Error('Fantôme manquant');
-    const hugeGhosts = { ...level5Snap, ghosts: Array.from({ length: 10000 }, () => oneGhost) };
+    const hugeGhosts = { ...fullSnap, ghosts: Array.from({ length: 10000 }, () => oneGhost) };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(hugeGhosts)))).toBeNull();
     const tooManyGhosts = {
-      ...level5Snap,
+      ...fullSnap,
       ghosts: Array.from({ length: MAX_PROTOCOL_GHOSTS + 1 }, () => oneGhost),
     };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(tooManyGhosts)))).toBeNull();
 
     // pelletsMask de 1 Mo, trop long ou non hexadécimal rejetés.
-    const hugeMask = { ...level5Snap, pelletsMask: 'f'.repeat(1024 * 1024) };
+    const hugeMask = { ...fullSnap, pelletsMask: 'f'.repeat(1024 * 1024) };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(hugeMask)))).toBeNull();
     const tooLongMask = {
-      ...level5Snap,
+      ...fullSnap,
       pelletsTotal: 36,
       pelletsMask: 'f'.repeat(Math.ceil(36 / 4) + 1),
     };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(tooLongMask)))).toBeNull();
-    const badHexMask = { ...level5Snap, pelletsTotal: 4, pelletsMask: 'z' };
+    const badHexMask = { ...fullSnap, pelletsTotal: 4, pelletsMask: 'z' };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(badHexMask)))).toBeNull();
     // decodePelletsMask borne également la lecture directe.
     expect(decodePelletsMask('f'.repeat(1000), 8)).toHaveLength(8);
@@ -309,7 +310,7 @@ describe('Protocole de synchronisation et tolérance aux pertes', () => {
     ).not.toBeNull();
 
     // movedPellets avec indice hors [0, pelletsTotal) rejeté.
-    const badMoved = { ...level5Snap, movedPellets: [[-1, 2, 2]] };
+    const badMoved = { ...fullSnap, movedPellets: [[-1, 2, 2]] };
     expect(decodeProtocolMessage(enc.encode(JSON.stringify(badMoved)))).toBeNull();
 
     // yaw et seq hors bornes rejetés sur la pose VR.

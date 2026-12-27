@@ -1,3 +1,5 @@
+import { AiHost } from '../ai/AiHost.ts';
+import { AI_SKILL_LABELS, type AiSkillName } from '../ai/skill.ts';
 import { PeerSession } from '../net/peerSession.ts';
 import {
   PROTOCOL_VERSION,
@@ -12,6 +14,7 @@ import {
 } from '../net/protocol.ts';
 import { VrActivityGuard } from '../sessionPolicy.ts';
 import {
+  describeSeed,
   BONUS_LABELS,
   DEFAULT_SEATED_HEIGHT_M,
   DEFAULT_STANDING_HEIGHT,
@@ -22,7 +25,9 @@ import {
   computeJoystickStep,
   createInitialFingerState,
   generateMaze,
+  getLesson,
   isPlayerUnderFinger,
+  loadTuning,
   normalizeAngle,
   normalizeRoomCode,
   stepPlayerMovement,
@@ -33,6 +38,9 @@ import {
   type PlayerState,
   type Vec2,
 } from '../sim/index.ts';
+import { VoiceChat, type VoiceView } from '../voice/VoiceChat.ts';
+import { VoicePanel } from '../voice/VoicePanel.ts';
+import { describeMic } from '../voice/voiceLabels.ts';
 import { CalibrationCountdown, canRecalibrateInGame } from './calibration.ts';
 import {
   formatComfortLabel,
@@ -45,6 +53,7 @@ import {
 import {
   ACTION_LABELS,
   CONTROLS_HINTS,
+  LESSON_CONTROLS,
   actionButtonLabel,
   describeExtras,
   gadgetHint,
@@ -93,10 +102,12 @@ import {
   type InteractionWorld,
 } from './PlayerInteractions.ts';
 import { SpatialAudio, loadAudioEnabled, saveAudioEnabled } from './SpatialAudio.ts';
+import { TutorialCard } from '../ui/TutorialCard.ts';
 import { InGameDom } from './InGameDom.ts';
 import { InGameScene } from './InGameScene.ts';
+import { XrVoiceMenu } from './XrVoiceMenu.ts';
 import { computeFingerAlert, deriveXrHudRenderData } from './xrHudModel.ts';
-import { deriveXrPrompt } from './xrPrompt.ts';
+import { deriveLessonPrompt, deriveXrPrompt } from './xrPrompt.ts';
 
 const HOST_STALE_TIMEOUT_MS = 1600;
 const HOST_STALE_TIMEOUT_DESKTOP_MS = 4000;
@@ -112,6 +123,22 @@ const INCIDENT_HINTS: Readonly<Record<IncidentKind, string>> = {
   lock: 'Écran du mobile verrouillé ! Regardez le ciel et dictez le code',
   dark: 'Panne de lampe ! Le doigt géant éclaire',
 };
+
+/** Avec une IA sur la carte, personne n'attend que le coureur dicte le code. */
+const SOLO_LOCK_HINT = 'Écran de l’IA verrouillé ! Elle déchiffre le code écrit dans le ciel';
+const SOLO_KEYPAD_HINT = 'Porte verrouillée : restez devant, l’IA lit le code avec vous';
+/** Délai (s) avant que la gâchette relance la partie : elle servait à tirer l'instant d'avant. */
+const SOLO_REPLAY_DELAY_SECONDS = 1.5;
+
+/** Partie sans partenaire : une IA tient la carte. */
+export interface SoloOptions {
+  skill: AiSkillName;
+  level: number;
+  /** Carte imposée, ou `null` pour une carte du niveau. */
+  seed: number | null;
+  /** Commence par le tutoriel. */
+  tutorial?: boolean;
+}
 
 const INCIDENT_END_TEXTS: Readonly<Record<IncidentKind, string>> = {
   blackout: 'Courant rétabli',
@@ -161,9 +188,17 @@ export class InGameApp {
   private readonly sceneView: InGameScene;
   private readonly input: PlayerInput;
   private readonly audio: SpatialAudio;
+  private readonly voice: VoiceChat;
+  private readonly voicePanel: VoicePanel;
+  private readonly xrVoiceMenu: XrVoiceMenu;
+  private wasTalkHeld = false;
   private readonly snapSeqGuard = new SequenceGuard();
 
-  private session: PeerSession | null = null;
+  private session: Pick<PeerSession, 'connect' | 'leave' | 'sendReliable' | 'sendRealtime'> | null =
+    null;
+  private readonly solo: SoloOptions | null;
+  private aiHost: AiHost | null = null;
+  private secondsSinceGameOver = 0;
   private activeXrSession: XRSession | null = null;
   private activeReferenceSpace: XRReferenceSpace | null = null;
   private backgroundKeepaliveId: number | null = null;
@@ -204,6 +239,9 @@ export class InGameApp {
   private wasPlaying = false;
   private prevYaw: number | null = null;
   private toast: { text: string; remaining: number } | null = null;
+  private readonly tutorialCard: TutorialCard;
+  /** Temps passé sur l'étape du tutoriel, pour rythmer les rappels dans le casque. */
+  private lessonAge = 0;
   private hapticCooldown = 0;
   private readonly interactions = new PlayerInteractions();
   private gadgetFocus: ActionResult['focus'] = null;
@@ -212,6 +250,7 @@ export class InGameApp {
 
   private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
   private readonly onWindowBlurBound = () => {
+    this.stopTalking();
     const reason = this.activityGuard.onWindowBlur();
     if (reason) this.notifyVrInactive(reason);
   };
@@ -224,6 +263,7 @@ export class InGameApp {
   };
   private readonly onXrVisibilityChangeBound = () => {
     if (!this.activeXrSession) return;
+    if (this.activeXrSession.visibilityState === 'hidden') this.stopTalking();
     const reason = this.activityGuard.onXrVisibilityChange(this.activeXrSession.visibilityState);
     if (reason) this.notifyVrInactive(reason);
   };
@@ -234,12 +274,20 @@ export class InGameApp {
     if (this.xrSupported) this.dom.enterVrBtnEl.classList.remove('hidden');
     this.detachXrSessionListeners();
     this.calibration = null;
+    this.xrVoiceMenu.close();
+    this.stopTalking();
     this.roomScale = resetRoomScaleReference(this.roomScale);
     const reason = this.activityGuard.onXrSessionEnd();
     if (reason) this.notifyVrInactive(reason);
   };
 
-  constructor(root: HTMLElement, prefilledCode = '', desktopSession = false) {
+  constructor(
+    root: HTMLElement,
+    prefilledCode = '',
+    desktopSession = false,
+    solo: SoloOptions | null = null,
+  ) {
+    this.solo = solo;
     this.desktopSession = desktopSession;
     this.activityGuard = new VrActivityGuard(desktopSession);
     const storage = safeGetLocalStorage();
@@ -252,11 +300,17 @@ export class InGameApp {
     this.dom = new InGameDom(root, {
       desktopSession,
       prefilledCode,
+      solo: solo !== null,
       comfortLabel: formatComfortLabel(this.comfortLevel),
       audioLabel: formatAudioLabel(this.audio.isEnabled()),
       seatedLabel: formatSeatedLabel(this.seatedMode),
       handsLabel: formatHandsLabel(this.handsVisible),
       handLocoLabel: formatHandLocoLabel(this.handLocomotionEnabled),
+    });
+    this.tutorialCard = new TutorialCard(this.dom.tutorialEl, {
+      role: 'runner',
+      // À deux, c'est la carte qui passe une étape.
+      onSkip: solo ? () => this.aiHost?.skipLesson() : undefined,
     });
     this.sceneView = new InGameScene(this.dom.canvasHostEl);
     this.sceneView.setHandsVisible?.(this.handsVisible);
@@ -264,6 +318,27 @@ export class InGameApp {
     this.input.setHandLocomotionEnabled(this.handLocomotionEnabled);
 
     const { dom } = this;
+    this.voice = new VoiceChat({ storage, onChange: (view) => this.renderVoice(view) });
+    this.audio.setVolume(this.voice.getView().settings.gameVolume);
+    this.voicePanel = new VoicePanel({
+      overlayEl: dom.voiceOverlayEl,
+      voice: this.voice,
+      partnerLabel: 'du mobile',
+      talkHint: 'Maintenir T, le bouton tactile, le bouton X, ou une main devant la bouche en VR.',
+      onGameVolume: (volume) => this.setGameVolume(volume),
+      hasPartner: () => solo === null,
+    });
+    this.xrVoiceMenu = new XrVoiceMenu(
+      this.voice,
+      (volume) => this.setGameVolume(volume),
+      solo !== null,
+    );
+    dom.voiceBtnEl.addEventListener('click', () => this.voicePanel.open());
+    for (const button of dom.micBtnEls) {
+      button.addEventListener('click', () => {
+        void this.voice.setMicOn(!this.voice.getView().settings.micOn);
+      });
+    }
     // Les navigateurs n'autorisent le son qu'après un geste de l'utilisateur.
     dom.shellEl.addEventListener(
       'pointerdown',
@@ -295,6 +370,7 @@ export class InGameApp {
     });
     dom.readyScreenBtnEl.addEventListener('click', () => this.startOnScreen());
     dom.retryBtnEl.addEventListener('click', () => this.connectWithCode());
+    dom.nextRoundBtnEl?.addEventListener('click', () => this.aiHost?.nextRound());
 
     document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
     window.addEventListener('blur', this.onWindowBlurBound);
@@ -308,7 +384,9 @@ export class InGameApp {
     this.lastFrameMs = performance.now();
     this.sceneView.renderer.setAnimationLoop((nowMs, xrFrame) => this.frame(nowMs, xrFrame));
 
-    if (normalizeRoomCode(prefilledCode).length === 4) {
+    if (solo) {
+      this.connectToAi(solo);
+    } else if (normalizeRoomCode(prefilledCode).length === 4) {
       this.connectWithCode();
     }
   }
@@ -323,6 +401,8 @@ export class InGameApp {
     this.session?.leave();
     this.input.dispose();
     this.audio.dispose();
+    this.voicePanel.destroy();
+    this.voice.dispose();
     this.sceneView.dispose();
   }
 
@@ -388,6 +468,7 @@ export class InGameApp {
   }
 
   private handleDocumentVisibilityChange(): void {
+    if (document.hidden) this.stopTalking();
     const transition = this.activityGuard.onDocumentVisibilityChange(document.hidden);
     if (transition.needsBackgroundKeepalive) {
       this.startBackgroundKeepalive();
@@ -424,6 +505,39 @@ export class InGameApp {
     );
   }
 
+  /** Joue seul : l'IA héberge la partie dans cet onglet, sans réseau. */
+  private connectToAi(solo: SoloOptions): void {
+    const host = new AiHost(
+      { ...solo, tuning: loadTuning() },
+      {
+        onPeerConnected: () => this.greetHost(),
+        onRealtimeMessage: (msg) => {
+          if (msg.t === 's') this.handleSnapshot(msg);
+        },
+        onReliableMessage: (msg) => this.handleReliableMessage(msg),
+      },
+    );
+    this.aiHost = host;
+    this.session = host;
+    this.networkLabel = `Main IA · ${AI_SKILL_LABELS[solo.skill]}`;
+    this.dom.showPartner(this.networkLabel);
+    host.connect();
+  }
+
+  private greetHost(): void {
+    this.hudState = applyPeerConnected(this.hudState);
+    this.snapSeqGuard.reset();
+    this.lastSnapshotAtMs = performance.now();
+    this.dom.hideBanner();
+    this.session?.sendReliable({
+      v: PROTOCOL_VERSION,
+      t: 'hello',
+      role: this.activeXrSession ? 'vr' : 'sim',
+      code: this.connectedCode,
+    });
+    this.updateHud();
+  }
+
   private connectWithCode(): void {
     const { dom } = this;
     const code = normalizeRoomCode(dom.codeInputEl.value);
@@ -433,6 +547,7 @@ export class InGameApp {
     }
 
     this.session?.leave();
+    this.voice.onPartnerDisconnected();
     this.connectedCode = code;
     dom.joinBtnEl.disabled = true;
     dom.setJoinStatus(`Connexion à la salle ${code}…`);
@@ -442,19 +557,12 @@ export class InGameApp {
         this.networkLabel = dom.updateNetwork(diag);
       },
       onPeerConnected: () => {
-        this.hudState = applyPeerConnected(this.hudState);
-        this.snapSeqGuard.reset();
-        this.lastSnapshotAtMs = performance.now();
-        dom.hideBanner();
-        session.sendReliable({
-          v: PROTOCOL_VERSION,
-          t: 'hello',
-          role: this.activeXrSession ? 'vr' : 'sim',
-          code: this.connectedCode,
-        });
-        this.updateHud();
+        this.greetHost();
+        this.voice.onPartnerConnected(session);
       },
+      onVoiceStream: (stream) => this.voice.onPartnerStream(stream),
       onPeerDisconnected: () => {
+        this.voice.onPartnerDisconnected();
         this.hudState = applyPeerDisconnected(this.hudState);
         dom.showBanner('Connexion perdue avec l’hôte mobile — partie mise en pause.', true);
         this.updateHud();
@@ -501,6 +609,7 @@ export class InGameApp {
     applyGadgetCells(this.maze, snapshot.gadgets);
     this.announceExtras(previousExtras, snapshot.extras);
     this.announceGadgets(previous, snapshot);
+    this.announceLesson(previous, snapshot);
     if (snapshot.exitUnlocked && !wasUnlocked) this.audio.play('exit');
 
     if (this.player) {
@@ -591,9 +700,15 @@ export class InGameApp {
           this.dom.hideBanner();
         }
         break;
+      case 'voice':
+        this.voice.onPartnerState(msg);
+        break;
       case 'gameover_evt':
         this.hudState = applyGameOverEvent(this.hudState, msg);
         this.audio.play(msg.status);
+        this.secondsSinceGameOver = 0;
+        // Le bouton de relance doit être cliquable.
+        if (this.solo) document.exitPointerLock?.();
         if (this.player && this.hudState.snapshot) {
           this.player.lives = this.hudState.snapshot.lives;
         }
@@ -634,6 +749,8 @@ export class InGameApp {
     this.viewPos = { x: this.player.x, z: this.player.z };
     this.poseEpoch = applied.poseEpoch;
     this.corridorYaw = computeInitialCorridorYaw(maze);
+    // Une première partie ne doit pas s'ouvrir face à un mur.
+    if (applied.tutorial?.step === 0) this.input.setYaw(this.corridorYaw);
     this.roomScale = resetRoomScaleReference(this.roomScale);
     this.finger = { ...applied.finger };
     this.hudState = applyAuthoritativeWelcome(this.hudState, roundId, applied);
@@ -789,6 +906,10 @@ export class InGameApp {
   /** Démarre ou reprend la partie si elle attend le joueur VR. */
   private confirmStart(): void {
     const status = this.hudState.snapshot?.status;
+    if (status === 'victory' || status === 'defeat') {
+      if (this.secondsSinceGameOver >= SOLO_REPLAY_DELAY_SECONDS) this.aiHost?.nextRound();
+      return;
+    }
     if (status !== 'waiting' && status !== 'ready') return;
     const frame = this.lastInput;
     // La consigne affichée demande de se tenir droit : on en profite pour mesurer.
@@ -839,7 +960,10 @@ export class InGameApp {
     if (action.useItem) this.useHeldItem();
     if (action.focus !== this.gadgetFocus && this.isPlaying()) {
       this.gadgetFocus = action.focus;
-      if (action.focus) this.showToast(gadgetHint(action.focus, this.input.scheme));
+      if (action.focus) {
+        const soloKeypad = this.solo !== null && action.focus === 'keypad';
+        this.showToast(soloKeypad ? SOLO_KEYPAD_HINT : gadgetHint(action.focus, this.input.scheme));
+      }
     }
   }
 
@@ -849,7 +973,8 @@ export class InGameApp {
     const is = now.gadgets;
     if (is.incident && is.incident !== was.incident) {
       this.audio.play('power_down');
-      this.showToast(INCIDENT_HINTS[is.incident], INCIDENT_TOAST_SECONDS);
+      const hint = this.solo && is.incident === 'lock' ? SOLO_LOCK_HINT : INCIDENT_HINTS[is.incident];
+      this.showToast(hint, INCIDENT_TOAST_SECONDS);
     } else if (was.incident && !is.incident) {
       this.audio.play('power_up');
       this.showToast(INCIDENT_END_TEXTS[was.incident]);
@@ -868,6 +993,20 @@ export class InGameApp {
       const old = before.ghosts.find((g) => g.id === ghost.id);
       if (ghost.mood === 'gone' && old && old.mood !== 'gone') this.audio.play('pop');
     }
+  }
+
+  private announceLesson(before: ClientSyncedState | null, now: ClientSyncedState): void {
+    const was = before?.tutorial;
+    const is = now.tutorial;
+    if (!is) return;
+    if (is.step !== was?.step) this.lessonAge = 0;
+    if (is.done && !was?.done) this.audio.play('bonus');
+  }
+
+  /** Commande du coureur utile à l'étape, sur l'appareil qu'il utilise. */
+  private getLessonControl(): string {
+    const control = getLesson(this.hudState.snapshot ?? {})?.control;
+    return control ? LESSON_CONTROLS[this.input.scheme][control] : '';
   }
 
   /** Vise en continu (mire) et tire : l'effet est immédiat ici, l'hôte arbitre le résultat. */
@@ -909,6 +1048,64 @@ export class InGameApp {
     this.dom.audioBtnEl.textContent = formatAudioLabel(enabled);
   }
 
+  /* ---------------------------------------------------------------- Voix */
+
+  private renderVoice(view: VoiceView): void {
+    this.dom.updateVoice(view);
+    this.voicePanel.update(view);
+    this.sceneView.setGiantTalking?.(view.partnerTalking);
+    // Le casque ne montre pas les messages du panneau HTML.
+    const failed = view.micStatus === 'denied' || view.micStatus === 'unavailable';
+    if (failed && this.activeXrSession) {
+      this.showToast(`${describeMic(view)} : réglez-le hors de la VR`);
+    }
+  }
+
+  /** Remonter le volume rétablit aussi un son coupé. */
+  private setGameVolume(volume: number): void {
+    this.audio.setVolume(volume);
+    if (volume > 0 && !this.audio.isEnabled()) this.toggleAudio();
+  }
+
+  private stopTalking(): void {
+    this.wasTalkHeld = false;
+    this.voice.releaseAll();
+  }
+
+  /** Applique les commandes de voix ; le menu du casque emprunte le stick de déplacement. */
+  private handleVoiceInput(input: PlayerInputFrame): PlayerInputFrame {
+    const { xrVoiceMenu } = this;
+    if (!this.solo) {
+      const held = input.talkHeld ?? false;
+      if (held && !this.wasTalkHeld) this.voice.press();
+      else if (!held && this.wasTalkHeld) this.voice.release();
+      this.wasTalkHeld = held;
+      this.voice.setNearMouth(input.handNearMouth ?? false);
+    }
+    if (input.voiceMenuPressed) {
+      if (input.xrActive) {
+        xrVoiceMenu.toggle();
+      } else {
+        document.exitPointerLock?.();
+        this.voicePanel.toggle();
+      }
+    }
+    if (!input.xrActive || !xrVoiceMenu.isOpen()) return input;
+    xrVoiceMenu.steer(input.moveRight, input.moveForward);
+    return { ...input, moveForward: 0, moveRight: 0 };
+  }
+
+  /** Dans le HUD du casque, l'état de la voix remplace le ping dès que le micro sert. */
+  private getHudVoiceLabel(): string | null {
+    const view = this.voice.getView();
+    if (!view.partnerConnected) return null;
+    if (view.partnerTalking) return 'Mobile parle';
+    if (view.talking) return 'Vous parlez';
+    if (view.micStatus !== 'open') return null;
+    if (!view.settings.micOn) return 'Micro coupé';
+    return view.settings.pushToTalk ? 'X : parler' : 'Micro ouvert';
+  }
+
   private showToast(text: string, seconds = TOAST_SECONDS): void {
     this.toast = { text, remaining: seconds };
   }
@@ -921,18 +1118,20 @@ export class InGameApp {
     this.lastFrameMs = safeNowMs;
 
     this.damageFlashRemaining = Math.max(0, this.damageFlashRemaining - dt);
+    this.secondsSinceGameOver += dt;
     if (this.toast) {
       this.toast.remaining -= dt;
       if (this.toast.remaining <= 0) this.toast = null;
     }
 
     this.sceneView.refreshXrCamera();
-    const input = this.input.sample(
+    const sampled = this.input.sample(
       dt,
       this.player?.standingHeight ?? this.calibratedHeight ?? DEFAULT_STANDING_HEIGHT,
       xrFrame,
       this.roomScale.rigYawOffset,
     );
+    const input = this.handleVoiceInput(sampled);
     this.lastInput = input;
     // La gâchette qui valide le calibrage ne doit ni tirer ni utiliser l'objet tenu.
     const calibrating = this.calibration !== null && input.xrActive;
@@ -1157,13 +1356,17 @@ export class InGameApp {
     const crouching = this.player?.crouching ?? false;
     this.sceneView.updateStatusTint(crouching, this.damageFlashRemaining, input.xrActive, nowMs);
 
+    const tutorial = this.hudState.snapshot?.tutorial;
+    if (this.isPlaying()) this.lessonAge += dt;
+    this.tutorialCard.update((this.isPlaying() && tutorial) || null, this.getLessonControl());
+
     if (input.xrActive || this.hud3dPreview) {
       const view = deriveVrHudView(this.hudState);
       this.sceneView.updateXrHud(
         deriveXrHudRenderData(view, {
           hostPaused: this.hostPaused,
           crouching,
-          networkLabel: this.networkLabel,
+          networkLabel: this.getHudVoiceLabel() ?? this.networkLabel,
           comfortLevelLabel: formatComfortLabel(this.comfortLevel),
           fingerAlert: this.player
             ? computeFingerAlert(
@@ -1178,13 +1381,20 @@ export class InGameApp {
       );
       this.sceneView.updateXrHudPose(dt);
       this.sceneView.updateXrPrompt(
-        deriveXrPrompt({
+        this.xrVoiceMenu.getPrompt() ?? deriveXrPrompt({
           view,
+          mapLabel: this.getMapLabel(),
           connected: this.hudState.connected,
           hostPaused: this.hostPaused,
           hostStale: this.hostStale,
           calibrationRemaining: this.calibration?.remaining ?? null,
           seated: this.seatedMode,
+          solo: this.solo !== null,
+          lesson:
+            tutorial && this.isPlaying()
+              ? deriveLessonPrompt(tutorial.step, tutorial.done, this.lessonAge, this.getLessonControl())
+              : null,
+          tutorial: !!tutorial,
           toast: this.toast?.text ?? null,
         }),
         dt,
@@ -1195,6 +1405,11 @@ export class InGameApp {
     this.updateHud();
   }
 
+  private getMapLabel(): string | null {
+    if (this.hudState.snapshot?.tutorial) return null;
+    return this.maze && describeSeed(this.maze.seed);
+  }
+
   private updateHud(): void {
     const extras = this.hudState.snapshot?.extras;
     const incident = this.hudState.snapshot?.gadgets.incident;
@@ -1203,6 +1418,8 @@ export class InGameApp {
       .join(' · ');
     this.dom.updateHud({
       view: deriveVrHudView(this.hudState),
+      mapLabel: this.getMapLabel(),
+      tutorial: !!this.hudState.snapshot?.tutorial,
       hostPaused: this.hostPaused,
       xrSupported: this.xrSupported,
       crouching: this.player ? this.player.crouching : null,

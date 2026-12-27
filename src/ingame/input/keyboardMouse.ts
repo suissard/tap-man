@@ -13,6 +13,7 @@ type Command = keyof Pick<
   | 'recenterPressed'
   | 'toggleHud3dPressed'
   | 'toggleSeatedPressed'
+  | 'voiceMenuPressed'
 >;
 
 /** Commandes ponctuelles du clavier (`event.code` : indépendant de la disposition). */
@@ -25,13 +26,15 @@ const KEY_COMMANDS: Readonly<Record<string, Command>> = {
   KeyR: 'recenterPressed',
   KeyH: 'toggleHud3dPressed',
   KeyM: 'toggleSeatedPressed',
+  KeyP: 'voiceMenuPressed',
 };
 
 /**
  * Clavier et souris :
  * - `WASD` / `ZQSD` pour se déplacer, flèches en secours (←/→ pivotent) ;
  * - souris pour regarder (capturée au premier clic, ou glisser-cliquer si la capture est refusée) ;
- * - clic gauche (souris capturée) ou `F` pour tirer, clic droit ou `E` pour l'action.
+ * - clic gauche (souris capturée) ou `F` pour tirer, clic droit ou `E` pour l'action ;
+ * - `T` pour parler, `P` pour les réglages « Son et voix ».
  */
 export class KeyboardMouseDevice implements ScreenDevice {
   private readonly targetEl: HTMLElement;
@@ -83,6 +86,7 @@ export class KeyboardMouseDevice implements ScreenDevice {
     controls.pitchDelta = this.pitchDelta;
     controls.actionPressed = this.actionQueued;
     controls.actionHeld = this.rightButtonDown || keys.has('KeyE');
+    controls.talkHeld = keys.has('KeyT');
     for (const command of this.queued) controls[command] = true;
 
     this.yawDelta = 0;

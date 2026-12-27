@@ -20,6 +20,9 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md`](docs/comptes-rendus/2026-12-23-fantomes-mecanismes.md)
 - [`docs/comptes-rendus/2026-12-26-design-mobile.md`](docs/comptes-rendus/2026-12-26-design-mobile.md)
 - [`docs/comptes-rendus/2026-12-26-vue-en-jeu.md`](docs/comptes-rendus/2026-12-26-vue-en-jeu.md)
+- [`docs/comptes-rendus/2026-12-27-ia-joueuse.md`](docs/comptes-rendus/2026-12-27-ia-joueuse.md)
+- [`docs/comptes-rendus/2026-12-27-chat-vocal.md`](docs/comptes-rendus/2026-12-27-chat-vocal.md)
+- [`docs/comptes-rendus/2026-12-27-tutoriel.md`](docs/comptes-rendus/2026-12-27-tutoriel.md)
 
 ## État
 
@@ -33,7 +36,8 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Pastilles** synchronisées + déblocage de la sortie après collecte complète.
 - **Jauge d'énergie mobile** (consommation au maintien, recharge par pastille + recharge très lente au repos, surchauffe de `4 s`).
 - **Vies** (`3` vies, invincibilité `2 s` et recul au contact d'un fantôme).
-- **Cinq niveaux** (« Niveau suivant » après une victoire ; `?level=N` côté mobile pour commencer directement au niveau N) et **dix fantômes** :
+- **Niveaux procéduraux** : un seul nombre, la **graine**, décide de tout le niveau (taille, murs, pastilles, fantômes, mécanismes, pannes). **Cinq paliers de difficulté**, mesurés par l'IA : « Niveau suivant » pioche dans les graines du palier d'après. Les murs coulissants et le double interrupteur n'apparaissent qu'à partir du niveau 2. Le salon permet de choisir un niveau ou un numéro de carte, affiché aussi au coureur.
+- **Dix fantômes** :
   - **Traqueur** (plus court chemin, bloqué par le doigt), **Timide** (rapide hors du regard ; observé, il recule doucement), **Rampant** (au ras du sol, rapide en ligne droite), **Électrique** (le toucher coupe le tactile `3 s`), **Spectre** (invisible sur la carte) ;
   - **Gonflé** (éclate sous le doigt, revient `3 s` plus tard, plus rapide), **Aveugle** (chasse au bruit), **Mime** (a l'air d'une pastille sur la carte), **Voleur** (lance les pastilles ailleurs), **Jumeaux** (reliés par un fil).
 - **Mécanismes à deux** : manivelle (recharge le doigt), porte à code, double interrupteur (levier VR + dalle mobile), murs coulissants.
@@ -45,9 +49,12 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Audio spatialisé** synthétisé (aucun fichier son) et vibrations des manettes.
 - **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
 - **Habillage mobile** : fantômes vectoriels animés, séries de pastilles, éclats, sons et vibrations de récompense, étoiles de fin de niveau (animations réduites si le système le demande).
+- **Tutoriel à deux** : douze étapes courtes pour découvrir chaque façon de s'entraider, à deux ou avec une IA, sans pouvoir perdre.
+- **Partenaire IA** (Débutant, Normal, Expert) pour l'un ou l'autre rôle, sans réseau, et **test de cartes en masse** par la même IA (`npm run maps`).
+- **Chat vocal** entre les deux joueurs, sans serveur, avec micro ouvert ou push-to-talk, et volumes de la voix et du jeu réglables par chacun (panneau « Son et voix »).
 - **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
 
-Non implémenté : malus (encre, glu, brouillage) et chat vocal.
+Non implémenté : malus (encre, glu, brouillage).
 
 ## Prérequis et commandes
 
@@ -60,7 +67,62 @@ npm run lint     # Vérifier le code avec ESLint (règles strictes + interdictio
 npm test         # Exécuter la suite Vitest (unitaires et intégration hôte ↔ client)
 npm run build    # Vérifier les types (tsc --noEmit) et générer le build 100 % statique dans dist/
 npm run preview  # Prévisualiser le build statique dist/
+npm run maps     # Faire jouer des centaines de cartes par l'IA et mesurer leur difficulté
+npm run maps:catalog  # Refaire le catalogue des graines classées (environ 6 minutes)
 ```
+
+## Apprendre à jouer à deux : le tutoriel
+
+- Depuis l'accueil, carte **« Tutoriel à deux »** : créer la partie à deux, ou jouer un des deux rôles avec une IA. Le salon du mobile propose aussi **« Première partie ? Tutoriel à deux »**. Paramètre d'URL : `tuto=1`.
+- Chaque étape montre une interaction. Chacun lit **sa** consigne et **celle de son partenaire** ; elle se valide en la faisant à deux.
+- Les étapes : chemin de lumière, doigt géant, pastilles, éclair puis doigt, manivelle, porte à code, double interrupteur, murs coulissants, panne de courant, écran verrouillé, panne de lampe, sortie.
+- Les vies se rechargent et le fantôme n'est là que quand l'étape en a besoin. **« Passer »** saute une étape : à deux, c'est la carte qui décide.
+
+## Jouer seul avec une IA
+
+- Depuis l'accueil, carte **« Jouer sans partenaire »** : choisir le niveau de l'IA, puis son propre rôle. Le salon du mobile propose aussi **« Jouer avec une IA »** quand personne ne rejoint.
+- **Tenir la carte** : l'IA court. Une bulle affiche ce qu'elle dirait à voix haute (code lu dans le ciel ou sur la porte, levier tenu…).
+- **Entrer dans le labyrinthe** : l'IA tient la carte. Elle écrase les fantômes, trace des chemins de lumière, saisit le code si l'on reste devant la porte dorée et appuie sur la dalle si l'on tient le levier.
+
+| Paramètre | Effet |
+| :--- | :--- |
+| `ai=novice\|normal\|expert` | Partenaire IA, avec `mode=mobile` ou `mode=play` |
+| `level=N` | Niveau de départ, de 1 à 5 : une carte du catalogue est tirée (`mode=play` : seulement avec une IA) |
+| `seed=N` | Carte imposée, rejouée jusqu'à la victoire ; elle l'emporte sur `level` (`mode=play` : seulement avec une IA) |
+
+## Mesurer la difficulté des cartes
+
+`npm run maps` fait jouer deux IA sans affichage, avec la simulation du vrai jeu, sur plusieurs cœurs (environ 1 500 parties, soit 63 h de jeu, en 47 s sur 16 cœurs). Les options suivent `--` :
+
+```bash
+npm run maps -- --maps 100 --runs 5             # Graines 1 à 100, 5 parties chacune
+```
+
+```bash
+npm run maps -- --seeds 12,35 --skill novice     # Des graines précises
+```
+
+```bash
+npm run maps -- --levels 4-5                     # Les graines du catalogue des niveaux 4 et 5
+```
+
+```bash
+npm run maps -- --help
+```
+
+- Le rapport donne les statistiques par niveau, les cartes les plus dures et les plus faciles, et les parties non terminées. `--csv` et `--json` exportent tout.
+- **Difficulté** : de 0 (toujours gagné sans perdre de vie) à 100 (perdu sans rien ramasser).
+- Pour jouer une carte du rapport : `?mode=mobile&ai=normal&seed=GRAINE`.
+- Les chiffres servent à **comparer** des cartes ou des réglages (`--tuning`) entre eux : l'IA n'est pas calibrée sur de vrais joueurs.
+
+### Catalogue des graines
+
+`src/sim/seedCatalog.ts` associe chaque graine mesurée à sa difficulté. Il est généré par `npm run maps:catalog`, à relancer :
+
+- **après tout changement du générateur** (`levelPlan.ts`, `maze.ts`, `gadgetLayout.ts`) : un test échoue tant que ce n'est pas fait ;
+- **après un changement des fantômes, des réglages par défaut ou de l'IA** : aucun test ne peut le signaler.
+
+La difficulté d'une graine absente du catalogue est estimée d'après sa composition ; le jeu l'indique.
 
 ## Tester sans casque VR (deux onglets sur un seul écran)
 
@@ -112,11 +174,22 @@ La même adresse `?mode=play` sert à tous les appareils ; les commandes affich�
 | Tirer | Gâchette | **Clic gauche** (ou `F`) | Bouton **Tir** |
 | Action : objet tenu, ou mécanisme regardé (maintenir) | Grip | **Clic droit** (ou `E`) | Bouton **Action**, qui affiche ce qu'il fera |
 | S'accroupir | S'accroupir | `C` | Bouton **S'accroupir** |
+| Parler | **X** (manette gauche), ou une main devant la bouche en push-to-talk | `T` | Bouton **micro** |
+| Réglages « Son et voix » | Clic du stick gauche, puis stick : haut/bas choisir, gauche/droite régler | `P` | Bouton **Son et voix** |
 
 - Le premier clic dans la scène capture la souris ; `Échap` la libère.
 - Autres touches : `K` recalibrer, `R` recentrer, `M` mode assis, `V` confort, `N` son, `H` aperçu du HUD 3D.
 - Les anciens liens `?mode=vr` et `?mode=sim` ouvrent cette même vue.
 - **Côté mobile (onglet 1)** : maintenir appuyé (souris ou tactile) sur la carte 2D pour faire descendre le doigt géant ; glisser aussitôt trace un chemin de lumière ; glisser un mur violet le déplace.
+
+### Chat vocal
+
+- **Le micro est coupé au départ.** Le premier appui sur « parler » le demande au navigateur ; le choix est ensuite retenu sur l'appareil.
+- **Micro ouvert** (par défaut) : la commande « parler » coupe ou rouvre le micro. **Push-to-talk** : on ne parle que pendant l'appui.
+- **Côté mobile** : grand bouton sous la carte (ou touche `T`), et icône « Son et voix » à côté. Il reste accessible pendant la saisie du code de la porte.
+- **À mains nues ou avec une seule manette**, le menu n'est pas accessible dans le casque : régler le son sur la page avant d'entrer en VR.
+- **Deux onglets sur la même machine** : mettre un casque audio, sinon le micro reprend le son des haut-parleurs.
+- Avec une IA, seul le volume du jeu est proposé.
 
 ## Tester sur deux appareils réels (smartphone + casque Meta Quest — référence)
 
@@ -132,7 +205,7 @@ WebXR et l'API Screen Wake Lock exigent un contexte sécurisé (**HTTPS**).
    *(En test local, un tunnel HTTPS pointant vers `npm run preview` fonctionne aussi.)*
 3. Sur le **smartphone**, ouvrir `https://<votre-url>/?mode=mobile` *(sans `?desktop=1`)* et noter le code à 4 caractères.
 4. Sur **Meta Quest Browser**, ouvrir `https://<votre-url>/?mode=play` *(sans `?desktop=1`)*, saisir le code, puis cliquer sur **« Entrer en VR »**.
-5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu ou saisit un mécanisme à portée de main (tourner la manivelle, relever le disjoncteur, tenir le levier), **A/X** change le confort, **B/Y** recalibre la taille et le **clic du joystick** recentre la vue. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
+5. Se tenir droit et appuyer sur la **gâchette** pour valider la taille de référence debout (sinon mesurée après 3 s). En jeu, la **gâchette** tire au laser, le **grip** utilise l'objet tenu ou saisit un mécanisme à portée de main (tourner la manivelle, relever le disjoncteur, tenir le levier), **A** change le confort, **B/Y** recalibre la taille, le **clic du joystick droit** recentre la vue, **X** sert à parler et le **clic du joystick gauche** ouvre « Son et voix ». Avec une seule manette, son bouton A/X et son joystick gardent le confort et le recentrage. Le fusil est dans la main droite ; appuyer sur l'autre gâchette le change de main. Le mode assis se choisit avant d'entrer en VR.
 6. Vérifications attendues :
    - Vérifier qu'**aucun bandeau « Session de bureau »** n'apparaît.
    - Verrouiller brièvement l'écran du smartphone ⇒ la partie se met bien en pause sur les deux appareils.

@@ -106,7 +106,7 @@ Propriétés garanties par les tests :
 
 ### Accès dans le casque et persistance
 
-- **Dans le casque :** front montant sur les boutons `A/X` (`buttons[4]`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
+- **Dans le casque :** front montant sur le bouton `A` (`buttons[4]` ; avec une seule manette, son bouton `A/X`) fait cycler `Désactivé → Faible → Moyen → Fort → Désactivé`.
 - **Hors casque / simulateur bureau (`?mode=play`) :** touche `V` (confort), bouton `#btn-comfort` dans la barre `.vr-hud`, et touche `H` pour prévisualiser le panneau HUD 3D dans la scène.
 - **Suivi des mains et représentation 3D (`src/ingame/XrHands.ts`, `src/ingame/handTracking.ts`) :**
   - Les modèles de mains (`XRHandModelFactory` sur `handSpace`, et main générique low-poly 72 triangles sur `gripSpace` pour les manettes) conservent `renderOrder: 0` et `depthTest: true` : ils ne masquent donc jamais `XrHudOverlay` (`1000`, `depthTest: false`) ni `XrPromptPanel` (`1001`, `depthTest: false`).

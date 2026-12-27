@@ -60,7 +60,7 @@ function makeShyState(maze: MazeData): SimState {
     pellets: [],
     exitUnlocked: false,
     extras: createExtrasState(),
-    gadgets: createGadgetsState(maze, 1),
+    gadgets: createGadgetsState(maze),
   };
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { planWith } from './helpers/levels.ts';
 import { createSimState } from '../src/sim/engine.ts';
 import { stepGhosts } from '../src/sim/ghosts.ts';
 import { generateMaze, gridToWorld, isWallAtCell, isWallAtWorld } from '../src/sim/maze.ts';
@@ -43,7 +44,7 @@ describe('Pathfinding du Traqueur', () => {
   });
 
   it('fait progresser Le Traqueur vers le joueur sans jamais traverser un mur', () => {
-    const state = createSimState(777);
+    const state = createSimState(777, 1, undefined, planWith(['stalker', 'shy']));
     // Neutralise le Timide pour isoler le Traqueur.
     state.ghosts = state.ghosts.filter((g) => g.kind === 'stalker');
     const stalker = state.ghosts[0];

@@ -57,6 +57,12 @@ export interface PlayerInputFrame {
   calibratePressed: boolean;
   /** Touche N (clavier) : active ou coupe le son. */
   toggleAudioPressed?: boolean;
+  /** Commande « parler » maintenue (touche T, bouton X de la manette gauche, bouton tactile). */
+  talkHeld?: boolean;
+  /** VR : une main est portée devant la bouche, comme un talkie-walkie. */
+  handNearMouth?: boolean;
+  /** Front montant : ouvre ou ferme les réglages « Son et voix ». */
+  voiceMenuPressed?: boolean;
   /** Front montant du geste de changement de réglage de confort anti-cinétose. */
   comfortCyclePressed: boolean;
   /** Front montant de la commande de recentrage (clic stick en XR, touche `R` au clavier). */

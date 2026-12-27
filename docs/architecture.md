@@ -8,12 +8,15 @@ L'application est **100 % statique** (aucun backend dédié) et repose sur une s
 src/
 ├── sim/        # Cœur de simulation pur, déterministe (ZÉRO Three.js, ZÉRO DOM, ZÉRO Math.random)
 ├── net/        # Protocole binaire/JSON typé + session P2P WebRTC double canal (Trystero)
+├── voice/      # Chat vocal commun aux deux interfaces : micro, réglages, panneau « Son et voix »
+├── ui/         # Éléments d'écran communs aux deux interfaces (consigne du tutoriel)
+├── ai/         # IA joueuse : coureur, main, parties sans affichage, hôte local
 ├── mobile/     # Hôte mobile autoritaire (boucle fixe 60 Hz + rendu Canvas 2D + doigt tactile)
 ├── ingame/     # Vue du coureur Three.js : casque WebXR, clavier-souris, tactile (?mode=play)
 └── main.ts     # Routeur par paramètres d'URL (?mode=mobile | ?mode=play)
 ```
 
-Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.random` et tout import de `three` dans `src/sim/`.
+Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.random` et tout import de `three` dans `src/sim/` et `src/ai/`.
 
 ---
 
@@ -83,14 +86,14 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 
 - **Simulation hôte** : pas fixe `FIXED_DT = 1/60 s` (60 Hz), clamp `MAX_FRAME_DT = 0.1 s` via `FixedStepRunner`.
 - **Synchronisation réseau** : `NETWORK_SYNC_HZ = 30 Hz` (`1/30 s`) dans les deux sens.
-- **Version de protocole** : `PROTOCOL_VERSION = 4` (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
+- **Version de protocole** : `PROTOCOL_VERSION = 7`, à incrémenter aussi quand le générateur change, car les deux côtés recréent la carte à partir de la graine (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
 - **Encodage** : JSON compact sérialisé en UTF-8 (`Uint8Array`).
 
 ### Canal non fiable (30 Hz)
 - **`VrPosePacket` (`t: 'p'`) — VR → Hôte** :
   `{ v, t: 'p', seq, x, z, y, yaw, standingHeight, crouching, epoch }`
 - **`HostSnapshotPacket` (`t: 's'`) — Hôte → VR** :
-  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras: { lights: [[x, z, remaining]], … }, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen, mood? }], gadgets, movedPellets: [[index, x, z]], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs }`
+  `{ v, t: 's', seq, roundId, level, tick, status, paused, poseEpoch, extras: { lights: [[x, z, remaining]], … }, player: { x, z, y, yaw, standingHeight, crouching }, finger: { phase, x, z, telegraphElapsed, overheatRemaining, energy }, ghosts: [{ id, kind, x, z, pinned, frozen, mood? }], gadgets, movedPellets: [[index, x, z]], pelletsMask, pelletsTotal, exitUnlocked, lives, invincibleRemaining, hostTimeMs, tutorial?: { step, done } }`
   - `status` vaut `'waiting' | 'ready' | 'playing' | 'victory' | 'defeat'` (détails dans `docs/demarrage-partie.md`).
   - `pelletsMask` est un **bitmask hexadécimal** compact (`1` bit par pastille).
   - Un snapshot complet étant envoyé à chaque cycle, la perte d'un paquet ne crée aucune dérive durable : le snapshot suivant resynchronise l'intégralité de l'état.
@@ -110,6 +113,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `use_item` (`roundId`, `yaw`) — VR → Hôte : objet tenu (leurre, téléporteur)
 - `fire` (`roundId`, origine `x/y/z`, direction `dx/dy/dz`) — VR → Hôte : tir laser, arbitré par l'hôte (munition, murs, fantôme touché)
 - `interact` (`roundId`, `device: 'crank' | 'breaker' | 'keypad' | 'lever'`, `value`) — VR → Hôte : geste sur un mécanisme, arbitré par l'hôte (portée, vitesse maximale)
+- `voice` (`on`, `talking`) — dans les deux sens : micro prêt, et voix en cours. Un client plus ancien l'ignore.
 - `ping` / `pong` (mesure du RTT toutes les `2 s`)
 
 ---
@@ -158,4 +162,72 @@ Le client est maître de son mouvement ; l'hôte valide. `RemotePoseGate` (`src/
 ## 9. Reste à faire
 
 - Malus (encre, glu, brouillage) : seul le type `FutureMalusKind` est déclaré dans `src/sim/types.ts`.
-- Chat vocal.
+
+---
+
+## 10. IA joueuse (`src/ai/`)
+
+L'IA joue avec les commandes d'un humain et ne modifie jamais l'état de la partie autrement.
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `skill.ts` | Niveaux : temps de réaction, attention, précision, prudence |
+| `RunnerBot.ts` | Coureur : `RunnerBot` décide, `AiRunner` applique (`stepSimulation`, `GadgetInteraction`, `fireLaser`, `consumeHeldItem`) |
+| `HandBot.ts` | Main : `handleFingerCommand`, `pressLockKey`, `submitVaultCode` |
+| `navigation.ts` | Distances, temps d'arrivée des fantômes, chemins sûrs, impasses |
+| `match.ts`, `mapStats.ts` | Partie complète sans affichage, notes et statistiques |
+| `AiHost.ts` | Hôte local : même surface et mêmes messages que `PeerSession` |
+
+- **Humain sur la carte** : `MobileApp` remplace `stepSimulation` par `AiRunner.step` et n'ouvre aucune connexion.
+- **Humain dans le labyrinthe** : `InGameApp` parle à `AiHost`, dans le même onglet. Les messages sont encodés et validés comme sur le réseau.
+- **Test en masse** : `scripts/match-pool.mjs` répartit `playMatch` sur plusieurs *workers*, pour `bench-maps.mjs` (rapport) et `build-catalog.mjs` (catalogue). Une partie est déterministe : mêmes options, même résultat.
+- **Ce que sait le coureur IA** : ce qu'il voit, plus ce que la main voit sur sa carte (un binôme qui se parle). Il ne connaît le Spectre et le Mime caché qu'en les voyant.
+- **Limites** : la main IA n'utilise pas les murs coulissants ; l'IA n'est pas calibrée sur de vrais joueurs.
+
+---
+
+## 11. Niveaux procéduraux (`src/sim/levelPlan.ts`, `difficulty.ts`)
+
+Une graine (entier de 32 bits) suffit à décrire un niveau. Le réseau n'échange qu'elle.
+
+1. `planLevel(seed)` tire la composition : dimensions (13, 15 ou 17), ouverture des murs, 24 à 48 pastilles, 2 à 7 fantômes, pannes possibles, murs coulissants, double interrupteur. Une « intensité » commune rend certaines graines douces et d'autres rudes.
+2. `generateMaze(seed)` trace les murs selon ce plan, puis `computeGadgetLayout` place les mécanismes.
+3. `rateSeed(seed)` donne la difficulté (0 à 100) et le palier (1 à 5) : **mesurés** si la graine est au catalogue, sinon **estimés** par une somme pondérée des caractéristiques du plan. Une carte avec murs coulissants ou double interrupteur est au palier 2 au moins (`getLevel`).
+
+- **Garanties** : labyrinthe connexe ; au moins un fantôme visible sur la carte ; Jumeaux toujours par deux ; fantômes à 8 cases au moins par les couloirs et, pour ceux autres que le Traqueur et le Timide, à 5 cases à vol d'oiseau, car le Spectre traverse les murs.
+- **Progression** : `nextMap` choisit la carte suivante pour les deux hôtes (`MobileApp` et `AiHost`). Une carte choisie par le joueur est rejouée jusqu'à la victoire.
+- **Catalogue** (`seedCatalog.ts`, généré) : `build-catalog.mjs` trie rapidement les graines 1 à 500, plus celles sans mécanisme complexe jusqu'à 3000 (sinon le palier 1 serait vide), en retient jusqu'à 24 par palier, puis les mesure avec des parties neuves (20 par niveau d'IA, Débutant et Normal). `CATALOG_FINGERPRINT` fait échouer `tests/levelPlan.test.ts` si le générateur a changé depuis.
+- **Tests** : `createSimState(seed, manche, réglages, plan)` accepte un plan imposé (`tests/helpers/levels.ts`) pour tester un mécanisme sans dépendre du tirage.
+
+---
+
+## 12. Chat vocal (`src/voice/`)
+
+La voix est une piste audio ajoutée à la connexion WebRTC de la partie (`room.addStream`) : aucun serveur supplémentaire.
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `VoiceChat.ts` | État du micro et de la voix reçue ; commande unique `press()` / `release()` pour tous les appareils |
+| `voiceDevices.ts` | Micro (annulation d'écho, réduction de bruit), mesure du niveau, sortie audio |
+| `voiceSettings.ts` | Réglages retenus sur l'appareil (`localStorage`, clé `tapman.voice`) |
+| `VoicePanel.ts`, `voiceLabels.ts` | Panneau « Son et voix » et textes communs |
+| `mobile/VoiceBar.ts`, `ingame/XrVoiceMenu.ts` | Bouton du mobile, menu dans le casque |
+
+- **Consentement** : `getUserMedia` n'est jamais appelé avant une demande du joueur. Ensuite, le micro se rouvre à l'arrivée du partenaire.
+- **Couper** : la piste reste en place et envoie du silence (`track.enabled = false`), sans renégocier la connexion. Perdre le focus relâche le push-to-talk.
+- **Déblocage du son** : les navigateurs n'autorisent la lecture qu'après un geste. `VoiceChat` écoute `pointerup` et `keydown`.
+- **iOS** ignore `audio.volume` : le volume passe alors par un gain Web Audio.
+
+---
+
+## 13. Tutoriel à deux (`src/sim/tutorial.ts`)
+
+Une partie ordinaire, avec un `SimState.tutorial` en plus : mêmes règles, mêmes commandes, même réseau.
+
+- **Étapes** : `LESSONS` contient les textes des deux rôles et la commande à rappeler. `stepTutorial`, appelé à chaque pas de simulation, prépare l'étape (panne, fantôme, portes) et constate sa réussite. Seul l'hôte décide.
+- **Carte** : graine fixe `TUTORIAL_SEED`, qui réunit tous les mécanismes sur une petite surface. Elle porte le niveau 0 : « Niveau suivant » mène donc au niveau 1.
+- **Réseau** : le snapshot transmet seulement `{ step, done }` ; les textes sont dans les deux applications. D'où la version 7 du protocole.
+- **Affichage** : `ui/TutorialCard.ts` sur les deux écrans, `mobile/tutorialPainter.ts` pour les repères sur la carte (vert : le coureur ; jaune : le doigt), `deriveLessonPrompt` dans le casque. Le panneau du casque est au milieu de la vue : il s'efface après 10 s, puis revient 6 s toutes les 30 s.
+- **IA** : elle attend 6 s au début de chaque étape (`isReadingLesson`), le temps que l'humain lise.
+
+**Ajouter une étape** : l'ajouter à `LESSONS`, puis traiter son identifiant dans la préparation et la réussite de l'étape. Si une IA doit la jouer, compléter `listLessonGoals` dans `HandBot.ts` et `RunnerBot.ts` ; le test « se joue en entier » échoue sinon.

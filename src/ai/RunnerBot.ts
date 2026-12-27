@@ -19,6 +19,7 @@ import { fireLaser } from '../sim/laser.ts';
 import { cellIndex, worldToGrid } from '../sim/maze.ts';
 import { createRng } from '../sim/rng.ts';
 import { getSimTuning } from '../sim/tuning.ts';
+import { getLesson, isReadingLesson, type LessonId } from '../sim/tutorial.ts';
 import type {
   GhostKind,
   GhostMood,
@@ -73,6 +74,8 @@ interface Goal {
   offset: number;
   /** Temps à passer sur place (s). */
   dwell: number;
+  /** Rien à craindre ensuite (sortie) : inutile de prévoir le retour. */
+  final?: boolean;
   /** Mécanisme à regarder et à actionner une fois arrivé. */
   gadget?: { device: InteractDevice; mount: WallMount };
 }
@@ -91,6 +94,14 @@ const ERRAND_RETRY = 20;
 /** Cases éclairées d'affilée à partir desquelles un tracé est compris comme un chemin. */
 const GUIDE_MIN_LIGHTS = 3;
 const GUIDE_SECONDS = 12;
+/** Sans progrès pendant ce temps, le coureur prend de plus en plus de risques. */
+const PATIENCE_SECONDS = 10;
+const BOLDNESS_PER_SECOND = 0.1;
+/** Chaque munition (jusqu'à dix) rend plus hardi : on peut s'ouvrir la voie au fusil. */
+const BOLDNESS_PER_AMMO = 0.02;
+const MAX_BOLDNESS = 10;
+/** Au-delà de cette audace, il s'engage dans une impasse sans garantie d'en ressortir. */
+const DEAD_END_BOLDNESS = 1;
 
 /** La carte de la main ne montre ni le Spectre, ni le Mime caché. */
 export function isShownOnMap(ghost: Pick<GhostState, 'kind' | 'mood' | 'stunRemaining'>): boolean {
@@ -120,6 +131,7 @@ export class RunnerBot {
   private guideDone = -1;
   private vaultRead = 0;
   private lockRead = 0;
+  private progress = { mark: '', since: 0 };
 
   constructor(skill: AiSkill, seed: number) {
     this.skill = skill;
@@ -275,6 +287,11 @@ export class RunnerBot {
       switch (seen.kind) {
         case 'thief':
           continue;
+        case 'stalker':
+          // Le tutoriel l'a retiré du jeu entre deux étapes.
+          if (state.tutorial && seen.mood === 'gone') continue;
+          speed = speeds.stalker;
+          break;
         case 'shy':
           // Regardé, il recule ; sinon il fonce, mais on a le temps de se retourner.
           speed = isPointInVisionCone(state.maze, state.player, state.player.yaw, seen)
@@ -329,18 +346,21 @@ export class RunnerBot {
     const goals = this.listGoals(state);
 
     // Invincible, on peut traverser un fantôme ; sinon on accepte moins de marge s'il le faut.
+    const boldness = this.measureBoldness(state);
     const strict = this.skill.safetySeconds - player.invincibleRemaining;
+    const careful = boldness < DEAD_END_BOLDNESS ? deadEnds : null;
     let explored: Exploration | null = null;
     let goal: Goal | null = null;
-    for (const margin of [strict, Math.min(0, strict)]) {
+    for (const margin of [strict, Math.min(0, strict) - boldness]) {
       explored = exploreSafely(maze, start, arrival, secondsPerCell, margin, blocked);
-      goal = this.pickGoal(goals, explored, arrival, secondsPerCell, margin, deadEnds);
+      goal = this.pickGoal(goals, explored, arrival, secondsPerCell, margin, careful);
       if (goal) break;
     }
     const cornered = goal === null && (arrival[start] ?? 0) < 1.2;
     if (goal && explored) {
       this.goal = goal;
-      this.path = pathTo(explored, goal.cell);
+      // Objectif dans la cellule courante : il reste à en rejoindre le centre.
+      this.path = goal.cell === start ? [start] : pathTo(explored, goal.cell);
     } else if (explored) {
       this.goal = null;
       this.path = this.flee(state, explored, arrival, secondsPerCell, deadEnds, blocked);
@@ -356,13 +376,26 @@ export class RunnerBot {
     }
   }
 
+  /** Audace (s de marge abandonnées) : croît tant que ni pastille ni porte n'avance. */
+  private measureBoldness(state: SimState): number {
+    const { gadgets, pellets, elapsedTime: now } = state;
+    const collected = pellets.filter((p) => p.collected).length;
+    const mark = `${collected}|${gadgets.vaultOpen}|${gadgets.gateOpen}`;
+    if (mark !== this.progress.mark) this.progress = { mark, since: now };
+    const idle = now - this.progress.since - PATIENCE_SECONDS;
+    const pace = BOLDNESS_PER_SECOND + Math.min(10, state.extras.ammo) * BOLDNESS_PER_AMMO;
+    return Math.max(0, Math.min(MAX_BOLDNESS, idle * pace));
+  }
+
   private listGoals(state: SimState): Goal[] {
     const { maze, gadgets, extras, finger, pellets, elapsedTime: now } = state;
     const goals: Goal[] = [];
     const indexOf = (cell: GridCell): number => cellIndex(cell.col, cell.row, maze.cols);
     const layout = maze.gadgets;
+    const lesson = getLesson(state);
+    if (lesson && lesson.id !== 'exit') return this.listLessonGoals(state, lesson.id);
     if (state.exitUnlocked) {
-      return [{ cell: indexOf(maze.exitCell), offset: 0, dwell: 0 }];
+      return [{ cell: indexOf(maze.exitCell), offset: 0, dwell: 0, final: true }];
     }
 
     const left = pellets.filter((p) => !p.collected);
@@ -398,13 +431,51 @@ export class RunnerBot {
     return goals;
   }
 
+  /** Tutoriel : ne fait que ce que l'étape demande, et attend la main le temps qu'il faut. */
+  private listLessonGoals(state: SimState, lesson: LessonId): Goal[] {
+    const { maze, gadgets, pellets, tutorial } = state;
+    const goals: Goal[] = [];
+    if (this.guide) goals.push({ cell: this.guide.cell, offset: -20, dwell: 0 });
+    if (tutorial?.praise || isReadingLesson(state)) return goals;
+    const layout = maze.gadgets;
+    const use = (device: InteractDevice, mount: WallMount | null | undefined): Goal[] =>
+      mount
+        ? [{
+            cell: cellIndex(mount.cell.col, mount.cell.row, maze.cols),
+            offset: 0,
+            dwell: 0,
+            gadget: { device, mount },
+          }]
+        : [];
+    switch (lesson) {
+      case 'pellets':
+      case 'crush':
+      case 'combo':
+        for (const pellet of pellets) {
+          if (!pellet.collected) goals.push({ cell: cellAt(maze, pellet), offset: 0, dwell: 0 });
+        }
+        return goals;
+      case 'crank':
+        return use('crank', layout?.crank);
+      case 'vault':
+        return use('keypad', layout?.vault?.front);
+      case 'gate':
+        return use('lever', layout?.gate?.lever);
+      case 'blackout':
+        return use('breaker', layout?.breakers[gadgets.breaker]);
+      default:
+        return goals;
+    }
+  }
+
   private pickGoal(
     goals: readonly Goal[],
     explored: Exploration,
     arrival: Float64Array,
     secondsPerCell: number,
     margin: number,
-    deadEnds: Uint8Array,
+    /** `null` : les impasses ne font plus peur. */
+    deadEnds: Uint8Array | null,
   ): Goal | null {
     let best: Goal | null = null;
     let bestCost = Number.POSITIVE_INFINITY;
@@ -419,7 +490,7 @@ export class RunnerBot {
       // Au fond d'une impasse, il faut pouvoir en ressortir avant l'arrivée d'un fantôme.
       let gate = goal.cell;
       let back = 0;
-      while (deadEnds[gate] === 1 && gate !== explored.start) {
+      while (!goal.final && deadEnds?.[gate] === 1 && gate !== explored.start) {
         gate = explored.parent[gate] ?? explored.start;
         back += 1;
       }
@@ -573,7 +644,6 @@ export class AiRunner {
     const ray = computeCameraRay(player.x, player.y, player.z, command.yaw, command.pitch);
     const gadget = this.gadgets.update({
       maze: state.maze,
-      level: state.level,
       gadgets: state.gadgets,
       player: { x: player.x, z: player.z, yaw: command.yaw },
       ray,

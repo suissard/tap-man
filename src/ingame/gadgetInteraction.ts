@@ -1,4 +1,3 @@
-import { GATE_FROM_LEVEL } from '../sim/constants.ts';
 import { KEYPAD_CLEAR } from '../sim/gadgets.ts';
 import type { LaserRay } from '../sim/laser.ts';
 import type { GadgetsPublicState, InteractDevice, MazeData, Vec2, WallMount } from '../sim/types.ts';
@@ -60,7 +59,6 @@ export function dispatchGrabUseAction(
 
 export interface GadgetInteractionInput {
   maze: MazeData;
-  level: number;
   gadgets: GadgetsPublicState;
   player: Vec2 & { yaw: number };
   ray: LaserRay | null;
@@ -150,7 +148,7 @@ export class GadgetInteraction {
     if (gadgets.incident === 'blackout' && breaker) {
       targets.push({ device: 'breaker', mount: breaker, y: BREAKER_Y });
     }
-    if (layout.gate && !gadgets.gateOpen && input.level >= GATE_FROM_LEVEL) {
+    if (layout.gate && !gadgets.gateOpen) {
       targets.push({ device: 'lever', mount: layout.gate.lever, y: LEVER_Y });
     }
     const near = targets.filter(

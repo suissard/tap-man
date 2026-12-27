@@ -21,6 +21,7 @@ import {
 } from './ghostPainter.ts';
 import { drawElectrocution, drawLightning } from './lightningPainter.ts';
 import { MapEffects } from './MapEffects.ts';
+import { drawTutorialMarks } from './tutorialPainter.ts';
 import { isFingerBlockedByPlayer } from '../sim/player.ts';
 import { computeVisionConePolygon, getForwardVector } from '../sim/vision.ts';
 import type { BonusKind, GhostState, MazeData, SimState, Vec2 } from '../sim/types.ts';
@@ -79,6 +80,8 @@ export class MobileRenderer {
   private readonly electrocuted = new Set<string>();
   private lastRenderMs: number | null = null;
   readonly effects: MapEffects;
+  /** Le coureur parle : des ondes sonores partent de lui. */
+  runnerTalking = false;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion = false) {
     this.canvas = canvas;
@@ -157,7 +160,7 @@ export class MobileRenderer {
     const { scale, offsetX, offsetY, cssWidth, cssHeight } = this.metrics;
     const { width, height } = this.canvas;
     const slidersActive = gadgets.sliders.length > 0;
-    const key = [maze.seed, state.level, width, height, scale, offsetX, offsetY].join('|');
+    const key = [maze.seed, width, height, scale, offsetX, offsetY].join('|');
     if (key !== this.backgroundKey) {
       const ctx = this.background.getContext('2d');
       if (!ctx) return;
@@ -501,6 +504,19 @@ export class MobileRenderer {
     ctx.restore();
   }
 
+  private drawVoiceWaves(state: SimState, csPx: number, nowMs: number): void {
+    const { ctx } = this;
+    const { sx, sy } = this.worldToScreen(state.player.x, state.player.z);
+    ctx.lineWidth = 3;
+    for (const offset of [0, 0.5]) {
+      const progress = (nowMs / 900 + offset) % 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, csPx * (0.45 + progress * 0.75), 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(134, 239, 172, ${(0.85 * (1 - progress)).toFixed(3)})`;
+      ctx.stroke();
+    }
+  }
+
   private drawFinger(state: SimState): void {
     const { finger } = state;
     if (finger.phase !== 'telegraph' && finger.phase !== 'active') return;
@@ -611,6 +627,7 @@ export class MobileRenderer {
     this.drawLights(state, nowMs);
     this.drawExtras(state, nowMs);
     drawTwinRope(this.painter(nowMs), state);
+    if (this.runnerTalking) this.drawVoiceWaves(state, csPx, nowMs);
     this.drawPlayer(state, csPx, nowMs);
 
     const hitId = state.extras.laserShot?.ghostId;
@@ -634,6 +651,7 @@ export class MobileRenderer {
       drawLightning(ctx, muzzle, target, strength, nowMs);
     }
 
+    drawTutorialMarks(this.painter(nowMs), state);
     this.drawFinger(state);
     this.effects.draw(this.painter(nowMs));
     ctx.restore();

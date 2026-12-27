@@ -32,6 +32,8 @@ export interface PeerSessionCallbacks {
   onPeerDisconnected?: (peerId: string) => void;
   onRealtimeMessage?: (msg: RealtimeMessage, peerId?: string) => void;
   onReliableMessage?: (msg: ReliableMessage, peerId?: string) => void;
+  /** Voix du partenaire (piste audio WebRTC). */
+  onVoiceStream?: (stream: MediaStream) => void;
   onError?: (message: string) => void;
 }
 
@@ -81,6 +83,7 @@ const ICE_CONFIG = buildIceConfig(
  * - Canal fiable : `room.makeAction('reliable')` pour les événements critiques.
  * - Canal temps réel (30 Hz) : `RTCDataChannel` négocié (`ordered: false, maxRetransmits: 0`),
  *   avec repli automatique sur une action Trystero dédiée si le canal direct échoue.
+ * - Voix : piste audio ajoutée à la même connexion WebRTC, renégociée par Trystero.
  */
 export class PeerSession {
   readonly role: 'host' | 'client';
@@ -91,6 +94,7 @@ export class PeerSession {
   private fallbackRealtimeAction: MessageAction<Uint8Array> | null = null;
   private realtimeChannel: RTCDataChannel | null = null;
   private activePeerId: string | null = null;
+  private voiceStream: MediaStream | null = null;
 
   private status: ConnectionStatus = 'idle';
   private detail = 'En attente de connexion…';
@@ -193,6 +197,7 @@ export class PeerSession {
           this.setupUnreliableChannel(peerId);
           this.setStatus('connected', 'Connecté en P2P WebRTC.');
           this.startPingLoop();
+          this.publishVoice();
           this.callbacks.onPeerConnected?.(peerId);
         }),
         room.onPeerLeave(({ peerId }) => {
@@ -216,6 +221,10 @@ export class PeerSession {
             );
             this.callbacks.onPeerDisconnected?.(peerId);
           }
+        }),
+        room.onPeerStream((stream, { peerId }) => {
+          if (this.disposed || peerId !== this.activePeerId) return;
+          this.callbacks.onVoiceStream?.(stream);
         }),
         room.onError((err) => {
           if (this.disposed) return;
@@ -252,6 +261,15 @@ export class PeerSession {
     void this.reliableAction.send(encoded, { target: this.activePeerId }).catch(() => {
       // Ignoré silencieusement si le pair se déconnecte pendant l'envoi.
     });
+  }
+
+  /** Envoie ce flux audio au pair, dès maintenant et après chaque reconnexion. */
+  setVoiceStream(stream: MediaStream | null): void {
+    if (this.disposed || stream === this.voiceStream) return;
+    const { room, activePeerId, voiceStream: previous } = this;
+    if (previous && room && activePeerId) room.removeStream(previous, { target: activePeerId });
+    this.voiceStream = stream;
+    this.publishVoice();
   }
 
   sendRealtime(msg: RealtimeMessage): void {
@@ -300,6 +318,14 @@ export class PeerSession {
     this.activePeerId = null;
     this.reliableAction = null;
     this.fallbackRealtimeAction = null;
+    this.voiceStream = null;
+  }
+
+  private publishVoice(): void {
+    if (!this.room || !this.activePeerId || !this.voiceStream) return;
+    void this.room.addStream(this.voiceStream, { target: this.activePeerId }).catch(() => {
+      // Pair parti pendant l'envoi : le flux est republié à la reconnexion.
+    });
   }
 
   private setupUnreliableChannel(peerId: string): void {

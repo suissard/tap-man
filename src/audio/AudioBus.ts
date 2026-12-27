@@ -35,6 +35,8 @@ export function saveMobileAudioEnabled(
 export interface SoundBus {
   isEnabled(): boolean;
   setEnabled(enabled: boolean): void;
+  /** Volume des sons du jeu, de 0 à 1. */
+  setVolume?(volume: number): void;
   unlock(): void;
   playFingerAppear(): void;
   playFingerRetract(): void;
@@ -44,6 +46,8 @@ export interface SoundBus {
   playReward(kind: RewardSound, step?: number): void;
   dispose(): void;
 }
+
+const MASTER_GAIN = 0.85;
 
 export type AudioContextCtor = new () => AudioContext;
 
@@ -66,6 +70,7 @@ export class AudioBus implements SoundBus {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private enabled: boolean;
+  private volume = 1;
   private readonly ctorProvider: () => AudioContextCtor | null;
 
   constructor(enabled = true, audioContextCtor?: AudioContextCtor | null) {
@@ -80,13 +85,12 @@ export class AudioBus implements SoundBus {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (this.ctx && this.master) {
-      try {
-        this.master.gain.setTargetAtTime(enabled ? 0.85 : 0, this.ctx.currentTime, 0.03);
-      } catch {
-        this.master.gain.value = enabled ? 0.85 : 0;
-      }
-    }
+    this.applyGain();
+  }
+
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.applyGain();
   }
 
   unlock(): void {
@@ -96,7 +100,7 @@ export class AudioBus implements SoundBus {
       try {
         const ctx = new Ctor();
         const master = ctx.createGain();
-        master.gain.value = this.enabled ? 0.85 : 0;
+        master.gain.value = this.targetGain();
         master.connect(ctx.destination);
         this.ctx = ctx;
         this.master = master;
@@ -134,6 +138,19 @@ export class AudioBus implements SoundBus {
   playReward(kind: RewardSound, step = 0): void {
     if (!this.enabled || !this.ctx || !this.master) return;
     synthesizeReward(this.ctx, this.master, kind, step);
+  }
+
+  private targetGain(): number {
+    return this.enabled ? MASTER_GAIN * this.volume : 0;
+  }
+
+  private applyGain(): void {
+    if (!this.ctx || !this.master) return;
+    try {
+      this.master.gain.setTargetAtTime(this.targetGain(), this.ctx.currentTime, 0.03);
+    } catch {
+      this.master.gain.value = this.targetGain();
+    }
   }
 
   dispose(): void {

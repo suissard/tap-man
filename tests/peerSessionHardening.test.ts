@@ -9,11 +9,15 @@ import {
 
 type ActionHandler = (payload: Uint8Array, context: { peerId: string }) => void;
 type PeerEventHandler = (context: { peerId: string }) => void;
+type StreamHandler = (stream: MediaStream, context: { peerId: string }) => void;
 
 const trysteroMock = vi.hoisted(() => ({
   actions: {} as Record<string, { handler: ActionHandler | null; send: ReturnType<typeof vi.fn>; unsub: ReturnType<typeof vi.fn> }>,
   onPeerJoin: null as PeerEventHandler | null,
   onPeerLeave: null as PeerEventHandler | null,
+  onPeerStream: null as StreamHandler | null,
+  addStream: vi.fn(),
+  removeStream: vi.fn(),
   unsubs: [] as ReturnType<typeof vi.fn>[],
   dc: null as {
     readyState: string;
@@ -82,6 +86,14 @@ vi.mock('trystero', () => ({
         trysteroMock.unsubs.push(u);
         return u;
       },
+      onPeerStream: (handler: StreamHandler) => {
+        trysteroMock.onPeerStream = handler;
+        const u = vi.fn();
+        trysteroMock.unsubs.push(u);
+        return u;
+      },
+      addStream: trysteroMock.addStream,
+      removeStream: trysteroMock.removeStream,
       onError: () => {
         const u = vi.fn();
         trysteroMock.unsubs.push(u);
@@ -123,6 +135,8 @@ describe('Durcissement PeerSession (pair actif, disposed, contre-pression, timeo
     trysteroMock.actions = {};
     trysteroMock.onPeerJoin = null;
     trysteroMock.onPeerLeave = null;
+    trysteroMock.addStream.mockReset().mockResolvedValue(undefined);
+    trysteroMock.removeStream.mockReset();
     trysteroMock.unsubs = [];
     trysteroMock.dc = null;
     trysteroMock.relayOpen = true;
@@ -199,6 +213,29 @@ describe('Durcissement PeerSession (pair actif, disposed, contre-pression, timeo
 
     expect(onReliable).not.toHaveBeenCalled();
     expect(onRealtime).not.toHaveBeenCalled();
+  });
+
+  it('envoie la voix au pair, la republie après reconnexion et filtre les flux reçus', () => {
+    const onVoice = vi.fn();
+    const session = new PeerSession('host', 'ABCD', { onVoiceStream: onVoice });
+    const mine = {} as MediaStream;
+    const theirs = {} as MediaStream;
+    session.connect();
+    session.setVoiceStream(mine);
+    expect(trysteroMock.addStream).not.toHaveBeenCalled();
+    trysteroMock.onPeerJoin?.({ peerId: 'peer-1' });
+    expect(trysteroMock.addStream).toHaveBeenLastCalledWith(mine, { target: 'peer-1' });
+    trysteroMock.onPeerStream?.(theirs, { peerId: 'inconnu' });
+    expect(onVoice).not.toHaveBeenCalled();
+    trysteroMock.onPeerStream?.(theirs, { peerId: 'peer-1' });
+    expect(onVoice).toHaveBeenCalledWith(theirs);
+
+    trysteroMock.onPeerLeave?.({ peerId: 'peer-1' });
+    trysteroMock.onPeerJoin?.({ peerId: 'peer-2' });
+    expect(trysteroMock.addStream).toHaveBeenLastCalledWith(mine, { target: 'peer-2' });
+    session.setVoiceStream(null);
+    expect(trysteroMock.removeStream).toHaveBeenCalledWith(mine, { target: 'peer-2' });
+    session.leave();
   });
 
   it('applique la contre-pression quand bufferedAmount dépasse 64 Ko', () => {

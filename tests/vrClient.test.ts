@@ -70,7 +70,7 @@ describe('Messages en immersion', () => {
     hostStale: false,
     calibrationRemaining: null,
     seated: false,
-    toast: null,
+    mapLabel: null, toast: null,
   };
 
   it('couvre chaque situation auparavant visible seulement en HTML', () => {

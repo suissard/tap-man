@@ -76,7 +76,7 @@ function makeOpenArena(): MazeData {
 }
 
 function makeControlledState(tuning: Tuning): SimState {
-  const state = createSimState(42, 1, 1, tuning);
+  const state = createSimState(42, 1, tuning);
   const maze = makeOpenArena();
   const playerPos = gridToWorld(9, 3, maze.cellSize);
   const stalkerPos = gridToWorld(1, 3, maze.cellSize);
@@ -458,7 +458,7 @@ describe('6. Snapshot réseau et HUD casque', () => {
       },
     };
 
-    const sim = createSimState(2026, 2, 1, custom);
+    const sim = createSimState(2026, 2, custom);
     markVrConnected(sim);
     markVrReady(sim);
     const packet = buildHostSnapshot(sim, 7, false, 1234);
@@ -489,7 +489,7 @@ describe('6. Snapshot réseau et HUD casque', () => {
   });
 
   it('affiche le bon nombre de cœurs sur le HUD VR et dans le HUD 3D XR (5 vies et 1 vie)', () => {
-    const sim5 = createSimState(99, 1, 1, { ...cloneTuning(DEFAULT_TUNING), lives: 5 });
+    const sim5 = createSimState(99, 1, { ...cloneTuning(DEFAULT_TUNING), lives: 5 });
     const snap5 = applyHostSnapshot(buildHostSnapshot(sim5, 1, false, 100), sim5.pellets.length);
     let hud = applyAuthoritativeWelcome(createInitialVrHudState(), sim5.roundId, snap5);
 
@@ -520,7 +520,7 @@ describe('6. Snapshot réseau et HUD casque', () => {
     expect(deriveVrHudView(hud).livesText).toBe('❤️❤️❤️❤️🖤');
 
     // Partie à 1 vie : 1 seul cœur.
-    const sim1 = createSimState(100, 2, 1, { ...cloneTuning(DEFAULT_TUNING), lives: 1 });
+    const sim1 = createSimState(100, 2, { ...cloneTuning(DEFAULT_TUNING), lives: 1 });
     const snap1 = applyHostSnapshot(buildHostSnapshot(sim1, 1, false, 300), sim1.pellets.length);
     const hud1 = applyAuthoritativeWelcome(createInitialVrHudState(), sim1.roundId, snap1);
     expect(deriveVrHudView(hud1).livesText).toBe('❤️');

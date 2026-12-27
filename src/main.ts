@@ -1,7 +1,18 @@
 import './style.css';
+import { isAiSkillName, type AiSkillName } from './ai/skill.ts';
 import { clearSavedGame } from './mobile/hostPersistence.ts';
 import { renderGhostSvg } from './mobile/ghostSvg.ts';
-import { buildModeUrl, parseAppMode, parseDesktopSessionFlag, parseStartLevel } from './sessionPolicy.ts';
+import { renderAiSkillSelect } from './mobile/mobileTemplate.ts';
+import {
+  buildModeUrl,
+  parseAiSkill,
+  parseAppMode,
+  parseDesktopSessionFlag,
+  parseSeed,
+  parseSeedText,
+  parseStartLevel,
+  parseTutorialFlag,
+} from './sessionPolicy.ts';
 
 function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   const mobileHref = buildModeUrl('mobile', { desktopSession });
@@ -37,6 +48,22 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
         </p>
       </section>
 
+      <section class="card card-tutorial">
+        <div>
+          <span class="badge badge-ok">Première partie ?</span>
+          <h2>Tutoriel à deux</h2>
+          <p>
+            Douze étapes courtes pour découvrir comment la carte et le coureur s’entraident,
+            sans pouvoir perdre. À deux, ou avec une IA.
+          </p>
+        </div>
+        <div class="row">
+          <a class="btn btn-primary" id="link-tuto-duo">À deux : créer la partie</a>
+          <a class="btn" id="link-tuto-mobile">Avec une IA : tenir la carte</a>
+          <a class="btn" id="link-tuto-play">Avec une IA : courir</a>
+        </div>
+      </section>
+
       <section class="landing-cards">
         <article class="card">
           <span class="badge badge-warn">Hôte · Autorité</span>
@@ -57,6 +84,23 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
           </p>
           <a class="btn btn-success" id="link-mode-play" href="${playHref}">Rejoindre la partie</a>
         </article>
+
+        <article class="card card-ai">
+          <span class="badge">Seul · Avec une IA</span>
+          <h2>Jouer sans partenaire</h2>
+          <p>
+            Une IA prend l’autre rôle, avec les mêmes règles et les mêmes commandes qu’un humain.
+            Aucune connexion n’est nécessaire.
+          </p>
+          <label class="ai-level">Niveau de l’IA ${renderAiSkillSelect('landing-ai-skill')}</label>
+          <label class="ai-level">Carte n°
+            <input class="ai-select seed-input" id="landing-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="au hasard" />
+          </label>
+          <div class="row">
+            <a class="btn btn-primary" id="link-ai-mobile">Tenir la carte</a>
+            <a class="btn btn-success" id="link-ai-play">Entrer dans le labyrinthe</a>
+          </div>
+        </article>
       </section>
     </main>
   `;
@@ -66,14 +110,35 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
   const mobileLink = root.querySelector<HTMLAnchorElement>('#link-mode-mobile');
   const playLink = root.querySelector<HTMLAnchorElement>('#link-mode-play');
 
+  const aiSelect = root.querySelector<HTMLSelectElement>('#landing-ai-skill');
+  const aiMobileLink = root.querySelector<HTMLAnchorElement>('#link-ai-mobile');
+  const aiPlayLink = root.querySelector<HTMLAnchorElement>('#link-ai-play');
+
+  const tutoDuoLink = root.querySelector<HTMLAnchorElement>('#link-tuto-duo');
+  const tutoMobileLink = root.querySelector<HTMLAnchorElement>('#link-tuto-mobile');
+  const tutoPlayLink = root.querySelector<HTMLAnchorElement>('#link-tuto-play');
+
+  const seedInput = root.querySelector<HTMLInputElement>('#landing-seed');
+
   const syncLinks = (): void => {
+    const seed = parseSeedText(seedInput?.value ?? '');
     const enabled = toggle?.checked ?? false;
+    const ai: AiSkillName = isAiSkillName(aiSelect?.value) ? aiSelect.value : 'normal';
+    if (aiMobileLink) aiMobileLink.href = buildModeUrl('mobile', { ai, seed, desktopSession: enabled });
+    if (aiPlayLink) aiPlayLink.href = buildModeUrl('play', { ai, seed, desktopSession: enabled });
+    const tuto = { tutorial: true, desktopSession: enabled };
+    if (tutoDuoLink) tutoDuoLink.href = buildModeUrl('mobile', tuto);
+    if (tutoMobileLink) tutoMobileLink.href = buildModeUrl('mobile', { ...tuto, ai });
+    if (tutoPlayLink) tutoPlayLink.href = buildModeUrl('play', { ...tuto, ai });
     box?.classList.toggle('active', enabled);
     if (mobileLink) mobileLink.href = buildModeUrl('mobile', { desktopSession: enabled });
     if (playLink) playLink.href = buildModeUrl('play', { desktopSession: enabled });
   };
 
   toggle?.addEventListener('change', syncLinks);
+  aiSelect?.addEventListener('change', syncLinks);
+  seedInput?.addEventListener('input', syncLinks);
+  syncLinks();
 }
 
 async function bootstrap(): Promise<void> {
@@ -84,16 +149,20 @@ async function bootstrap(): Promise<void> {
   const mode = parseAppMode(params);
   const code = params.get('code') ?? '';
   const desktopSession = parseDesktopSessionFlag(params);
+  const level = parseStartLevel(params);
+  const ai = parseAiSkill(params);
+  const seed = parseSeed(params);
+  const tutorial = parseTutorialFlag(params);
 
   // Chargement à la demande : le téléphone ne télécharge jamais Three.js.
   if (mode === 'mobile') {
     const { MobileApp } = await import('./mobile/MobileApp.ts');
-    new MobileApp(root, desktopSession, parseStartLevel(params));
+    new MobileApp(root, desktopSession, level, undefined, { ai, seed, tutorial });
     return;
   }
   if (mode === 'play') {
     const { InGameApp } = await import('./ingame/InGameApp.ts');
-    new InGameApp(root, code, desktopSession);
+    new InGameApp(root, code, desktopSession, ai ? { skill: ai, level, seed, tutorial } : null);
     return;
   }
 

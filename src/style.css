@@ -1634,3 +1634,343 @@ input {
 .door-code-actions .btn {
   flex: 1;
 }
+
+/* --- Partenaire IA --- */
+.ai-select {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #0b0920;
+  color: var(--text);
+  font: inherit;
+}
+
+.ai-level {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.card-ai .btn {
+  flex: 1 1 100%;
+  text-align: center;
+}
+
+.seed-input {
+  width: 8.5rem;
+  min-width: 0;
+}
+
+.lobby-ai,
+.lobby-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Ce que dit le coureur IA : lisible par-dessus l'écran verrouillé et la panne. */
+.ai-speech {
+  position: absolute;
+  /* Sous le compteur de série. */
+  top: 3.25rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  width: fit-content;
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: 0.5rem 0.9rem;
+  border-radius: 16px;
+  background: #ede9fe;
+  color: #1e1b4b;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  z-index: 9;
+}
+
+/* --- Chat vocal --- */
+.icon-voice {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M5 4v6M5 16v4M12 4v2M12 12v8M19 4v9M19 19v1'/%3E%3Ccircle cx='5' cy='13' r='2.4'/%3E%3Ccircle cx='12' cy='9' r='2.4'/%3E%3Ccircle cx='19' cy='16' r='2.4'/%3E%3C/svg%3E");
+}
+
+.voice-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.voice-talk {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.3rem 0.8rem;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-voice='ready'] {
+  border-color: rgba(34, 197, 94, 0.7);
+}
+
+.btn[data-voice='talking'],
+.touch-btn[data-voice='talking'] {
+  border-color: #86efac;
+  background: #15803d;
+  color: #ffffff;
+}
+
+[data-voice='error'] {
+  border-color: rgba(244, 63, 94, 0.7);
+  color: #fda4af;
+}
+
+/* Le code de la porte se dicte : le bouton « parler » reste accessible, sous la plaque de saisie. */
+.mobile-shell:has(#door-code-overlay:not(.hidden)) .voice-bar {
+  position: fixed;
+  right: 0.65rem;
+  bottom: max(0.65rem, env(safe-area-inset-bottom));
+  left: 0.65rem;
+  z-index: 31;
+}
+
+#door-code-overlay {
+  padding-bottom: calc(max(0.65rem, env(safe-area-inset-bottom)) + 3.5rem);
+}
+
+/* Les réglages de voix s'ouvrent aussi pendant la saisie du code. */
+#voice-overlay {
+  z-index: 32;
+}
+
+.door-code-modal {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+/* Téléphone couché : le bouton garde sa place dans la colonne de droite, la plaque se centre à côté. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .mobile-shell:has(#door-code-overlay:not(.hidden)) .voice-bar {
+    position: relative;
+    inset: auto;
+  }
+
+  #door-code-overlay {
+    padding-right: 12rem;
+    padding-bottom: 0.65rem;
+  }
+}
+
+.voice-partner {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 9;
+}
+
+/* Au-dessus de la pastille des effets actifs quand elle est là. */
+.hud-effects:not(.hidden) ~ .voice-partner {
+  bottom: 3.6rem;
+}
+
+.voice-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.75rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.voice-switch small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.voice-switch input {
+  appearance: none;
+  flex-shrink: 0;
+  width: 3rem;
+  height: 1.75rem;
+  margin: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle 0.6rem at 0.875rem 50%, var(--text) 96%, transparent) var(--border);
+  cursor: pointer;
+}
+
+.voice-switch input:checked {
+  background: radial-gradient(circle 0.6rem at 2.125rem 50%, #ffffff 96%, transparent) var(--success);
+}
+
+.voice-meter {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.voice-meter i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--success);
+  transition: width 0.1s linear;
+}
+
+#voice-problem {
+  margin: 0;
+}
+
+.touch-talk {
+  left: calc(var(--edge-x) + 30px);
+  bottom: calc(var(--edge-y) + 214px);
+  width: 66px;
+  height: 66px;
+  font-size: 0.68rem;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch-talk {
+    left: calc(var(--edge-x) + 138px);
+    bottom: calc(var(--edge-y) + 78px);
+  }
+}
+
+/* Tutoriel à deux : consigne de l'étape, au-dessus de la carte ou de la vue du coureur. */
+.tuto-card {
+  margin: 0 0.75rem 0.25rem;
+  padding: 0.5rem 0.8rem 0.6rem;
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  border-radius: 14px;
+  background: rgba(30, 27, 75, 0.94);
+  line-height: 1.35;
+}
+
+.tuto-card.done {
+  border-color: #4ade80;
+  background: rgba(20, 83, 45, 0.94);
+}
+
+.tuto-card p {
+  margin: 0.3rem 0 0;
+}
+
+.tuto-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.tuto-head strong {
+  flex: 1;
+}
+
+.tuto-step {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: #fde047;
+  color: #1e1b4b;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.tuto-skip {
+  min-height: 2rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.tuto-mine {
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.tuto-mine kbd {
+  padding: 0.05rem 0.4rem;
+  border-radius: 6px;
+  background: rgba(253, 224, 71, 0.2);
+  color: #fde047;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.tuto-theirs {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+/* Hauteur de la consigne la plus longue : la carte ne bouge pas sous le doigt d'une étape à l'autre. */
+#tutorial-card {
+  width: calc(100% - 1.5rem);
+  max-width: 38.5rem;
+  min-height: 8.6rem;
+  margin-inline: auto;
+}
+
+@media (max-width: 600px) {
+  #tutorial-card {
+    min-height: 10rem;
+  }
+}
+
+/* L'aide générale ferait doublon avec la consigne. */
+.tuto-card:not(.hidden) ~ .mobile-dock .dock-help {
+  display: none;
+}
+
+.tuto-card-runner {
+  width: fit-content;
+  max-width: min(34rem, 100%);
+  margin: 0 auto;
+}
+
+/* Une ligne à elle, sous les réglages quel que soit leur nombre de lignes. */
+.tuto-slot {
+  flex-basis: 100%;
+}
+
+.tuto-card-runner .tuto-skip {
+  pointer-events: auto;
+}
+
+/* Téléphone en paysage : la vue prime, on garde sa propre consigne. */
+@media (max-height: 480px) {
+  .tuto-card-runner .tuto-theirs {
+    display: none;
+  }
+}
+
+.card-tutorial {
+  width: 100%;
+  max-width: 820px;
+  border-color: rgba(253, 224, 71, 0.55);
+}
+
+.card-tutorial h2 {
+  margin: 0.4rem 0 0;
+}

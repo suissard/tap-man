@@ -20,7 +20,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/sim/**/*.ts'],
+    files: ['src/sim/**/*.ts', 'src/ai/**/*.ts'],
     rules: {
       'no-restricted-properties': [
         'error',
@@ -36,7 +36,7 @@ export default tseslint.config(
           paths: [
             {
               name: 'three',
-              message: 'La simulation (src/sim) ne doit pas dépendre de Three.js.',
+              message: 'La simulation (src/sim) et l’IA (src/ai) ne doivent pas dépendre de Three.js.',
             },
           ],
         },

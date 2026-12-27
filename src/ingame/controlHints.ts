@@ -1,5 +1,6 @@
 import type { SnapshotExtras } from '../net/protocol.ts';
 import { BONUS_LABELS } from '../sim/extras.ts';
+import type { Lesson } from '../sim/tutorial.ts';
 import type { InteractDevice } from '../sim/types.ts';
 import type { ActionTarget } from './PlayerInteractions.ts';
 import type { ControlScheme } from './input/types.ts';
@@ -12,10 +13,19 @@ export const ACTION_LABELS: Readonly<Record<ControlScheme, string>> = {
 };
 
 export const CONTROLS_HINTS: Readonly<Record<ControlScheme, string>> = {
-  xr: 'Manettes : stick déplacer / snap-turn · gâchette tirer · grip agripper · A/X confort · B/Y calibrer | Mains : pincement gauche avancer · pincement droit tirer · poing agripper',
+  xr: 'Manettes : stick déplacer / snap-turn · gâchette tirer · grip agripper · A confort · B/Y calibrer · X parler · clic stick gauche : son et voix | Mains : pincement gauche avancer · pincement droit tirer · poing agripper',
   keyboard:
-    'WASD / ZQSD : déplacer · Souris : regarder · Clic gauche : tirer · Clic droit : action · C : s’accroupir · N : son · Échap : libérer la souris',
+    'WASD / ZQSD : déplacer · Souris : regarder · Clic gauche : tirer · Clic droit : action · C : s’accroupir · T : parler · P : son et voix · Échap : libérer la souris',
   touch: '',
+};
+
+/** Commande rappelée au coureur avec la consigne du tutoriel. */
+export const LESSON_CONTROLS: Readonly<
+  Record<ControlScheme, Readonly<Record<NonNullable<Lesson['control']>, string>>>
+> = {
+  xr: { move: 'stick gauche', fire: 'gâchette', action: 'grip' },
+  keyboard: { move: 'ZQSD / WASD', fire: 'clic gauche', action: 'clic droit maintenu' },
+  touch: { move: 'manche gauche', fire: 'bouton Tir', action: 'bouton Action maintenu' },
 };
 
 const DEVICE_LABELS: Readonly<Record<InteractDevice, string>> = {

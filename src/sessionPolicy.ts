@@ -1,7 +1,10 @@
+import { isAiSkillName, type AiSkillName } from './ai/skill.ts';
 import type { VrInactiveReason } from './net/protocol.ts';
 import type { GameStatus } from './sim/types.ts';
 
 export const DESKTOP_SESSION_PARAM = 'desktop';
+/** `?tuto=1` : commence par le tutoriel à deux. */
+export const TUTORIAL_PARAM = 'tuto';
 export const DESKTOP_SESSION_VALUE = '1';
 export const DESKTOP_SESSION_BANNER_TEXT =
   'Session de bureau — pause d’arrière-plan désactivée';
@@ -42,10 +45,34 @@ export function parseDesktopSessionFlag(
   return params.get(DESKTOP_SESSION_PARAM) === DESKTOP_SESSION_VALUE;
 }
 
-/** Niveau de départ demandé par `?level=N` (1 par défaut) ; borné ensuite par la simulation. */
+/** Niveau de départ demandé par `?level=N` (1 par défaut) ; borné ensuite par le catalogue. */
 export function parseStartLevel(params: URLSearchParams): number {
   const level = Number(params.get('level'));
   return Number.isInteger(level) && level > 0 ? level : 1;
+}
+
+export function parseTutorialFlag(params: URLSearchParams): boolean {
+  return params.get(TUTORIAL_PARAM) === '1';
+}
+
+/** Partenaire IA demandé par `?ai=novice|normal|expert` ; toute autre valeur vaut `normal`. */
+export function parseAiSkill(params: URLSearchParams): AiSkillName | null {
+  const value = params.get('ai');
+  if (value === null) return null;
+  return isAiSkillName(value) ? value : 'normal';
+}
+
+/** Carte imposée par `?seed=N`, ou `null` pour une carte tirée au hasard. */
+export function parseSeed(params: URLSearchParams): number | null {
+  return parseSeedText(params.get('seed') ?? '');
+}
+
+/** Numéro de carte saisi par le joueur, ou `null` s'il n'est pas valide. */
+export function parseSeedText(text: string): number | null {
+  const value = text.trim();
+  if (!/^\d{1,10}$/.test(value)) return null;
+  const seed = Number(value);
+  return seed <= 0xffff_ffff ? seed : null;
 }
 
 /**
@@ -54,12 +81,28 @@ export function parseStartLevel(params: URLSearchParams): number {
  */
 export function buildModeUrl(
   mode: AppMode,
-  options?: { code?: string; desktopSession?: boolean; basePath?: string },
+  options?: {
+    code?: string;
+    ai?: AiSkillName;
+    seed?: number | null;
+    tutorial?: boolean;
+    desktopSession?: boolean;
+    basePath?: string;
+  },
 ): string {
   const params = new URLSearchParams();
   params.set('mode', mode);
   if (options?.code) {
     params.set('code', options.code);
+  }
+  if (options?.ai) {
+    params.set('ai', options.ai);
+  }
+  if (typeof options?.seed === 'number') {
+    params.set('seed', String(options.seed));
+  }
+  if (options?.tutorial === true) {
+    params.set(TUTORIAL_PARAM, '1');
   }
   if (options?.desktopSession === true) {
     params.set(DESKTOP_SESSION_PARAM, DESKTOP_SESSION_VALUE);

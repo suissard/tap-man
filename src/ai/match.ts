@@ -8,9 +8,8 @@ import { AiRunner } from './RunnerBot.ts';
 import { AI_SKILLS, type AiSkillName } from './skill.ts';
 
 export interface MatchOptions {
-  /** Graine de la carte. */
+  /** Graine du niveau. */
   seed: number;
-  level: number;
   runner: AiSkillName;
   /** `null` : le coureur joue seul, sans personne sur la carte. */
   hand: AiSkillName | null;
@@ -23,6 +22,7 @@ export interface MatchOptions {
 
 export interface MatchResult {
   seed: number;
+  /** Difficulté de la graine au catalogue (1 à 5), mesurée ou estimée. */
   level: number;
   attempt: number;
   outcome: 'victory' | 'defeat' | 'timeout';
@@ -62,8 +62,8 @@ function findAttacker(state: SimState): GhostKind | null {
  * déterministe : les mêmes options donnent toujours le même résultat.
  */
 export function playMatch(options: MatchOptions): MatchResult {
-  const { seed, level, attempt = 0, maxSeconds = DEFAULT_MAX_SECONDS } = options;
-  const state = createSimState(seed, 1, level, options.tuning);
+  const { seed, attempt = 0, maxSeconds = DEFAULT_MAX_SECONDS } = options;
+  const state = createSimState(seed, 1, options.tuning);
   markVrReady(state);
   const botSeed = (seed ^ Math.imul(attempt + 1, 0x9e3779b1)) >>> 0;
   const runner = new AiRunner(AI_SKILLS[options.runner], botSeed);

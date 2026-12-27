@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GATE_FROM_LEVEL, WALL_HEIGHT } from '../sim/constants.ts';
+import { WALL_HEIGHT } from '../sim/constants.ts';
 import { deriveVaultCode, formatRomanDigits } from '../sim/doorCode.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import { computeTwinRope } from '../sim/rope.ts';
@@ -331,7 +331,7 @@ export class GadgetView {
     this.updateSky(synced.gadgets.lock, viewer);
     const { layout } = this;
     if (!layout) return;
-    const { gadgets, level } = synced;
+    const { gadgets } = synced;
     // Première image : tout est posé directement à sa place.
     const ease = this.settled ? Math.min(1, dt * 5) : 1;
     this.settled = true;
@@ -339,8 +339,7 @@ export class GadgetView {
     this.sliders.forEach((mesh, i) => {
       const slider = layout.sliders[i];
       if (!slider) return;
-      const moved = gadgets.sliders[i];
-      mesh.material.color.set(moved === undefined ? '#223564' : '#6d28d9');
+      const moved = gadgets.sliders[i] === true;
       const goal = gridToWorld(
         moved ? slider.to.col : slider.from.col,
         moved ? slider.to.row : slider.from.row,
@@ -377,14 +376,12 @@ export class GadgetView {
       });
     });
 
-    const gateActive = level >= GATE_FROM_LEVEL;
     if (this.leverRoot && this.leverArm) {
-      this.leverRoot.visible = gateActive;
       const goal = gadgets.leverHeld || gadgets.gateOpen ? 0.7 : -0.7;
       this.leverArm.rotation.x += (goal - this.leverArm.rotation.x) * ease;
     }
     if (this.slab) {
-      this.slab.visible = gateActive && !gadgets.gateOpen;
+      this.slab.visible = !gadgets.gateOpen;
       this.slab.material.emissiveIntensity = 0.3 + gadgets.gateProgress * 1.5;
     }
   }

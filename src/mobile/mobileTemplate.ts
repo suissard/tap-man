@@ -1,4 +1,6 @@
+import { AI_SKILLS, AI_SKILL_LABELS, type AiSkillName } from '../ai/skill.ts';
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
+import { MAX_LEVEL } from '../sim/constants.ts';
 import { renderGhostSvg } from './ghostSvg.ts';
 
 export const MOBILE_HELP_TEXT =
@@ -9,6 +11,15 @@ export interface MobileTemplateOptions {
   playUrl: string;
   desktopSession: boolean;
   audioLabel: string;
+}
+
+/** Liste déroulante des niveaux d'IA, commune à l'accueil et au salon. */
+export function renderAiSkillSelect(id: string): string {
+  const options = (Object.keys(AI_SKILLS) as AiSkillName[]).map(
+    (name) =>
+      `<option value="${name}"${name === 'normal' ? ' selected' : ''}>${AI_SKILL_LABELS[name]}</option>`,
+  );
+  return `<select class="ai-select" id="${id}" aria-label="Niveau de l’IA">${options.join('')}</select>`;
 }
 
 /** Structure HTML de l'interface mobile hôte. */
@@ -37,6 +48,8 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
         </div>
       </div>
 
+      <section class="tuto-card hidden" id="tutorial-card" role="status"></section>
+
       <div class="mobile-stage">
         <canvas class="mobile-canvas" id="mobile-canvas"></canvas>
         <div class="stage-flash" id="stage-flash" aria-hidden="true"></div>
@@ -57,6 +70,27 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
             </div>
             <a class="lobby-link" href="${options.playUrl}" target="_blank" rel="noopener">Ouvrir la vue du coureur</a>
           </div>
+          <div class="lobby-map" id="lobby-map">
+            <button class="btn" id="btn-tutorial" type="button"></button>
+            <div class="row" id="map-fields">
+              <label class="ai-level">Niveau
+                <select class="ai-select" id="map-level">
+                  ${Array.from({ length: MAX_LEVEL }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}
+                </select>
+              </label>
+              <label class="ai-level">Carte n°
+                <input class="ai-select seed-input" id="map-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" />
+              </label>
+            </div>
+            <span class="lobby-hint" id="map-note"></span>
+          </div>
+          <div class="lobby-ai" id="lobby-ai">
+            <span class="lobby-hint" id="lobby-ai-hint">Personne pour courir ?</span>
+            <div class="row">
+              ${renderAiSkillSelect('ai-skill')}
+              <button class="btn" id="btn-ai-start" type="button">Jouer avec une IA</button>
+            </div>
+          </div>
         </div>
 
         <div class="hud-effects hidden" id="hud-effects"></div>
@@ -66,6 +100,8 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
           <span>Le coureur doit réarmer le disjoncteur : il crépite.</span>
         </div>
         <div class="lock-screen hidden" id="lock-screen"></div>
+        <div class="ai-speech hidden" id="ai-speech" role="status"></div>
+        <div class="voice-partner hidden" id="voice-partner">Le coureur parle</div>
 
         <div class="banner hidden" id="mobile-banner">
           <span id="mobile-banner-text"></span>
@@ -98,6 +134,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
               <div><dt>Meilleure série</dt><dd id="stat-combo"></dd></div>
               <div><dt>Temps</dt><dd id="stat-time"></dd></div>
             </dl>
+            <p class="lobby-hint" id="gameover-map"></p>
             <button class="btn btn-cta" id="btn-restart-modal" type="button">
               Nouvelle partie
             </button>
@@ -106,10 +143,15 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
         </div>
 
         <div class="overlay overlay-fixed hidden" id="tuning-overlay" role="dialog" aria-modal="true" aria-labelledby="tuning-title"></div>
+        <div class="overlay overlay-fixed hidden" id="voice-overlay" role="dialog" aria-modal="true" aria-labelledby="voice-title"></div>
         <div class="overlay overlay-fixed hidden" id="door-code-overlay" role="dialog" aria-modal="true" aria-labelledby="door-code-title"></div>
       </div>
 
       <div class="mobile-dock">
+        <div class="voice-bar" id="voice-bar">
+          <button class="btn voice-talk" id="btn-talk" type="button" data-voice="off">Activer le micro</button>
+          <button class="icon-btn icon-voice" id="btn-voice" type="button" title="Son et voix" aria-label="Son et voix">Son et voix</button>
+        </div>
         <div class="energy-wrap" id="energy-wrap">
           <div class="energy-track"><div class="energy-fill" id="energy-fill"></div></div>
           <span class="energy-label">Énergie du doigt</span>

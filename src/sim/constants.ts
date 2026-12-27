@@ -5,8 +5,6 @@ export const MAX_FRAME_DT = 0.1;
 export const NETWORK_SYNC_HZ = 30;
 export const NETWORK_SYNC_INTERVAL = 1 / NETWORK_SYNC_HZ;
 
-export const MAZE_COLS = 15;
-export const MAZE_ROWS = 15;
 export const CELL_SIZE = 2.0;
 export const WALL_HEIGHT = 3.2;
 
@@ -43,6 +41,8 @@ export const GHOST_RADIUS = 0.4;
 export const STALKER_SPEED = 2.4;
 export const SHY_SPEED = 4.6;
 export const MIN_GHOST_SPAWN_BFS_DISTANCE = 8;
+/** Distance minimale à vol d'oiseau (cellules) : le Spectre traverse les murs. */
+export const MIN_GHOST_SPAWN_STRAIGHT_DISTANCE = 5;
 
 /** Alphabet sans caractères ambigus (I, O, 0, 1 exclus) pour les codes de salle à 4 caractères. */
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -62,8 +62,10 @@ export const MAX_LIGHTS = 24;
 /** Glissement (m) à partir duquel un appui devient un tracé : le doigt géant ne tombe pas. */
 export const TRACE_START_METERS = 0.7;
 
-/* --- Fantômes des niveaux 2 et 3 --- */
+/** Paliers de difficulté mesurée, de 1 à `MAX_LEVEL` (`difficulty.ts`). */
 export const MAX_LEVEL = 5;
+
+/* --- Rampant, Électrique et Spectre --- */
 export const CRAWLER_SPEED_STRAIGHT = 3.6;
 export const CRAWLER_SPEED_TURN = 1.9;
 /** Absence d'un fantôme écrasé par le doigt avant sa réapparition au point de départ. */
@@ -155,8 +157,7 @@ export const TWIN_PEEK_SECONDS = 1.8;
 export const TWIN_HIDEOUT_REFRESH_SECONDS = 0.3;
 
 /* --- Mécanismes du labyrinthe --- */
-export const SLIDERS_FROM_LEVEL = 2;
-export const GATE_FROM_LEVEL = 3;
+/** Nombre maximal de murs coulissants dans un niveau. */
 export const SLIDER_COUNT = 3;
 export const SLIDER_ENERGY_COST = 10;
 export const SLIDER_COOLDOWN_SECONDS = 2.0;

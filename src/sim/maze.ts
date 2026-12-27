@@ -1,5 +1,10 @@
-import { CELL_SIZE, MAZE_COLS, MAZE_ROWS, MIN_GHOST_SPAWN_BFS_DISTANCE } from './constants.ts';
+import {
+  CELL_SIZE,
+  MIN_GHOST_SPAWN_BFS_DISTANCE,
+  MIN_GHOST_SPAWN_STRAIGHT_DISTANCE,
+} from './constants.ts';
 import { computeGadgetLayout, movePelletsOffDoors } from './gadgetLayout.ts';
+import { planLevel, type LevelPlan } from './levelPlan.ts';
 import { createRng } from './rng.ts';
 import type { CellValue, GridCell, MazeData, Vec2 } from './types.ts';
 
@@ -99,16 +104,10 @@ export function isMazeConnected(maze: MazeData): boolean {
 /**
  * Génère un labyrinthe connexe déterministe (DFS itératif + ouvertures de boucles façon Pac-Man).
  * Garantit des bordures fermées et une connectivité totale de toutes les cellules sol.
+ * Taille, ouverture, pastilles et mécanismes suivent la composition tirée de la même graine.
  */
-export function generateMaze(
-  seed: number,
-  cols = MAZE_COLS,
-  rows = MAZE_ROWS,
-  cellSize = CELL_SIZE,
-): MazeData {
-  // Force des dimensions impaires pour aligner les murs et les couloirs.
-  const safeCols = cols % 2 === 1 ? Math.max(7, cols) : Math.max(7, cols + 1);
-  const safeRows = rows % 2 === 1 ? Math.max(7, rows) : Math.max(7, rows + 1);
+export function generateMaze(seed: number, plan: LevelPlan = planLevel(seed)): MazeData {
+  const { cols: safeCols, rows: safeRows } = plan;
   const rng = createRng(seed);
 
   const cells: CellValue[] = new Array<CellValue>(safeCols * safeRows).fill(1);
@@ -152,7 +151,7 @@ export function generateMaze(
     stack.push(pick.next);
   }
 
-  // Ouvre ~18 % des murs internes séparant deux couloirs pour créer des boucles tactiques.
+  // Ouvre une partie des murs internes séparant deux couloirs pour créer des boucles tactiques.
   const removableWalls: GridCell[] = [];
   for (let r = 1; r < safeRows - 1; r += 1) {
     for (let c = 1; c < safeCols - 1; c += 1) {
@@ -167,7 +166,7 @@ export function generateMaze(
     }
   }
   rng.shuffle(removableWalls);
-  const braidCount = Math.floor(removableWalls.length * 0.18);
+  const braidCount = Math.floor(removableWalls.length * plan.openness);
   for (let i = 0; i < braidCount; i += 1) {
     const w = removableWalls[i] as GridCell;
     carve(w.col, w.row);
@@ -245,7 +244,7 @@ export function generateMaze(
     }
   }
 
-  // Placement déterministe des pastilles : une partie représentative des cellules sol (~40 max).
+  // Placement déterministe des pastilles : une partie représentative des cellules sol.
   const candidatePellets: GridCell[] = [];
   for (const entry of walkableCells) {
     const { col, row } = entry.cell;
@@ -256,7 +255,7 @@ export function generateMaze(
     }
   }
   rng.shuffle(candidatePellets);
-  const pelletCount = Math.min(36, candidatePellets.length);
+  const pelletCount = Math.min(plan.pelletCount, candidatePellets.length);
   const pelletCells = candidatePellets
     .slice(0, pelletCount)
     .sort((a, b) => a.row - b.row || a.col - b.col);
@@ -265,7 +264,7 @@ export function generateMaze(
     seed: seed >>> 0,
     cols: safeCols,
     rows: safeRows,
-    cellSize,
+    cellSize: CELL_SIZE,
     cells,
     playerSpawn,
     exitCell,
@@ -275,14 +274,14 @@ export function generateMaze(
     },
     pelletCells,
   };
-  maze.gadgets = computeGadgetLayout(maze);
+  maze.gadgets = computeGadgetLayout(maze, plan);
   movePelletsOffDoors(maze);
   return maze;
 }
 
 /**
- * Choisit de façon déterministe `count` cellules de départ pour les fantômes des niveaux
- * supérieurs : loin du joueur (BFS), puis les plus éloignées possible des autres fantômes.
+ * Choisit de façon déterministe `count` cellules de départ pour les fantômes autres que le
+ * Traqueur et le Timide : loin du joueur (par les couloirs et à vol d'oiseau), puis les plus éloignées possible des autres fantômes.
  */
 export function pickExtraGhostSpawns(
   maze: MazeData,
@@ -298,7 +297,10 @@ export function pickExtraGhostSpawns(
       const d = dist[cellIndex(col, row, maze.cols)] ?? -1;
       if (d <= 0 || !isAllowed({ col, row })) continue;
       any.push({ col, row });
-      if (d >= MIN_GHOST_SPAWN_BFS_DISTANCE) far.push({ col, row });
+      const straight = Math.hypot(col - maze.playerSpawn.col, row - maze.playerSpawn.row);
+      if (d >= MIN_GHOST_SPAWN_BFS_DISTANCE && straight >= MIN_GHOST_SPAWN_STRAIGHT_DISTANCE) {
+        far.push({ col, row });
+      }
     }
   }
   const pool = far.length > 0 ? far : any;

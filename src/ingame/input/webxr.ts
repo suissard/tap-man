@@ -13,6 +13,11 @@ import type { HandPose, PlayerInputFrame, PlayerInputSource } from './types.ts';
 const SNAP_TURN_RAD = Math.PI / 6; // ±30°
 const SNAP_TURN_ACTIVATE = 0.7;
 const SNAP_TURN_RELEASE = 0.3;
+/** Bouche estimée sous et devant le casque, et distance (m) d'une main « devant la bouche ». */
+const MOUTH_DOWN = 0.09;
+const MOUTH_FORWARD = 0.08;
+const MOUTH_ENTER = 0.17;
+const MOUTH_LEAVE = 0.23;
 
 /**
  * Adaptateur WebXR natif pour casque VR conforme au standard WebXR (manettes et suivi des mains).
@@ -37,6 +42,8 @@ export class WebXrInputAdapter implements PlayerInputSource {
   private lastCalibrateDown = false;
   private lastComfortDown = false;
   private lastRecenterDown = false;
+  private lastVoiceMenuDown = false;
+  private handNearMouth = false;
   private snapTurnArmed = true;
   private fallbackYaw = 0;
   private lastHeadLocalYaw = 0;
@@ -145,6 +152,8 @@ export class WebXrInputAdapter implements PlayerInputSource {
     let calibrateDown = false;
     let comfortDown = false;
     let recenterDown = false;
+    let talkHeld = false;
+    let voiceMenuDown = false;
     const deadzone = 0.15;
 
     const controllers = this.controllersScratch;
@@ -188,9 +197,18 @@ export class WebXrInputAdapter implements PlayerInputSource {
 
       const squeeze = gp.buttons[1]?.pressed ?? false;
       if (squeeze) itemDown = true;
-      if (gp.buttons[4]?.pressed) comfortDown = true;
+      // Avec deux manettes, la gauche est dédiée à la voix : X pour parler, clic du stick
+      // pour les réglages. Une manette seule garde confort et recentrage.
+      const isVoiceHand = hand === 'left' && controllers.length > 1;
+      if (gp.buttons[4]?.pressed) {
+        if (isVoiceHand) talkHeld = true;
+        else comfortDown = true;
+      }
       if (gp.buttons[5]?.pressed) calibrateDown = true;
-      if (gp.buttons[3]?.pressed) recenterDown = true;
+      if (gp.buttons[3]?.pressed) {
+        if (isVoiceHand) voiceMenuDown = true;
+        else recenterDown = true;
+      }
 
       // Convention WebXR standard : axes[2] (X) et axes[3] (Y) = thumbstick principal.
       const axX = gp.axes.length >= 4 ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
@@ -314,6 +332,20 @@ export class WebXrInputAdapter implements PlayerInputSource {
     this.lastComfortDown = comfortDown;
     const recenterPressed = recenterDown && !this.lastRecenterDown;
     this.lastRecenterDown = recenterDown;
+    const voiceMenuPressed = voiceMenuDown && !this.lastVoiceMenuDown;
+    this.lastVoiceMenuDown = voiceMenuDown;
+    if (viewerPose) {
+      const head = viewerPose.transform.position;
+      const mouthX = head.x - Math.sin(headLocalYaw) * MOUTH_FORWARD;
+      const mouthY = head.y - MOUTH_DOWN;
+      const mouthZ = head.z - Math.cos(headLocalYaw) * MOUTH_FORWARD;
+      const reach = this.handNearMouth ? MOUTH_LEAVE : MOUTH_ENTER;
+      this.handNearMouth = hands.some(
+        ({ x, y, z }) => Math.hypot(x - mouthX, y - mouthY, z - mouthZ) < reach,
+      );
+    } else {
+      this.handNearMouth = false;
+    }
 
     return {
       moveForward,
@@ -335,6 +367,9 @@ export class WebXrInputAdapter implements PlayerInputSource {
       calibratePressed,
       comfortCyclePressed,
       recenterPressed,
+      talkHeld,
+      handNearMouth: this.handNearMouth,
+      voiceMenuPressed,
       snapTurnDelta,
       xrActive: true,
     };

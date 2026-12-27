@@ -1,4 +1,3 @@
-import { GATE_FROM_LEVEL } from '../sim/constants.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import { computeTwinRope } from '../sim/rope.ts';
 import type { GridCell, SimState, WallMount } from '../sim/types.ts';
@@ -57,17 +56,14 @@ function drawMount(p: MapPainter, mount: WallMount, icon: string, color: string)
 
 /** Portes, murs coulissants et mécanismes, sous les pastilles et les fantômes. */
 export function drawGadgets(p: MapPainter, state: SimState): void {
-  const { maze, gadgets, level } = state;
+  const { maze, gadgets } = state;
   const layout = maze.gadgets;
   if (!layout) return;
   const cs = maze.cellSize;
   const pulse = 0.5 + 0.5 * Math.sin(p.nowMs * 0.006);
 
   layout.sliders.forEach((slider, i) => {
-    const moved = gadgets.sliders[i];
-    // Avant l'apparition des murs coulissants, ce sont des murs ordinaires.
-    // (dessinés avec le décor).
-    if (moved === undefined) return;
+    const moved = gadgets.sliders[i] === true;
     const at = moved ? slider.to : slider.from;
     const goal = moved ? slider.from : slider.to;
     drawBlock(p, at, cs, gadgets.sliderCooldown > 0 ? '#4c1d95' : '#7c3aed', '#c4b5fd');
@@ -87,7 +83,7 @@ export function drawGadgets(p: MapPainter, state: SimState): void {
 
   if (layout.crank) drawMount(p, layout.crank, '⚙', '#fde68a');
 
-  if (layout.gate && level >= GATE_FROM_LEVEL && !gadgets.gateOpen) {
+  if (layout.gate && !gadgets.gateOpen) {
     drawBlock(p, layout.gate.door, cs, '#155e75', '#22d3ee');
     drawMount(p, layout.gate.lever, '⏻', gadgets.leverHeld ? '#4ade80' : '#67e8f9');
     const slab = gridToWorld(layout.gate.slab.col, layout.gate.slab.row, cs);

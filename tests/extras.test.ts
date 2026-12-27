@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { planWith } from './helpers/levels.ts';
 import {
   CRUSH_RESPAWN_SECONDS,
   LIGHT_SECONDS,
@@ -10,7 +11,6 @@ import {
 } from '../src/sim/constants.ts';
 import { createSimState, handleFingerCommand, stepSimulation } from '../src/sim/engine.ts';
 import { consumeHeldItem, findTeleportTarget } from '../src/sim/extras.ts';
-import { LEVEL_GHOSTS } from '../src/sim/ghosts.ts';
 import { gridToWorld, isWallAtCell, isWallAtWorld, worldToGrid } from '../src/sim/maze.ts';
 import { stepPlayerMovement } from '../src/sim/player.ts';
 import type { GhostKind, GhostState, SimState } from '../src/sim/types.ts';
@@ -20,8 +20,7 @@ const DT = 1 / 60;
 
 /** Partie du premier niveau contenant les fantômes demandés, les autres étant retirés. */
 function game(kinds: GhostKind[] = [], seed = 11): SimState {
-  const level = LEVEL_GHOSTS.findIndex((present) => kinds.every((kind) => present.includes(kind))) + 1;
-  const state = createSimState(seed, 1, level);
+  const state = createSimState(seed, 1, undefined, planWith(kinds));
   state.status = 'playing';
   state.ghosts = state.ghosts.filter((g) => kinds.includes(g.kind));
   return state;
@@ -44,21 +43,9 @@ function pressOn(state: SimState, target: { x: number; z: number }): void {
 }
 
 describe('Niveaux', () => {
-  it('ajoute les fantômes par niveau, sur des cellules libres et distinctes', () => {
-    for (const [i, kinds] of LEVEL_GHOSTS.entries()) {
-      for (let seed = 0; seed < 40; seed += 1) {
-        const state = createSimState(seed, 1, i + 1);
-        expect(state.ghosts.map((g) => g.kind)).toEqual(kinds);
-        expect(new Set(state.ghosts.map((g) => g.id)).size).toBe(kinds.length);
-        expect(new Set(state.ghosts.map((g) => `${g.x}:${g.z}`)).size).toBe(kinds.length);
-        expect(state.ghosts.some((g) => isWallAtWorld(state.maze, g.x, g.z))).toBe(false);
-      }
-    }
-  });
-
   it('reste stable : aucun fantôme terrestre ne finit dans un mur en 20 s', () => {
     for (let seed = 0; seed < 10; seed += 1) {
-      const state = createSimState(seed, 1, 1 + (seed % 5));
+      const state = createSimState(seed);
       state.status = 'playing';
       state.player.invincibleRemaining = 1e9;
       run(state, 20);

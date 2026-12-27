@@ -16,17 +16,19 @@ import { getFingerRadius } from '../sim/finger.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import type { LaserRay } from '../sim/laser.ts';
 import { cloneTuning, getSimTuning, isValidTuning, type Tuning } from '../sim/tuning.ts';
+import { LESSONS } from '../sim/tutorial.ts';
 
-export const PROTOCOL_VERSION = 5;
+/** À incrémenter aussi quand le générateur change : une graine doit donner la même carte partout. */
+export const PROTOCOL_VERSION = 7;
 
 /**
  * Bornes sémantiques du décodeur réseau.
  * Chaque constante couvre ce que la simulation peut réellement produire avec une marge explicite,
  * afin de rejeter sans exception les paquets hors bornes ou abusifs.
  */
-/** Nombre maximal de fantômes dans un snapshot (marge sur les 7 du niveau 5 dans `LEVEL_GHOSTS`). */
+/** Nombre maximal de fantômes dans un snapshot (marge sur les 7 au plus de `planLevel`). */
 export const MAX_PROTOCOL_GHOSTS = 16;
-/** Nombre maximal de pastilles dans un snapshot ou événement (le générateur en produit 36). */
+/** Nombre maximal de pastilles dans un snapshot ou événement (le générateur en produit 48 au plus). */
 export const MAX_PROTOCOL_PELLETS = 4096;
 /** Numéro de séquence, d'époque ou de tick maximal accepté (entier dans `[0, 2^31 - 1]`). */
 export const MAX_PROTOCOL_SEQ = 0x7fff_ffff;
@@ -93,6 +95,13 @@ export interface SnapshotExtras {
   ammo: number;
 }
 
+/** Étape du tutoriel, commune aux deux écrans. */
+export interface SnapshotTutorial {
+  step: number;
+  /** Vrai pendant les félicitations, avant l'étape suivante. */
+  done: boolean;
+}
+
 export interface SnapshotPlayer {
   x: number;
   z: number;
@@ -135,6 +144,8 @@ export interface HostSnapshotPacket {
   invincibleRemaining: number;
   hostTimeMs: number;
   tuning: Tuning;
+  /** `null` dans une partie normale. */
+  tutorial: SnapshotTutorial | null;
 }
 
 export type RealtimeMessage = VrPosePacket | HostSnapshotPacket;
@@ -211,6 +222,15 @@ export interface HostStatusMessage {
   reason?: 'background' | 'manual';
 }
 
+/** Micro d'un joueur, dans les deux sens : sert à montrer à l'autre qui parle. */
+export interface VoiceStateMessage {
+  v: typeof PROTOCOL_VERSION;
+  t: 'voice';
+  /** Le micro est ouvert, même si le joueur se tait. */
+  on: boolean;
+  talking: boolean;
+}
+
 export interface RestartEventMessage {
   v: typeof PROTOCOL_VERSION;
   t: 'restart_evt';
@@ -241,6 +261,7 @@ export type ReliableMessage =
   | GameOverEventMessage
   | HostStatusMessage
   | RestartEventMessage
+  | VoiceStateMessage
   | { v: typeof PROTOCOL_VERSION; t: 'ping'; id: number; sentAtMs: number }
   | { v: typeof PROTOCOL_VERSION; t: 'pong'; id: number; sentAtMs: number };
 
@@ -294,6 +315,12 @@ export function createHostStatus(
   return reason !== undefined
     ? { v: PROTOCOL_VERSION, t: 'host_status', paused, reason }
     : { v: PROTOCOL_VERSION, t: 'host_status', paused };
+}
+
+export function createVoiceState(
+  params: Omit<VoiceStateMessage, 'v' | 't'>,
+): VoiceStateMessage {
+  return { v: PROTOCOL_VERSION, t: 'voice', ...params };
 }
 
 export function createGameOverEvent(
@@ -448,6 +475,9 @@ export function buildHostSnapshot(
     invincibleRemaining: round3(state.player.invincibleRemaining),
     hostTimeMs,
     tuning: cloneTuning(getSimTuning(state)),
+    tutorial: state.tutorial
+      ? { step: state.tutorial.step, done: state.tutorial.praise > 0 }
+      : null,
   };
 }
 
@@ -470,6 +500,7 @@ export interface ClientSyncedState {
   invincibleRemaining: number;
   hostTimeMs: number;
   tuning: Tuning;
+  tutorial: SnapshotTutorial | null;
 }
 
 /** Convertit un snapshot autoritaire en état directement exploitable par le rendu VR. */
@@ -497,6 +528,7 @@ export function applyHostSnapshot(
     invincibleRemaining: snapshot.invincibleRemaining,
     hostTimeMs: snapshot.hostTimeMs,
     tuning: cloneTuning(snapshot.tuning),
+    tutorial: snapshot.tutorial,
   };
 }
 
@@ -613,6 +645,15 @@ function isValidGadgets(v: unknown): v is GadgetsPublicState {
   );
 }
 
+function isValidTutorial(v: unknown): v is SnapshotTutorial | null {
+  return (
+    v === null ||
+    (isObjectRecord(v) &&
+      isIntInRange(v.step, 0, LESSONS.length - 1) &&
+      typeof v.done === 'boolean')
+  );
+}
+
 function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
   if (!isObjectRecord(parsed)) return false;
   if (parsed.v !== PROTOCOL_VERSION || parsed.t !== 's') return false;
@@ -653,7 +694,8 @@ function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
     !isFiniteNumber(parsed.lives) ||
     !isFiniteNumber(parsed.invincibleRemaining) ||
     !isFiniteNumber(parsed.hostTimeMs) ||
-    !isValidTuning(parsed.tuning)
+    !isValidTuning(parsed.tuning) ||
+    !isValidTutorial(parsed.tutorial)
   ) {
     return false;
   }
@@ -848,6 +890,10 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         ) {
           return null;
         }
+        return parsed as unknown as ReliableMessage;
+      }
+      case 'voice': {
+        if (typeof parsed.on !== 'boolean' || typeof parsed.talking !== 'boolean') return null;
         return parsed as unknown as ReliableMessage;
       }
       case 'ping':

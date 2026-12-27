@@ -22,7 +22,7 @@ describe('Reprise de la partie après rechargement du mobile', () => {
   });
 
   it('restaure salle, progression et fantômes, en pause', () => {
-    const state = createSimState(77, 4, 2);
+    const state = createSimState(77, 4);
     state.status = 'playing';
     for (let i = 0; i < 120; i += 1) stepSimulation(state, 1 / 60);
     state.player.lives = 2;
@@ -33,7 +33,7 @@ describe('Reprise de la partie après rechargement du mobile', () => {
 
     const loaded = loadSavedGame(storage, 2000);
     expect(loaded?.roomCode).toBe('F8K2');
-    expect(loaded?.state).toMatchObject({ roundId: 4, level: 2, status: 'waiting', poseEpoch: 1 });
+    expect(loaded?.state).toMatchObject({ roundId: 4, level: state.level, status: 'waiting', poseEpoch: 1 });
     expect(loaded?.state.tick).toBe(state.tick);
     expect(loaded?.state.player.lives).toBe(2);
     expect(loaded?.state.finger.phase).toBe('idle');

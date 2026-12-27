@@ -31,6 +31,7 @@ varying vec2 vPoint;
 uniform float uTime;
 uniform float uOpen;
 uniform float uLight;
+uniform float uTalk;
 uniform vec2 uLook;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -68,12 +69,17 @@ void main() {
   vec2 side = vec2(p.x < 0.0 ? -eyeCenter.x : eyeCenter.x, eyeCenter.y);
   float pupil = blob(p, side + uLook * vec2(0.05, 0.045), vec2(0.06, 0.066), 0.6);
 
+  // Bouche : n'apparaît que lorsque le joueur mobile parle.
+  float syllable = 0.35 + 0.65 * abs(sin(uTime * 9.0) * sin(uTime * 5.3 + 1.0));
+  float mouth = blob(p, vec2(0.0, -0.08), vec2(0.11, 0.015 + 0.06 * syllable * uTalk), 0.5) * uTalk;
+
   float haze = 0.75 + 0.35 * noise(vPoint * 2.2 - uTime * 0.02);
   vec3 color = mix(vec3(0.06, 0.095, 0.27), vec3(0.13, 0.105, 0.32), vPoint.y * 0.5 + 0.5) * haze;
   color = mix(color, vec3(0.006, 0.009, 0.028), body * 0.9);
   color += vec3(0.30, 0.24, 0.10) * halo;
   color = mix(color, vec3(0.85, 0.80, 0.55), eye * 0.85);
   color = mix(color, vec3(0.02, 0.015, 0.04), pupil * eye * 0.92);
+  color = mix(color, vec3(0.85, 0.80, 0.55), mouth * 0.8);
   // Voile laiteux par-dessus tout, puis tramage contre les bandes de dégradé.
   color = mix(color, vec3(0.06, 0.075, 0.19), 0.2);
   color += (hash(gl_FragCoord.xy) - 0.5) / 160.0;
@@ -89,11 +95,14 @@ void main() {
  */
 export class SkyGiant {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  /** Le joueur mobile parle : la bouche du géant bouge. */
+  talking = false;
   private readonly look = new THREE.Vector2(0, -0.6);
   private readonly uniforms = {
     uTime: { value: 0 },
     uOpen: { value: 1 },
     uLight: { value: 1 },
+    uTalk: { value: 0 },
     uLook: { value: this.look },
   };
 
@@ -136,6 +145,7 @@ export class SkyGiant {
     this.look.x += (Math.max(-1, Math.min(1, goalX)) - this.look.x) * ease;
     this.look.y += (Math.max(-1, Math.min(1, goalY)) - this.look.y) * ease;
 
+    this.uniforms.uTalk.value += (Number(this.talking) - this.uniforms.uTalk.value) * ease;
     this.uniforms.uTime.value = time % 3600;
     this.uniforms.uOpen.value = getGiantEyeOpen(time);
     this.uniforms.uLight.value = 1 - 0.65 * darkness;

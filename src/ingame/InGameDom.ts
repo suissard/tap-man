@@ -1,13 +1,23 @@
 import type { PeerDiagnostics } from '../net/peerSession.ts';
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
+import { MAX_LEVEL } from '../sim/constants.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
+import type { VoiceView } from '../voice/VoiceChat.ts';
+import { describeMic, describeMicShort, voiceTone } from '../voice/voiceLabels.ts';
+import { TUTORIAL_NAME } from '../sim/tutorial.ts';
 import type { VrHudView } from './hudState.ts';
 import type { TouchElements } from './input/touch.ts';
 import type { ControlScheme } from './input/types.ts';
 
+const SOLO_TIPS =
+  'Une IA tient la carte : elle écrase les fantômes et trace des chemins de lumière vers les pastilles. ' +
+  'Restez devant la porte dorée pour qu’elle saisisse le code, tenez le levier pour qu’elle appuie sur la dalle.';
+
 export interface InGameDomOptions {
   desktopSession: boolean;
   prefilledCode: string;
+  /** Une IA tient la carte : ni code à saisir, ni partenaire pour relancer la partie. */
+  solo: boolean;
   comfortLabel: string;
   audioLabel: string;
   seatedLabel: string;
@@ -17,6 +27,9 @@ export interface InGameDomOptions {
 
 export interface InGameDomHudInput {
   view: VrHudView;
+  /** Nom de la carte en cours, `null` tant qu'aucune partie n'est chargée. */
+  mapLabel: string | null;
+  tutorial: boolean;
   hostPaused: boolean;
   xrSupported: boolean;
   /** `null` tant qu'aucune partie n'est chargée. */
@@ -49,8 +62,15 @@ export class InGameDom {
   readonly readyEnterBtnEl: HTMLButtonElement;
   readonly readyScreenBtnEl: HTMLButtonElement;
   readonly retryBtnEl: HTMLButtonElement;
+  /** Relance la partie ; absent quand un joueur mobile s'en charge. */
+  readonly nextRoundBtnEl: HTMLButtonElement | null;
   readonly menuBtnEl: HTMLButtonElement;
+  /** Activent ou coupent le micro d'un clic (HUD, écran de départ). */
+  readonly micBtnEls: readonly HTMLButtonElement[];
+  readonly voiceBtnEl: HTMLButtonElement;
+  readonly voiceOverlayEl: HTMLElement;
   readonly touch: TouchElements;
+  readonly tutorialEl: HTMLElement;
 
   private readonly root: HTMLElement;
   private readonly joinOverlayEl: HTMLElement;
@@ -72,9 +92,11 @@ export class InGameDom {
   private readonly gameoverOverlayEl: HTMLElement;
   private readonly gameoverTitleEl: HTMLElement;
   private readonly gameoverDescEl: HTMLElement;
+  private readonly mapEls: readonly HTMLElement[];
   private readonly hintEl: HTMLElement;
   private readonly actionLabelEl: HTMLElement;
   private readonly touchAmmoEl: HTMLElement;
+  private readonly partnerVoiceEl: HTMLElement;
   private lastSignature = '';
 
   constructor(root: HTMLElement, options: InGameDomOptions) {
@@ -101,6 +123,7 @@ export class InGameDom {
           <button class="touch-btn touch-fire" id="touch-fire" type="button">
             <span>Tir</span><small id="touch-ammo">—</small>
           </button>
+          <button class="touch-btn touch-talk${options.solo ? ' hidden' : ''}" id="touch-talk" type="button" data-voice="off">Micro coupé</button>
         </div>
 
         <div class="vr-hud">
@@ -111,6 +134,7 @@ export class InGameDom {
             <span class="badge" id="vr-posture">Debout</span>
             <span class="badge badge-warn" id="vr-game-status">En attente</span>
             <span class="badge badge-ok hidden" id="vr-effects"></span>
+            <span class="badge badge-ok hidden" id="vr-partner-voice">Le mobile parle</span>
           </div>
           <div class="vr-hud-box">
             <span class="badge badge-warn" id="vr-net">Déconnecté</span>
@@ -123,6 +147,8 @@ export class InGameDom {
             <div class="hud-settings">
             <button class="btn btn-small" id="btn-comfort" type="button">${options.comfortLabel}</button>
             <button class="btn btn-small" id="btn-audio" type="button">${options.audioLabel}</button>
+            <button class="btn btn-small${options.solo ? ' hidden' : ''}" id="btn-mic" type="button" data-voice="off">Activer le micro</button>
+            <button class="btn btn-small" id="btn-voice" type="button">Son et voix</button>
             <button class="btn btn-small" id="btn-seated" type="button">${options.seatedLabel}</button>
             <button class="btn btn-small" id="btn-hands" type="button">${options.handsLabel}</button>
             <button class="btn btn-small" id="btn-hand-loco" type="button">${options.handLocoLabel}</button>
@@ -130,6 +156,9 @@ export class InGameDom {
             <button class="btn btn-small" id="btn-calibrate" type="button">Calibrer</button>
             <a class="btn btn-small" href="./">Accueil</a>
             </div>
+          </div>
+          <div class="tuto-slot">
+            <section class="tuto-card tuto-card-runner hidden" id="vr-tutorial" role="status"></section>
           </div>
         </div>
 
@@ -142,7 +171,7 @@ export class InGameDom {
 
         <div class="vr-controls-hint" id="controls-hint"></div>
 
-        <div class="overlay" id="join-overlay">
+        <div class="overlay${options.solo ? ' hidden' : ''}" id="join-overlay">
           <div class="modal">
             <h2>Entrer dans le labyrinthe</h2>
             <p>
@@ -169,14 +198,17 @@ export class InGameDom {
         <div class="overlay hidden" id="vr-ready-overlay">
           <div class="modal">
             <h2 id="vr-ready-title">Prêt à démarrer</h2>
+            <p class="status-text" id="vr-ready-map"></p>
             <p id="vr-ready-desc">
               La partie est en attente : aucun fantôme ne bouge tant que vous n’avez pas confirmé votre entrée.
             </p>
+            ${options.solo ? `<p class="status-text">${SOLO_TIPS}</p>` : ''}
             <div class="row">
               <button class="btn btn-success hidden" id="btn-ready-enter" type="button">
                 Entrer en VR
               </button>
               <button class="btn btn-success" id="btn-ready-screen" type="button">Démarrer</button>
+              <button class="btn${options.solo ? ' hidden' : ''}" id="btn-ready-mic" type="button" data-voice="off">Activer le micro</button>
             </div>
           </div>
         </div>
@@ -185,10 +217,19 @@ export class InGameDom {
           <div class="modal">
             <h2 id="vr-gameover-title">Partie terminée</h2>
             <p id="vr-gameover-desc"></p>
-            <p class="status-text">Le joueur mobile peut lancer une nouvelle partie.</p>
-            <a class="btn" href="./">Accueil</a>
+            <p class="status-text" id="vr-gameover-map"></p>
+            ${
+              options.solo
+                ? ''
+                : '<p class="status-text">Le joueur mobile peut lancer une nouvelle partie.</p>'
+            }
+            <div class="row">
+              ${options.solo ? '<button class="btn btn-success" id="btn-next-round" type="button">Rejouer</button>' : ''}
+              <a class="btn" href="./">Accueil</a>
+            </div>
           </div>
         </div>
+        <div class="overlay overlay-fixed hidden" id="voice-overlay" role="dialog" aria-modal="true" aria-labelledby="voice-title"></div>
       </div>
     `;
 
@@ -214,6 +255,7 @@ export class InGameDom {
     this.handLocoBtnEl = this.must<HTMLButtonElement>('#btn-hand-loco');
     this.recenterBtnEl = this.must<HTMLButtonElement>('#btn-recenter');
     this.calibrateBtnEl = this.must<HTMLButtonElement>('#btn-calibrate');
+    this.tutorialEl = this.must('#vr-tutorial');
     this.vignetteEl = this.must('#vr-vignette');
     this.bannerEl = this.must('#vr-banner');
     this.bannerTextEl = this.must('#vr-banner-text');
@@ -226,7 +268,13 @@ export class InGameDom {
     this.gameoverOverlayEl = this.must('#vr-gameover-overlay');
     this.gameoverTitleEl = this.must('#vr-gameover-title');
     this.gameoverDescEl = this.must('#vr-gameover-desc');
+    this.mapEls = [this.must('#vr-ready-map'), this.must('#vr-gameover-map')];
+    this.nextRoundBtnEl = root.querySelector<HTMLButtonElement>('#btn-next-round');
     this.menuBtnEl = this.must<HTMLButtonElement>('#btn-menu');
+    this.micBtnEls = [this.must<HTMLButtonElement>('#btn-mic'), this.must<HTMLButtonElement>('#btn-ready-mic')];
+    this.voiceBtnEl = this.must<HTMLButtonElement>('#btn-voice');
+    this.voiceOverlayEl = this.must('#voice-overlay');
+    this.partnerVoiceEl = this.must('#vr-partner-voice');
     this.hintEl = this.must('#controls-hint');
     this.actionLabelEl = this.must('#touch-action-label');
     this.touchAmmoEl = this.must('#touch-ammo');
@@ -237,6 +285,7 @@ export class InGameDom {
       fireButton: this.must('#touch-fire'),
       actionButton: this.must('#touch-action'),
       crouchButton: this.must('#touch-crouch'),
+      talkButton: this.must('#touch-talk'),
     };
   }
 
@@ -251,6 +300,19 @@ export class InGameDom {
     this.shellEl.dataset.scheme = scheme;
     this.hintEl.textContent = hint;
     this.hintEl.classList.toggle('hidden', hint === '');
+  }
+
+  updateVoice(view: VoiceView): void {
+    const tone = voiceTone(view);
+    // Un clic bascule le micro : en push-to-talk, « Maintenir » n'y aurait pas de sens.
+    const label = tone === 'ready' ? 'Micro activé' : describeMic(view);
+    for (const el of this.micBtnEls) {
+      el.textContent = label;
+      el.dataset.voice = tone;
+    }
+    this.touch.talkButton.textContent = describeMicShort(view);
+    this.touch.talkButton.dataset.voice = tone;
+    this.partnerVoiceEl.classList.toggle('hidden', !view.partnerTalking);
   }
 
   toggleMenu(): void {
@@ -277,6 +339,12 @@ export class InGameDom {
 
   hideBanner(): void {
     this.bannerEl.classList.add('hidden');
+  }
+
+  /** Partie locale : le badge réseau nomme le partenaire. */
+  showPartner(label: string): void {
+    this.netEl.className = 'badge badge-ok';
+    this.netEl.textContent = label;
   }
 
   /** Affiche l'état réseau et retourne le libellé court repris dans le HUD 3D. */
@@ -331,11 +399,12 @@ export class InGameDom {
     this.effectsEl.textContent = input.effectsText;
     this.effectsEl.classList.toggle('hidden', input.effectsText === '');
 
+    for (const el of this.mapEls) el.textContent = input.mapLabel ?? '';
     this.readyOverlayEl.classList.toggle('hidden', !view.showReadyOverlay);
     if (view.showReadyOverlay) {
       this.readyTitleEl.textContent = view.isResuming
         ? 'Partie en pause'
-        : `Niveau ${view.level} — en attente de démarrage`;
+        : `${input.tutorial ? TUTORIAL_NAME : `Niveau ${view.level}`} — en attente de démarrage`;
       this.readyDescEl.textContent = view.statusMessage;
       const verb = view.isResuming ? 'Reprendre' : 'Démarrer';
       this.readyEnterBtnEl.classList.toggle('hidden', !input.xrSupported);
@@ -345,9 +414,17 @@ export class InGameDom {
 
     this.gameoverOverlayEl.classList.toggle('hidden', view.gameOverOverlay === null);
     if (view.gameOverOverlay !== null) {
-      this.gameoverTitleEl.textContent =
-        view.gameOverOverlay === 'victory' ? 'Victoire !' : 'Défaite';
-      this.gameoverDescEl.textContent = view.statusMessage;
+      const title = view.gameOverOverlay === 'victory' ? 'Victoire !' : 'Défaite';
+      this.gameoverTitleEl.textContent = input.tutorial ? 'Tutoriel terminé !' : title;
+      this.gameoverDescEl.textContent = input.tutorial
+        ? 'Vous connaissez toutes les façons de vous entraider. Place à une vraie partie !'
+        : view.statusMessage;
+      if (this.nextRoundBtnEl) {
+        this.nextRoundBtnEl.textContent =
+          view.gameOverOverlay === 'victory' && view.level < MAX_LEVEL
+            ? `Niveau ${view.level + 1}`
+            : 'Rejouer ce niveau';
+      }
     }
 
     if (input.crouching !== null) {

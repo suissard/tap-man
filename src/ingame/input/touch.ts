@@ -16,9 +16,10 @@ export interface TouchElements {
   fireButton: HTMLElement;
   actionButton: HTMLElement;
   crouchButton: HTMLElement;
+  talkButton: HTMLElement;
 }
 
-type Role = 'move' | 'camera' | 'look' | 'fire' | 'action' | 'crouch';
+type Role = 'move' | 'camera' | 'look' | 'fire' | 'action' | 'crouch' | 'talk';
 
 interface Contact {
   role: Role;
@@ -79,6 +80,7 @@ export class TouchDevice implements ScreenDevice {
     controls.actionPressed = this.actionQueued;
     controls.actionHeld = this.find('action') !== undefined;
     controls.toggleCrouch = this.crouchQueued;
+    controls.talkHeld = this.find('talk') !== undefined;
 
     this.lookX = 0;
     this.lookY = 0;
@@ -128,12 +130,13 @@ export class TouchDevice implements ScreenDevice {
     if (role === 'fire') return el.fireButton;
     if (role === 'action') return el.actionButton;
     if (role === 'crouch') return el.crouchButton;
+    if (role === 'talk') return el.talkButton;
     return null;
   }
 
   private roleAt(target: EventTarget | null): Role {
     if (!(target instanceof Node)) return 'look';
-    const roles: Role[] = ['move', 'camera', 'fire', 'action', 'crouch'];
+    const roles: Role[] = ['move', 'camera', 'fire', 'action', 'crouch', 'talk'];
     return roles.find((role) => this.elementFor(role)?.contains(target)) ?? 'look';
   }
 

@@ -82,7 +82,7 @@ describe('UI mobile — plaque de saisie du code de porte', () => {
     mockSessionState.reliableSent = [];
     drawnTexts = [];
 
-    // Graine déterministe garantissant la présence d'une salle forte (`seed = 3`).
+    // Code de salle déterministe ; la carte 3, imposée plus bas, contient une salle forte.
     vi.spyOn(crypto, 'getRandomValues').mockImplementation((array) => {
       if (array instanceof Uint32Array) array[0] = 3;
       return array;
@@ -135,7 +135,7 @@ describe('UI mobile — plaque de saisie du code de porte', () => {
       dispose: () => {},
     };
 
-    app = new MobileApp(root, true, 1, fakeBus);
+    app = new MobileApp(root, true, 1, fakeBus, { seed: 3 });
     mockSessionState.callbacks?.onPeerConnected?.('peer-vr');
     const welcome = mockSessionState.reliableSent.find((m) => m.t === 'welcome');
     if (!welcome || welcome.t !== 'welcome') throw new Error('welcome manquant');

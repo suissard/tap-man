@@ -1,4 +1,4 @@
-import { SLIDER_COUNT } from './constants.ts';
+import type { LevelPlan } from './levelPlan.ts';
 import { cellIndex, computeDistanceMap, gridToWorld, isWallAtCell } from './maze.ts';
 import { createRng } from './rng.ts';
 import type {
@@ -105,7 +105,10 @@ export function movePelletsOffDoors(maze: MazeData): void {
  * - murs coulissants dont toutes les combinaisons laissent le labyrinthe connexe ;
  * - manivelle, disjoncteurs et levier sur des murs fixes.
  */
-export function computeGadgetLayout(maze: MazeData): GadgetLayout {
+export function computeGadgetLayout(
+  maze: MazeData,
+  plan: Pick<LevelPlan, 'sliderCount' | 'hasGate'>,
+): GadgetLayout {
   const rng = createRng((maze.seed ^ 0x5bd1e995) >>> 0);
   const { cols, rows } = maze;
   const reserved = [
@@ -136,7 +139,7 @@ export function computeGadgetLayout(maze: MazeData): GadgetLayout {
   }
   rng.shuffle(doors);
   const vault = doors[0] ?? null;
-  const gateDoor = doors.find((d) => d !== vault && vault && !sameCell(d.front.cell, vault.front.cell)) ?? null;
+  const gateDoor = !plan.hasGate ? null : doors.find((d) => d !== vault && vault && !sameCell(d.front.cell, vault.front.cell)) ?? null;
   const closed = [vault, gateDoor].filter((d) => d !== null);
   const closedCells = closed.flatMap((d) => [d.door, d.room]);
 
@@ -174,7 +177,7 @@ export function computeGadgetLayout(maze: MazeData): GadgetLayout {
   };
   const sliders: SliderLayout[] = [];
   for (const candidate of candidates) {
-    if (sliders.length >= SLIDER_COUNT) break;
+    if (sliders.length >= plan.sliderCount) break;
     const tooClose = sliders.some((s) =>
       [s.from, s.to].some((a) =>
         [candidate.from, candidate.to].some(

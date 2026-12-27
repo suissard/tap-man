@@ -20,6 +20,8 @@ export interface ScreenControls {
   recenterPressed: boolean;
   toggleHud3dPressed: boolean;
   toggleSeatedPressed: boolean;
+  talkHeld: boolean;
+  voiceMenuPressed: boolean;
 }
 
 export interface ScreenDevice {
@@ -46,6 +48,8 @@ export function neutralControls(): ScreenControls {
     recenterPressed: false,
     toggleHud3dPressed: false,
     toggleSeatedPressed: false,
+    talkHeld: false,
+    voiceMenuPressed: false,
   };
 }
 
@@ -115,6 +119,8 @@ export class ScreenInput implements PlayerInputSource {
       recenterPressed: any('recenterPressed'),
       toggleHud3dPressed: any('toggleHud3dPressed'),
       toggleSeatedPressed: any('toggleSeatedPressed'),
+      talkHeld: any('talkHeld'),
+      voiceMenuPressed: any('voiceMenuPressed'),
       snapTurnDelta: 0,
       xrActive: false,
     };

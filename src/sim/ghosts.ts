@@ -14,17 +14,8 @@ import { findShortestPath, getNextWaypointWorld } from './pathfinding.ts';
 import { resolveCircleFingerCollision } from './player.ts';
 import { createRng } from './rng.ts';
 import { DEFAULT_TUNING, getSimTuning, scaleSpeedByRatio } from './tuning.ts';
-import type { GhostKind, GhostState, GridCell, Hideout, SimEvent, SimState, Vec2 } from './types.ts';
+import type { GhostState, GridCell, Hideout, SimEvent, SimState, Vec2 } from './types.ts';
 import { hasLineOfSight, isPointInVisionCone } from './vision.ts';
-
-/** Fantômes présents à chaque niveau (indice 0 = niveau 1). */
-export const LEVEL_GHOSTS: readonly (readonly GhostKind[])[] = [
-  ['stalker', 'shy', 'balloon'],
-  ['stalker', 'shy', 'crawler', 'electric', 'mimic'],
-  ['stalker', 'blind', 'specter', 'thief', 'balloon'],
-  ['shy', 'twin', 'twin', 'electric', 'blind'],
-  ['stalker', 'twin', 'twin', 'thief', 'mimic', 'specter', 'crawler'],
-];
 
 const CARDINALS: readonly GridCell[] = [
   { col: 0, row: -1 },

@@ -94,7 +94,7 @@ describe('Doigt géant et accroupissement', () => {
       pellets: [],
       exitUnlocked: false,
       extras: createExtrasState(),
-      gadgets: createGadgetsState(maze, 1),
+      gadgets: createGadgetsState(maze),
     };
 
     // Observé, le Timide voudrait reculer : le doigt posé derrière lui le retient.

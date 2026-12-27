@@ -140,6 +140,41 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
     expect(sample.headsetResting).toBe(true);
   });
 
+  it('réserve la manette gauche à la voix, et reconnaît une main devant la bouche', () => {
+    const rig = createMockXrRig();
+    const adapter = new WebXrInputAdapter(rig.renderer);
+    const head = makeFrame(makeViewerPose(0, 1.65, 0, 0));
+    const pad = (handedness: string, pressed: number[]) => ({
+      handedness,
+      gamepad: { axes: [0, 0, 0, 0], buttons: makeButtons(pressed) },
+      gripSpace: handedness,
+    });
+    const handAt = (y: number, z: number) =>
+      ({
+        ...head,
+        getPose: () => ({
+          transform: { position: { x: 0, y, z }, orientation: { x: 0, y: 0, z: 0, w: 1 } },
+        }),
+      }) as unknown as XRFrame;
+
+    rig.session = { inputSources: [pad('left', [3, 4]), pad('right', [])] } as never;
+    const first = adapter.sample(1 / 60, 1.65, handAt(1, -0.3), 0);
+    expect(first).toMatchObject({
+      talkHeld: true, voiceMenuPressed: true, handNearMouth: false,
+      comfortCyclePressed: false, recenterPressed: false,
+    });
+    const held = adapter.sample(1 / 60, 1.65, handAt(1.5, -0.12), 0);
+    expect(held).toMatchObject({ talkHeld: true, voiceMenuPressed: false, handNearMouth: true });
+
+    // Une manette seule garde le confort et le recentrage.
+    rig.session = { inputSources: [pad('left', [3, 4])] } as never;
+    const single = adapter.sample(1 / 60, 1.65, handAt(1, -0.3), 0);
+    expect(single).toMatchObject({
+      talkHeld: false, voiceMenuPressed: false, handNearMouth: false,
+      comfortCyclePressed: true, recenterPressed: true,
+    });
+  });
+
   it('détecte les fronts montants des boutons, le stick gauche et le snap-turn droit', () => {
     const rig = createMockXrRig();
     const adapter = new WebXrInputAdapter(rig.renderer);
@@ -150,11 +185,11 @@ describe('WebXrInputAdapter (sans WebGL)', () => {
       inputSources: [
         {
           handedness: 'left',
-          gamepad: { axes: [0, 0, 0.5, -0.8], buttons: makeButtons([0, 1, 3, 4, 5]) },
+          gamepad: { axes: [0, 0, 0.5, -0.8], buttons: makeButtons([0, 1, 5]) },
         },
         {
           handedness: 'right',
-          gamepad: { axes: [0, 0, 0.9, 0], buttons: makeButtons([]) },
+          gamepad: { axes: [0, 0, 0.9, 0], buttons: makeButtons([3, 4]) },
         },
       ],
     };
