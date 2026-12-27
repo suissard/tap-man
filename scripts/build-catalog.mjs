@@ -15,10 +15,10 @@ const OUTPUT = new URL('../src/sim/seedCatalog.ts', import.meta.url);
 const SKILLS = ['novice', 'normal'];
 const { values } = parseArgs({
   options: {
-    seeds: { type: 'string', default: '500' },
+    seeds: { type: 'string', default: '800' },
     // Peu de graines n'ont aucun mécanisme complexe : on les cherche plus loin, pour le niveau 1.
     'simple-until': { type: 'string', default: '3000' },
-    'per-level': { type: 'string', default: '24' },
+    'per-level': { type: 'string', default: '38' },
     'sort-runs': { type: 'string', default: '6' },
     runs: { type: 'string', default: '20' },
   },

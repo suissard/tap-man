@@ -196,7 +196,7 @@ Une graine (entier de 32 bits) suffit à décrire un niveau. Le réseau n'échan
 
 - **Garanties** : labyrinthe connexe ; au moins un fantôme visible sur la carte ; Jumeaux toujours par deux ; fantômes à 8 cases au moins par les couloirs et, pour ceux autres que le Traqueur et le Timide, à 5 cases à vol d'oiseau, car le Spectre traverse les murs.
 - **Progression** : `nextMap` choisit la carte suivante pour les deux hôtes (`MobileApp` et `AiHost`). Une carte choisie par le joueur est rejouée jusqu'à la victoire.
-- **Catalogue** (`seedCatalog.ts`, généré) : `build-catalog.mjs` trie rapidement les graines 1 à 500, plus celles sans mécanisme complexe jusqu'à 3000 (sinon le palier 1 serait vide), en retient jusqu'à 24 par palier, puis les mesure avec des parties neuves (20 par niveau d'IA, Débutant et Normal). `CATALOG_FINGERPRINT` fait échouer `tests/levelPlan.test.ts` si le générateur a changé depuis.
+- **Catalogue** (`seedCatalog.ts`, généré) : `build-catalog.mjs` trie rapidement les graines 1 à 800, plus celles sans mécanisme complexe jusqu'à 3000 (sinon le palier 1 serait vide), en retient jusqu'à 38 par palier, puis les mesure avec des parties neuves (20 par niveau d'IA, Débutant et Normal). `CATALOG_FINGERPRINT` fait échouer `tests/levelPlan.test.ts` si le générateur a changé depuis.
 - **Tests** : `createSimState(seed, manche, réglages, plan)` accepte un plan imposé (`tests/helpers/levels.ts`) pour tester un mécanisme sans dépendre du tirage.
 
 ---

@@ -3,26 +3,28 @@
 ## Ce qui change
 
 - **Une graine décrit un niveau complet** : dimensions, ouverture des murs, pastilles, fantômes, mécanismes et pannes. Avant, elle ne décidait que des murs et des emplacements ; les fantômes et les pannes étaient fixés par niveau.
-- **Le niveau (1 à 5) est une difficulté mesurée** : `src/sim/seedCatalog.ts` classe 120 graines, jouées par l'IA. « Niveau suivant » en tire une du palier d'après.
+- **Le niveau (1 à 5) est une difficulté mesurée** : `src/sim/seedCatalog.ts` classe 190 graines, jouées par l'IA. « Niveau suivant » en tire une du palier d'après.
 - **Choisir une carte** : niveau ou numéro dans le salon du mobile, numéro sur l'accueil pour jouer avec une IA, ou `?seed=N`. Le coureur voit le numéro et le niveau avant de partir.
 
 Détails dans [`docs/architecture.md`](../architecture.md), § 11.
 
 ## Mesures
 
-Graines 1 à 500, plus les graines sans mécanisme complexe jusqu'à 3000, triées avec 6 parties par niveau d'IA ; 120 retenues puis mesurées avec 40 parties neuves chacune (20 Débutant, 20 Normal), en 372 s sur 16 cœurs.
+Graines 1 à 800, plus les graines sans mécanisme complexe jusqu'à 3000, soit 1 028 graines triées avec 6 parties par niveau d'IA (2 parties non terminées) ; 190 retenues puis mesurées avec 40 parties neuves chacune (20 Débutant, 20 Normal), en 508 s sur 16 cœurs.
 
 | Niveau | Graines | Difficulté | Victoires Débutant | Victoires Normal |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | 17 | 2–7 | 99 % | 100 % |
-| 2 | 30 | 2–16 | 93 % | 100 % |
-| 3 | 23 | 18–29 | 46 % | 94 % |
-| 4 | 29 | 30–42 | 19 % | 81 % |
-| 5 | 21 | 45–67 | 4 % | 40 % |
+| 1 | 27 | 0–7 | 99 % | 100 % |
+| 2 | 51 | 0–17 | 91 % | 100 % |
+| 3 | 36 | 18–29 | 47 % | 96 % |
+| 4 | 46 | 30–44 | 16 % | 79 % |
+| 5 | 30 | 45–67 | 4 % | 40 % |
+
+Répartition des 1 028 graines au tri : 53 au niveau 1, 398 au 2, 270 au 3, 217 au 4, 90 au 5.
 
 La progression est régulière, contrairement aux anciens niveaux fixes (le 4 était plus facile que les 2 et 3).
 
-**Graines hors catalogue** : leur difficulté est estimée d'après leur composition. Sur des graines qui n'ont pas servi au réglage, l'écart moyen est de 7 points ; le niveau est exact dans 53 % des cas et juste à un niveau près dans 96 %. Le jeu affiche « estimé ».
+**Graines hors catalogue** : leur difficulté est estimée d'après leur composition. Sur des graines qui n'ont pas servi au réglage, l'écart moyen est de 7 points ; le niveau est exact dans 54 % des cas et juste à un niveau près dans 96 %. Le jeu affiche « estimé ».
 
 **Mécanismes complexes** : une carte avec murs coulissants ou double interrupteur est classée au niveau 2 au moins, même si elle est facile. C'est pourquoi le niveau 2 commence aussi bas que le niveau 1.
 

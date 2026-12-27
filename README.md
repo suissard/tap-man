@@ -68,7 +68,7 @@ npm test         # Exécuter la suite Vitest (unitaires et intégration hôte �
 npm run build    # Vérifier les types (tsc --noEmit) et générer le build 100 % statique dans dist/
 npm run preview  # Prévisualiser le build statique dist/
 npm run maps     # Faire jouer des centaines de cartes par l'IA et mesurer leur difficulté
-npm run maps:catalog  # Refaire le catalogue des graines classées (environ 6 minutes)
+npm run maps:catalog  # Refaire le catalogue des graines classées (environ 9 minutes)
 ```
 
 ## Apprendre à jouer à deux : le tutoriel
