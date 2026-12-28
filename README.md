@@ -23,6 +23,7 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-27-ia-joueuse.md`](docs/comptes-rendus/2026-12-27-ia-joueuse.md)
 - [`docs/comptes-rendus/2026-12-27-chat-vocal.md`](docs/comptes-rendus/2026-12-27-chat-vocal.md)
 - [`docs/comptes-rendus/2026-12-27-tutoriel.md`](docs/comptes-rendus/2026-12-27-tutoriel.md)
+- [`docs/comptes-rendus/2026-12-28-editeur-niveaux.md`](docs/comptes-rendus/2026-12-28-editeur-niveaux.md)
 
 ## État
 
@@ -50,6 +51,7 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
 - **Habillage mobile** : fantômes vectoriels animés, séries de pastilles, éclats, sons et vibrations de récompense, étoiles de fin de niveau (animations réduites si le système le demande).
 - **Tutoriel à deux** : douze étapes courtes pour découvrir chaque façon de s'entraider, à deux ou avec une IA, sans pouvoir perdre.
+- **Éditeur de niveaux** : retoucher une carte existante ou partir d'une page blanche, puis jouer le résultat seul ou à deux. Les niveaux sont enregistrés sur l'appareil et s'exportent en JSON.
 - **Partenaire IA** (Débutant, Normal, Expert) pour l'un ou l'autre rôle, sans réseau, et **test de cartes en masse** par la même IA (`npm run maps`).
 - **Chat vocal** entre les deux joueurs, sans serveur, avec micro ouvert ou push-to-talk, et volumes de la voix et du jeu réglables par chacun (panneau « Son et voix »).
 - **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
@@ -89,6 +91,16 @@ npm run maps:catalog  # Refaire le catalogue des graines classées (environ 9 mi
 | `ai=novice\|normal\|expert` | Partenaire IA, avec `mode=mobile` ou `mode=play` |
 | `level=N` | Niveau de départ, de 1 à 5 : une carte du catalogue est tirée (`mode=play` : seulement avec une IA) |
 | `seed=N` | Carte imposée, rejouée jusqu'à la victoire ; elle l'emporte sur `level` (`mode=play` : seulement avec une IA) |
+
+## Créer ses niveaux
+
+Depuis l'accueil, carte **« Éditeur de niveaux »** (`?mode=edit`, ou `?mode=edit&seed=N` pour partir d'une carte précise).
+
+- **Partir d'une carte** : seules les modifications sont enregistrées, comme un calque posé sur la graine (quelques centaines d'octets). Elles sont entourées en bleu ; la **gomme** rend la carte d'origine, case par case.
+- **Page blanche**, ou **« Rendre indépendant de la carte »** : le niveau est enregistré en entier.
+- Chaque modification est enregistrée aussitôt dans le navigateur (`localStorage`). Un niveau impossible à finir reste un brouillon : l'éditeur montre ce qui manque et ne le propose pas au jeu.
+- **Jouer** : boutons de l'éditeur, liste « Mes niveaux » de l'accueil ou du salon du mobile, ou `custom=IDENTIFIANT` dans l'URL (l'emporte sur `seed` et `level`). Le coureur reçoit le niveau par le réseau : il n'a rien à installer.
+- **Exporter en JSON / Importer un JSON** : pour partager un niveau, ou le fournir avec le jeu en déposant le fichier dans [`src/levels/game/`](src/levels/game/README.md).
 
 ## Mesurer la difficulté des cartes
 

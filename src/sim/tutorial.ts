@@ -155,6 +155,11 @@ export function getLesson(state: { tutorial?: Pick<TutorialState, 'step'> | null
   return state.tutorial ? (LESSONS[state.tutorial.step] ?? null) : null;
 }
 
+/** Le tutoriel garde la porte à code pour son étape : une main IA ne l'ouvre pas avant. */
+export function isVaultPlayable(state: Parameters<typeof getLesson>[0]): boolean {
+  return !state.tutorial || getLesson(state)?.id === 'vault';
+}
+
 /** Vrai tant que la consigne vient d'apparaître : une IA n'agit pas encore. */
 export function isReadingLesson(state: SimState): boolean {
   const { tutorial } = state;

@@ -6,11 +6,12 @@ import {
 } from '../sim/constants.ts';
 import { getDynamicCells, sameCell } from '../sim/gadgetLayout.ts';
 import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
+import type { LaserRay } from '../sim/laser.ts';
 import type { BonusKind, GhostKind, MazeData, Vec2 } from '../sim/types.ts';
 import { normalizeAngle } from '../sim/vision.ts';
 import { ComfortVignette } from './ComfortVignette.ts';
 import type { ComfortLevel } from './comfort.ts';
-import { GadgetView } from './GadgetView.ts';
+import { GadgetView, type DictationView } from './GadgetView.ts';
 import { ImpactEffects } from './ImpactEffects.ts';
 import { LaserGun, type LaserView } from './LaserGun.ts';
 import { LightColumns } from './LightColumns.ts';
@@ -653,17 +654,23 @@ export class InGameScene {
     this.pelletMesh.instanceMatrix.needsUpdate = true;
   }
 
+  /** Chiffre visé sur l'écran verrouillé affiché dans le ciel, ou `null`. */
+  pickSkyDigit(ray: LaserRay): number | null {
+    return this.gadgetView?.pickSkyDigit(ray) ?? null;
+  }
+
   applySyncedState(
     synced: ClientSyncedState,
     dt: number,
     nowMs: number,
     viewer: Vec2 & { y: number; yaw: number } = synced.player,
     crankHandAngle: number | null = null,
+    dictation: DictationView | null = null,
   ): void {
     this.updatePellets(synced, dt, nowMs);
     this.updateExtras(synced, dt, nowMs, viewer);
     this.updateDarkness(synced, dt);
-    this.gadgetView?.update(synced, viewer, crankHandAngle, dt, nowMs);
+    this.gadgetView?.update(synced, viewer, crankHandAngle, dt, nowMs, dictation);
 
     // Sortie.
     if (this.exitMat && this.exitRingMesh) {

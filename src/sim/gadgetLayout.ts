@@ -1,5 +1,5 @@
 import type { LevelPlan } from './levelPlan.ts';
-import { cellIndex, computeDistanceMap, gridToWorld, isWallAtCell } from './maze.ts';
+import { cellIndex, computeDistanceMap, gridToWorld, isWallAtCell, type MazeGrid } from './maze.ts';
 import { createRng } from './rng.ts';
 import type {
   CellValue,
@@ -63,13 +63,13 @@ export function applyGadgetCells(
   });
 }
 
-function openNeighbors(maze: MazeData, cell: GridCell): GridCell[] {
+export function openNeighbors(maze: MazeGrid, cell: GridCell): GridCell[] {
   return DIRS.map((d) => ({ col: cell.col + d.col, row: cell.row + d.row })).filter(
     (c) => !isWallAtCell(maze, c.col, c.row),
   );
 }
 
-function mountOn(maze: MazeData, cell: GridCell, dir: GridCell): WallMount {
+export function mountOn(maze: Pick<MazeData, 'cellSize'>, cell: GridCell, dir: GridCell): WallMount {
   const center = gridToWorld(cell.col, cell.row, maze.cellSize);
   const reach = maze.cellSize * 0.5;
   return {

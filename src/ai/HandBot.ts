@@ -2,11 +2,17 @@ import { NOISE_TAP_RANGE, PLAYER_RADIUS } from '../sim/constants.ts';
 import { deriveVaultCode } from '../sim/doorCode.ts';
 import { handleFingerCommand } from '../sim/engine.ts';
 import { getFingerRadius } from '../sim/finger.ts';
-import { isTouchBlocked, pressLockKey, slideWall, submitVaultCode } from '../sim/gadgets.ts';
+import {
+  isTouchBlocked,
+  pressLockKey,
+  slideWall,
+  submitVaultCode,
+  typeVaultDigit,
+} from '../sim/gadgets.ts';
 import { cellIndex, gridToWorld, isWallAtWorld, worldToGrid } from '../sim/maze.ts';
 import { createRng } from '../sim/rng.ts';
 import { getSimTuning } from '../sim/tuning.ts';
-import { getLesson, getLessonMarks, isReadingLesson } from '../sim/tutorial.ts';
+import { getLesson, getLessonMarks, isReadingLesson, isVaultPlayable } from '../sim/tutorial.ts';
 import type { GhostState, Rng, SimEvent, SimState, Vec2 } from '../sim/types.ts';
 import { hasLineOfSight } from '../sim/vision.ts';
 import { cellAt, cellCenter, distanceMapFrom, exploreSafely, pathTo } from './navigation.ts';
@@ -40,6 +46,11 @@ type Gesture =
 export interface HandBotOptions {
   /** Trace des chemins de lumière vers les pastilles : utile quand le coureur est humain. */
   guide?: boolean;
+  /**
+   * Le coureur dicte lui-même les codes (`hear`) : l'IA ne les devine plus. Sinon elle les tape
+   * après un temps de lecture, comme si un coureur IA les lui lisait.
+   */
+  dictated?: boolean;
 }
 
 /**
@@ -50,6 +61,7 @@ export class HandBot {
   private readonly skill: AiSkill;
   private readonly rng: Rng;
   private readonly guides: boolean;
+  private readonly dictated: boolean;
   private gesture: Gesture | null = null;
   private readyIn: number;
   private lockElapsed = 0;
@@ -62,6 +74,7 @@ export class HandBot {
     this.skill = skill;
     this.rng = createRng(seed ^ 0x3c6ef372);
     this.guides = options.guide ?? false;
+    this.dictated = options.dictated ?? false;
     this.readyIn = skill.handThinkSeconds;
   }
 
@@ -70,7 +83,9 @@ export class HandBot {
     if (state.status !== 'playing') return [];
     if (isReadingLesson(state)) return this.gesture ? this.release(state) : [];
     this.guideIn -= dt;
-    const events = [...this.unlockScreen(state, dt), ...this.typeVaultCode(state, dt)];
+    const events = this.dictated
+      ? []
+      : [...this.unlockScreen(state, dt), ...this.typeVaultCode(state, dt)];
     if (isTouchBlocked(state) || state.extras.touchDisabled > 0) {
       this.gesture = null;
       return events;
@@ -88,6 +103,18 @@ export class HandBot {
 
   /* ---------------------------------------------------------------- Codes */
 
+  /** Le coureur dicte un chiffre : l'IA le tape là où un code est attendu, juste ou faux. */
+  hear(state: SimState, digit: number): SimEvent[] {
+    if (state.status !== 'playing') return [];
+    const { lock } = state.gadgets;
+    if (lock) {
+      const ended = pressLockKey(state, lock.keys.indexOf(digit));
+      return ended ? [ended] : [];
+    }
+    if (!this.isVaultWaiting(state) || !this.canReadVault(state)) return [];
+    return typeVaultDigit(state, digit);
+  }
+
   /** Écran verrouillé : le coureur dicte ce qu'il lit dans le ciel. */
   private unlockScreen(state: SimState, dt: number): SimEvent[] {
     const { lock } = state.gadgets;
@@ -103,21 +130,29 @@ export class HandBot {
     return ended ? [ended] : [];
   }
 
+  private isVaultWaiting(state: SimState): boolean {
+    const { maze, gadgets } = state;
+    if (!maze.gadgets?.vault || gadgets.vaultOpen) return false;
+    return !isTouchBlocked(state) && isVaultPlayable(state);
+  }
+
+  /** Vrai si le coureur est devant la plaque de la porte à code. */
+  private canReadVault({ maze, player }: SimState): boolean {
+    const front = maze.gadgets?.vault?.front;
+    if (!front) return false;
+    const facing = { x: front.x + front.nx * 0.2, z: front.z + front.nz * 0.2 };
+    return (
+      Math.hypot(player.x - front.x, player.z - front.z) <= READ_RANGE &&
+      hasLineOfSight(maze, player, facing)
+    );
+  }
+
   /** Porte à code : il faut que le coureur soit resté devant la plaque pour la lire. */
   private typeVaultCode(state: SimState, dt: number): SimEvent[] {
-    const { maze, player, gadgets } = state;
-    const vault = maze.gadgets?.vault;
-    if (!vault || gadgets.vaultOpen || isTouchBlocked(state)) return [];
-    // Le tutoriel garde la porte pour son étape.
-    if (state.tutorial && getLesson(state)?.id !== 'vault') return [];
-    const { front } = vault;
-    const facing = { x: front.x + front.nx * 0.2, z: front.z + front.nz * 0.2 };
-    const reads =
-      Math.hypot(player.x - front.x, player.z - front.z) <= READ_RANGE &&
-      hasLineOfSight(maze, player, facing);
-    if (reads) this.codeHeard += dt;
+    if (!this.isVaultWaiting(state)) return [];
+    if (this.canReadVault(state)) this.codeHeard += dt;
     if (this.codeHeard < this.skill.readSeconds) return [];
-    return submitVaultCode(state, deriveVaultCode(maze.seed).join('')).events;
+    return submitVaultCode(state, deriveVaultCode(state.maze.seed).join('')).events;
   }
 
   /* ---------------------------------------------------------------- Doigt */

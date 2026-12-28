@@ -1,14 +1,20 @@
 import * as THREE from 'three';
-import { WALL_HEIGHT } from '../sim/constants.ts';
+import { VAULT_CODE_LENGTH, WALL_HEIGHT } from '../sim/constants.ts';
 import { deriveVaultCode, formatRomanDigits } from '../sim/doorCode.ts';
+import { KEYPAD_CLEAR } from '../sim/gadgets.ts';
+import type { LaserRay } from '../sim/laser.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import { computeTwinRope } from '../sim/rope.ts';
+import { isVaultPlayable } from '../sim/tutorial.ts';
 import type { GadgetLayout, GridCell, MazeData, ScreenLock, Vec2, WallMount } from '../sim/types.ts';
 import { getForwardVector } from '../sim/vision.ts';
 import type { ClientSyncedState } from '../net/protocol.ts';
 import {
   BREAKER_Y,
   CRANK_Y,
+  KEYPAD_KEYS,
+  KEYPAD_PITCH,
+  KEYPAD_Y,
   LEVER_Y,
 } from './gadgetInteraction.ts';
 
@@ -25,8 +31,19 @@ export const VAULT_PLAQUE_CONFIG = {
 
 const SKY_WIDTH_PX = 768;
 const SKY_HEIGHT_PX = 960;
+const SKY_KEY_PX = 230;
+const SKY_KEYS_LEFT_PX = (SKY_WIDTH_PX - SKY_KEY_PX * 3) / 2;
+const SKY_KEYS_TOP_PX = 230;
+/** Clavier de la porte : une ligne d'afficheur, puis quatre lignes de touches. */
+const KEYPAD_KEY_PX = 128;
+const KEYPAD_ROWS = 5;
 const ROPE_MAX_SEGMENTS = 80;
 const TAP_FLASH_SECONDS = 0.6;
+
+/** Le coureur dicte à une main IA en visant les chiffres : `aimed` est à surligner. */
+export interface DictationView {
+  aimed: number | null;
+}
 
 interface CanvasPanel {
   ctx: CanvasRenderingContext2D;
@@ -52,7 +69,7 @@ function createPanel(pxWidth: number, pxHeight: number, width: number, height: n
 
 /**
  * Dessine la plaque en chiffres romains lisible sur la porte verrouillée côté VR.
- * Indice purement visuel (aucune saisie en VR) : taille de police 96 px sur un panneau
+ * Indice purement visuel : taille de police 96 px sur un panneau
  * de 1,48 m × 0,48 m (glyphes ~18 cm de haut, lisibles à plus de 8 m dans le couloir).
  */
 export function drawVaultPlaque(ctx: CanvasRenderingContext2D, romanCode: string): void {
@@ -77,11 +94,65 @@ export function drawVaultPlaque(ctx: CanvasRenderingContext2D, romanCode: string
   ctx.fillText(romanCode, width / 2, Math.round(height * 0.63), width - 48);
 }
 
+/** Clavier sous la plaque, pour dicter le code à une main IA ; l'afficheur montre ce qu'elle a tapé. */
+export function drawVaultKeypad(
+  ctx: CanvasRenderingContext2D,
+  entry: readonly number[],
+  aimed: number | null,
+  outage: boolean,
+): void {
+  const { width, height } = ctx.canvas;
+  const size = KEYPAD_KEY_PX;
+  const refused = entry.length >= VAULT_CODE_LENGTH;
+  ctx.fillStyle = '#18120c';
+  ctx.fillRect(0, 0, width, height);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = refused ? '#7f1d1d' : '#052e16';
+  ctx.fillRect(8, 8, width - 16, size - 16);
+  ctx.fillStyle = refused ? '#fecaca' : '#4ade80';
+  ctx.font = `800 ${outage ? 40 : 84}px system-ui, sans-serif`;
+  const slots = Array.from({ length: VAULT_CODE_LENGTH }, (_, i) => entry[i] ?? '–');
+  ctx.fillText(outage ? 'Panne de courant' : slots.join(' '), width / 2, size / 2 + 4, width - 32);
+
+  KEYPAD_KEYS.forEach((key, i) => {
+    if (key === null) return;
+    const x = (i % 3) * size;
+    const y = (Math.floor(i / 3) + 1) * size;
+    ctx.fillStyle = outage ? '#292524' : key === aimed ? '#f59e0b' : '#57534e';
+    ctx.fillRect(x + 6, y + 6, size - 12, size - 12);
+    ctx.fillStyle = outage ? '#78716c' : key === aimed ? '#1c1917' : '#fef3c7';
+    if (key === KEYPAD_CLEAR) {
+      ctx.font = '700 32px system-ui, sans-serif';
+      ctx.fillText('Effacer', x + size / 2, y + size / 2, size - 20);
+      return;
+    }
+    ctx.font = '800 80px system-ui, sans-serif';
+    ctx.fillText(String(key), x + size / 2, y + size / 2 + 4);
+    if (key !== 0) return;
+    // Les Romains n'avaient pas de zéro : sans partenaire, rien d'autre n'explique le « N ».
+    ctx.font = '700 32px Georgia, "Times New Roman", serif';
+    ctx.fillText('N', x + size - 24, y + 28);
+  });
+}
+
+/** Case de l'écran verrouillé sous ce point de la texture du ciel, ou -1. */
+export function skyKeyIndexAt(px: number, py: number): number {
+  const col = Math.floor((px - SKY_KEYS_LEFT_PX) / SKY_KEY_PX);
+  const row = Math.floor((py - SKY_KEYS_TOP_PX) / SKY_KEY_PX);
+  if (col < 0 || col > 2 || row < 0 || row > 2) return -1;
+  return row * 3 + (2 - col);
+}
+
 /**
  * L'écran du mobile vu de derrière : les colonnes sont inversées, les chiffres restent lisibles.
  * Les pastilles numérotées donnent l'ordre à dicter ; l'appui du mobile s'allume en direct.
  */
-function drawSkyLock(ctx: CanvasRenderingContext2D, lock: ScreenLock): void {
+function drawSkyLock(
+  ctx: CanvasRenderingContext2D,
+  lock: ScreenLock,
+  dictation: DictationView | null,
+): void {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = 'rgba(8, 47, 73, 0.72)';
@@ -93,18 +164,17 @@ function drawSkyLock(ctx: CanvasRenderingContext2D, lock: ScreenLock): void {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#e0f2fe';
   ctx.font = '700 44px system-ui, sans-serif';
-  ctx.fillText('Code à dicter', width / 2, 48);
+  ctx.fillText(dictation ? 'Visez les chiffres dans l’ordre' : 'Code à dicter', width / 2, 48);
   lock.code.forEach((digit, i) => {
     ctx.fillStyle = i < lock.progress ? '#4ade80' : i === lock.progress ? '#fde047' : '#e0f2fe';
     ctx.font = `800 ${i === lock.progress ? 110 : 84}px system-ui, sans-serif`;
     ctx.fillText(String(digit), width / 2 + (i - (lock.code.length - 1) / 2) * 130, 140);
   });
 
-  const size = 230;
-  const left = (width - size * 3) / 2;
+  const size = SKY_KEY_PX;
   lock.keys.forEach((digit, i) => {
-    const x = left + (2 - (i % 3)) * size;
-    const y = 230 + Math.floor(i / 3) * size;
+    const x = SKY_KEYS_LEFT_PX + (2 - (i % 3)) * size;
+    const y = SKY_KEYS_TOP_PX + Math.floor(i / 3) * size;
     const order = lock.code.indexOf(digit);
     const tapped = i === lock.tapKey && lock.tapAge < TAP_FLASH_SECONDS;
     const done = order >= 0 && order < lock.progress;
@@ -120,6 +190,11 @@ function drawSkyLock(ctx: CanvasRenderingContext2D, lock: ScreenLock): void {
             ? '#1d4ed8'
             : '#1e293b';
     ctx.fillRect(x + 10, y + 10, size - 20, size - 20);
+    if (digit === dictation?.aimed) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(x + 10, y + 10, size - 20, size - 20);
+    }
     ctx.fillStyle = '#f8fafc';
     ctx.font = '800 120px system-ui, sans-serif';
     ctx.fillText(String(digit), x + size / 2, y + size / 2 + 8);
@@ -142,6 +217,9 @@ export class GadgetView {
   private readonly layout: GadgetLayout | null;
   private readonly vaultPlaque: CanvasPanel | null = null;
   private readonly vaultRomanCode: string = '';
+  private readonly vaultKeypad: CanvasPanel | null = null;
+  private readonly raycaster = new THREE.Raycaster();
+  private skyKeys: readonly number[] = [];
   private readonly sky: CanvasPanel;
   private readonly vaultDoor: THREE.Mesh | null = null;
   private readonly gateDoor: THREE.Mesh | null = null;
@@ -211,6 +289,18 @@ export class GadgetView {
       panel.texture.needsUpdate = true;
       this.vaultPlaque = panel;
       this.group.add(panel.mesh);
+
+      const keypad = createPanel(
+        KEYPAD_KEY_PX * 3,
+        KEYPAD_KEY_PX * KEYPAD_ROWS,
+        KEYPAD_PITCH * 3,
+        KEYPAD_PITCH * KEYPAD_ROWS,
+      );
+      keypad.mesh.position.copy(panel.mesh.position).setY(KEYPAD_Y + KEYPAD_PITCH / 2);
+      keypad.mesh.rotation.copy(panel.mesh.rotation);
+      keypad.mesh.visible = false;
+      this.vaultKeypad = keypad;
+      this.group.add(keypad.mesh);
     }
     if (layout.gate) {
       this.gateDoor = this.addDoor(layout.gate.door, '#155e75');
@@ -326,9 +416,11 @@ export class GadgetView {
     crankHandAngle: number | null,
     dt: number,
     nowMs: number,
+    dictation: DictationView | null = null,
   ): void {
     this.updateRope(synced);
-    this.updateSky(synced.gadgets.lock, viewer);
+    this.updateSky(synced.gadgets.lock, viewer, dictation);
+    this.updateKeypad(synced, dictation);
     const { layout } = this;
     if (!layout) return;
     const { gadgets } = synced;
@@ -386,23 +478,55 @@ export class GadgetView {
     }
   }
 
-  private updateSky(lock: ScreenLock | null, viewer: Vec2 & { y: number; yaw: number }): void {
+  private updateKeypad(synced: ClientSyncedState, dictation: DictationView | null): void {
+    const panel = this.vaultKeypad;
+    if (!panel) return;
+    const { gadgets } = synced;
+    panel.mesh.visible = dictation !== null && !gadgets.vaultOpen && isVaultPlayable(synced);
+    if (!panel.mesh.visible) return;
+    const aimed = gadgets.lock ? null : (dictation?.aimed ?? null);
+    const outage = gadgets.incident === 'blackout';
+    const signature = [gadgets.entry.join(''), aimed, outage].join('|');
+    if (signature === panel.signature) return;
+    panel.signature = signature;
+    drawVaultKeypad(panel.ctx, gadgets.entry, aimed, outage);
+    panel.texture.needsUpdate = true;
+  }
+
+  /** Chiffre visé sur l'écran verrouillé affiché dans le ciel, ou `null`. */
+  pickSkyDigit(ray: LaserRay): number | null {
+    const { mesh } = this.sky;
+    if (!mesh.visible) return null;
+    mesh.updateWorldMatrix(true, false);
+    this.raycaster.ray.origin.set(ray.x, ray.y, ray.z);
+    this.raycaster.ray.direction.set(ray.dx, ray.dy, ray.dz).normalize();
+    const uv = this.raycaster.intersectObject(mesh, false)[0]?.uv;
+    if (!uv) return null;
+    return this.skyKeys[skyKeyIndexAt(uv.x * SKY_WIDTH_PX, (1 - uv.y) * SKY_HEIGHT_PX)] ?? null;
+  }
+
+  private updateSky(
+    lock: ScreenLock | null,
+    viewer: Vec2 & { y: number; yaw: number },
+    dictation: DictationView | null,
+  ): void {
     const { mesh, ctx, texture } = this.sky;
     mesh.visible = lock !== null;
     if (!lock) {
       this.skyYaw = null;
       return;
     }
+    this.skyKeys = lock.keys;
     // Apparaît dans le ciel face au joueur, puis garde son cap et le suit.
     this.skyYaw ??= viewer.yaw;
     const forward = getForwardVector(this.skyYaw);
     mesh.position.set(viewer.x + forward.x * 9, viewer.y + 11, viewer.z + forward.z * 9);
     mesh.lookAt(viewer.x, viewer.y, viewer.z);
     const flash = lock.tapAge < TAP_FLASH_SECONDS;
-    const signature = [lock.code.join(''), lock.progress, lock.tapKey, flash].join('|');
+    const signature = [lock.code.join(''), lock.progress, lock.tapKey, flash, dictation?.aimed].join('|');
     if (signature === this.sky.signature) return;
     this.sky.signature = signature;
-    drawSkyLock(ctx, lock);
+    drawSkyLock(ctx, lock, dictation);
     texture.needsUpdate = true;
   }
 
@@ -425,6 +549,7 @@ export class GadgetView {
   /** Textures à libérer ; géométries et matériaux partent avec le labyrinthe. */
   dispose(): void {
     this.vaultPlaque?.texture.dispose();
+    this.vaultKeypad?.texture.dispose();
     this.sky.texture.dispose();
   }
 }

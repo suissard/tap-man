@@ -9,7 +9,7 @@ import {
 import { getFingerRadius } from '../sim/finger.ts';
 import { getSimTuning } from '../sim/tuning.ts';
 import { getDynamicCells, sameCell } from '../sim/gadgetLayout.ts';
-import { gridToWorld, isWallAtCell } from '../sim/maze.ts';
+import { getMazeKey, gridToWorld, isWallAtCell } from '../sim/maze.ts';
 import { drawGadgets, drawTwinRope, type MapPainter } from './gadgetPainter.ts';
 import {
   drawGhost,
@@ -160,7 +160,7 @@ export class MobileRenderer {
     const { scale, offsetX, offsetY, cssWidth, cssHeight } = this.metrics;
     const { width, height } = this.canvas;
     const slidersActive = gadgets.sliders.length > 0;
-    const key = [maze.seed, width, height, scale, offsetX, offsetY].join('|');
+    const key = [getMazeKey(maze), width, height, scale, offsetX, offsetY].join('|');
     if (key !== this.backgroundKey) {
       const ctx = this.background.getContext('2d');
       if (!ctx) return;

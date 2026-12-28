@@ -8,32 +8,41 @@ import {
   type ClientSyncedState,
   type HostSnapshotPacket,
   type ReliableMessage,
+  type RestartEventMessage,
   type SnapshotExtras,
   type VrInactiveReason,
   type VrReadyTrigger,
+  type WelcomeMessage,
 } from '../net/protocol.ts';
 import { VrActivityGuard } from '../sessionPolicy.ts';
 import {
-  describeSeed,
   BONUS_LABELS,
   DEFAULT_SEATED_HEIGHT_M,
   DEFAULT_STANDING_HEIGHT,
   DEFAULT_TUNING,
   INCIDENT_LABELS,
   NETWORK_SYNC_INTERVAL,
+  VAULT_CODE_LENGTH,
   applyGadgetCells,
+  buildLevelMaze,
   computeJoystickStep,
   createInitialFingerState,
+  describeMap,
   generateMaze,
   getLesson,
+  getLevelKey,
+  getMazeKey,
   isPlayerUnderFinger,
   loadTuning,
   normalizeAngle,
   normalizeRoomCode,
+  resolveLevel,
   stepPlayerMovement,
   validateCalibrationHeight,
   type FingerState,
+  type GadgetsPublicState,
   type IncidentKind,
+  type LevelFile,
   type MazeData,
   type PlayerState,
   type Vec2,
@@ -56,6 +65,7 @@ import {
   LESSON_CONTROLS,
   actionButtonLabel,
   describeExtras,
+  dictationHint,
   gadgetHint,
 } from './controlHints.ts';
 import {
@@ -124,9 +134,9 @@ const INCIDENT_HINTS: Readonly<Record<IncidentKind, string>> = {
   dark: 'Panne de lampe ! Le doigt géant éclaire',
 };
 
-/** Avec une IA sur la carte, personne n'attend que le coureur dicte le code. */
-const SOLO_LOCK_HINT = 'Écran de l’IA verrouillé ! Elle déchiffre le code écrit dans le ciel';
-const SOLO_KEYPAD_HINT = 'Porte verrouillée : restez devant, l’IA lit le code avec vous';
+/** Avec une IA sur la carte, le coureur dicte les codes en visant les chiffres. */
+const SOLO_LOCK_HINT = 'Écran de l’IA verrouillé ! Dans le ciel';
+const SOLO_KEYPAD_HINT = 'Porte verrouillée';
 /** Délai (s) avant que la gâchette relance la partie : elle servait à tirer l'instant d'avant. */
 const SOLO_REPLAY_DELAY_SECONDS = 1.5;
 
@@ -136,6 +146,8 @@ export interface SoloOptions {
   level: number;
   /** Carte imposée, ou `null` pour une carte du niveau. */
   seed: number | null;
+  /** Niveau personnalisé, qui l'emporte sur la graine. */
+  custom?: LevelFile | null;
   /** Commence par le tutoriel. */
   tutorial?: boolean;
 }
@@ -152,6 +164,14 @@ function safeGetLocalStorage(): KeyValueStorage | null {
   } catch {
     return null;
   }
+}
+
+/** Un chiffre dicté vient d'être refusé, sur la porte ou sur l'écran verrouillé. */
+function isCodeRefused(was: GadgetsPublicState, is: GadgetsPublicState): boolean {
+  if (was.lock && is.lock) return is.lock.progress === 0 && is.lock.tapAge < was.lock.tapAge;
+  return (
+    !is.vaultOpen && is.entry.length === VAULT_CODE_LENGTH && was.entry.length < VAULT_CODE_LENGTH
+  );
 }
 
 const EMPTY_HANDS: readonly HandPose[] = [];
@@ -203,6 +223,7 @@ export class InGameApp {
   private activeReferenceSpace: XRReferenceSpace | null = null;
   private backgroundKeepaliveId: number | null = null;
   private maze: MazeData | null = null;
+  private mapLabel: string | null = null;
   private player: PlayerState | null = null;
   private finger: FingerState = createInitialFingerState();
   private hudState: VrHudState = createInitialVrHudState();
@@ -247,6 +268,7 @@ export class InGameApp {
   private gadgetFocus: ActionResult['focus'] = null;
   private actionTarget: ActionTarget | null = null;
   private crankHandAngle: number | null = null;
+  private aimedDigit: number | null = null;
 
   private readonly onVisibilityChangeBound = () => this.handleDocumentVisibilityChange();
   private readonly onWindowBlurBound = () => {
@@ -660,7 +682,7 @@ export class InGameApp {
       case 'welcome':
       case 'restart_evt': {
         const paused = msg.t === 'welcome' && msg.paused;
-        this.initWorldFromSnapshot(msg.seed, msg.roundId, paused, msg.snapshot);
+        this.initWorldFromSnapshot(msg, paused);
         this.dom.hideJoinOverlay();
         if (paused) {
           this.dom.showBanner('L’hôte mobile est actuellement en arrière-plan (en pause).', false);
@@ -720,15 +742,18 @@ export class InGameApp {
   }
 
   private initWorldFromSnapshot(
-    seed: number,
-    roundId: number,
+    { seed, custom, roundId, snapshot }: WelcomeMessage | RestartEventMessage,
     paused: boolean,
-    snapshot: HostSnapshotPacket,
   ): void {
     // Le même labyrinthe est ré-annoncé à chaque poignée de main : inutile de le reconstruire.
-    const sameWorld = this.maze?.seed === seed >>> 0;
-    const maze = sameWorld && this.maze ? this.maze : generateMaze(seed);
+    const key = custom ? getLevelKey(custom) : String(seed >>> 0);
+    const sameWorld = this.maze !== null && getMazeKey(this.maze) === key;
+    const maze =
+      sameWorld && this.maze
+        ? this.maze
+        : custom ? buildLevelMaze(resolveLevel(custom), key) : generateMaze(seed);
     this.maze = maze;
+    this.mapLabel = describeMap(seed, custom);
     const applied = applyHostSnapshot(snapshot, maze.pelletCells.length);
     const standingHeight = this.calibratedHeight ?? applied.player.standingHeight;
 
@@ -941,6 +966,7 @@ export class InGameApp {
       snapshot: this.hudState.snapshot,
       playing: this.isPlaying(),
       rig: { ...this.rigPos, yaw: this.roomScale.rigYawOffset },
+      pickSkyDigit: this.solo ? (ray) => this.sceneView.pickSkyDigit?.(ray) ?? null : null,
     };
   }
 
@@ -949,12 +975,15 @@ export class InGameApp {
     const { session } = this;
     const { roundId } = this.hudState;
     this.crankHandAngle = action.crankHandAngle;
+    this.aimedDigit = action.aimedDigit;
+    // Dans le casque, le message s'affiche au milieu de la vue : il cacherait les chiffres.
+    if (action.aimedDigit !== null) this.toast = null;
     this.actionTarget = action.target;
     if (session && roundId !== null) {
       for (const { device, value } of action.gestures) {
         session.sendReliable({ v: PROTOCOL_VERSION, t: 'interact', roundId, device, value });
         if (device === 'keypad') this.audio.play('key');
-        if (value > 0) this.input.pulse(0.4, 40);
+        if (value > 0 || device === 'keypad') this.input.pulse(0.4, 40);
       }
     }
     if (action.useItem) this.useHeldItem();
@@ -962,7 +991,11 @@ export class InGameApp {
       this.gadgetFocus = action.focus;
       if (action.focus) {
         const soloKeypad = this.solo !== null && action.focus === 'keypad';
-        this.showToast(soloKeypad ? SOLO_KEYPAD_HINT : gadgetHint(action.focus, this.input.scheme));
+        this.showToast(
+          soloKeypad
+            ? `${SOLO_KEYPAD_HINT} : ${dictationHint(this.input.scheme)}`
+            : gadgetHint(action.focus, this.input.scheme),
+        );
       }
     }
   }
@@ -973,12 +1006,16 @@ export class InGameApp {
     const is = now.gadgets;
     if (is.incident && is.incident !== was.incident) {
       this.audio.play('power_down');
-      const hint = this.solo && is.incident === 'lock' ? SOLO_LOCK_HINT : INCIDENT_HINTS[is.incident];
+      const hint =
+        this.solo && is.incident === 'lock'
+          ? `${SOLO_LOCK_HINT}, ${dictationHint(this.input.scheme)}`
+          : INCIDENT_HINTS[is.incident];
       this.showToast(hint, INCIDENT_TOAST_SECONDS);
     } else if (was.incident && !is.incident) {
       this.audio.play('power_up');
       this.showToast(INCIDENT_END_TEXTS[was.incident]);
     }
+    if (this.solo && isCodeRefused(was, is)) this.audio.play('laser_empty');
     if ((is.vaultOpen && !was.vaultOpen) || (is.gateOpen && !was.gateOpen)) {
       this.audio.play('unlock');
       this.showToast('Porte ouverte : un bonus vous attend');
@@ -1005,7 +1042,11 @@ export class InGameApp {
 
   /** Commande du coureur utile à l'étape, sur l'appareil qu'il utilise. */
   private getLessonControl(): string {
-    const control = getLesson(this.hudState.snapshot ?? {})?.control;
+    const lesson = getLesson(this.hudState.snapshot ?? {});
+    if (this.solo && (lesson?.id === 'vault' || lesson?.id === 'lock')) {
+      return dictationHint(this.input.scheme);
+    }
+    const control = lesson?.control;
     return control ? LESSON_CONTROLS[this.input.scheme][control] : '';
   }
 
@@ -1293,7 +1334,10 @@ export class InGameApp {
 
     const synced = this.hudState.snapshot;
     const head = { x: view.x, z: view.z, y: input.headHeight, yaw };
-    if (synced) this.sceneView.applySyncedState(synced, dt, nowMs, head, this.crankHandAngle);
+    if (synced) {
+      const dictation = this.solo ? { aimed: this.aimedDigit } : null;
+      this.sceneView.applySyncedState(synced, dt, nowMs, head, this.crankHandAngle, dictation);
+    }
     const breaker =
       synced?.gadgets.incident === 'blackout'
         ? (maze.gadgets?.breakers[synced.gadgets.breaker] ?? null)
@@ -1391,7 +1435,7 @@ export class InGameApp {
           seated: this.seatedMode,
           solo: this.solo !== null,
           lesson:
-            tutorial && this.isPlaying()
+            tutorial && this.isPlaying() && this.aimedDigit === null
               ? deriveLessonPrompt(tutorial.step, tutorial.done, this.lessonAge, this.getLessonControl())
               : null,
           tutorial: !!tutorial,
@@ -1407,7 +1451,7 @@ export class InGameApp {
 
   private getMapLabel(): string | null {
     if (this.hudState.snapshot?.tutorial) return null;
-    return this.maze && describeSeed(this.maze.seed);
+    return this.mapLabel;
   }
 
   private updateHud(): void {

@@ -23,14 +23,22 @@ export function isInsideGrid(col: number, row: number, cols: number, rows: numbe
   return col >= 0 && row >= 0 && col < cols && row < rows;
 }
 
-export function getCellValue(maze: MazeData, col: number, row: number): CellValue {
+/** Ce qu'il faut d'un labyrinthe pour savoir où sont ses murs. */
+export type MazeGrid = Pick<MazeData, 'cols' | 'rows' | 'cells'>;
+
+/** Deux cartes de même graine peuvent différer : un niveau personnalisé porte sa propre clé. */
+export function getMazeKey(maze: MazeData): string {
+  return maze.key ?? String(maze.seed);
+}
+
+export function getCellValue(maze: MazeGrid, col: number, row: number): CellValue {
   if (!isInsideGrid(col, row, maze.cols, maze.rows)) {
     return 1;
   }
   return maze.cells[cellIndex(col, row, maze.cols)] ?? 1;
 }
 
-export function isWallAtCell(maze: MazeData, col: number, row: number): boolean {
+export function isWallAtCell(maze: MazeGrid, col: number, row: number): boolean {
   return getCellValue(maze, col, row) === 1;
 }
 

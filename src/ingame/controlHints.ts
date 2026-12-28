@@ -48,6 +48,11 @@ export function gadgetHint(device: InteractDevice, scheme: ControlScheme): strin
   return device === 'lever' ? `${hold} pendant que le mobile appuie sur la dalle` : hold;
 }
 
+/** Avec une main IA, on dicte un chiffre en le visant. */
+export function dictationHint(scheme: ControlScheme): string {
+  return `visez chaque chiffre : ${LESSON_CONTROLS[scheme].fire}`;
+}
+
 /** Texte du bouton d'action tactile. */
 export function actionButtonLabel(target: ActionTarget | null): string {
   if (!target) return 'Action';

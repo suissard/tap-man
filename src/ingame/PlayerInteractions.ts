@@ -1,5 +1,6 @@
 import type { ClientSyncedState } from '../net/protocol.ts';
 import { castLaser, type LaserImpact, type LaserRay } from '../sim/laser.ts';
+import { isVaultPlayable } from '../sim/tutorial.ts';
 import type { BonusKind, InteractDevice, MazeData, PlayerState, Vec2 } from '../sim/types.ts';
 import { computeCameraRay, computeControllerRay, rigToWorld } from './aim.ts';
 import {
@@ -17,6 +18,11 @@ export interface InteractionWorld {
   playing: boolean;
   /** Repère du casque dans le monde (sans effet à l'écran). */
   rig: Vec2 & { yaw: number };
+  /**
+   * Partenaire IA : rend le chiffre visé dans le ciel, et permet de dicter les codes en les
+   * visant. Absent à deux : on se parle.
+   */
+  pickSkyDigit?: ((ray: LaserRay) => number | null) | null;
 }
 
 /** Ce que ferait le bouton d'action maintenant, pour l'annoncer au joueur. */
@@ -30,6 +36,8 @@ export interface ActionResult {
   /** Mécanisme à portée. */
   focus: InteractDevice | null;
   crankHandAngle: number | null;
+  /** Chiffre que dicterait un tir, ou `null`. */
+  aimedDigit: number | null;
   /** L'objet tenu doit être utilisé. */
   useItem: boolean;
   /** Un tir est demandé : à confirmer par `resolveShot` après le déplacement. */
@@ -76,17 +84,20 @@ export class PlayerInteractions {
       gestures: [],
       focus: null,
       crankHandAngle: null,
+      aimedDigit: null,
       useItem: false,
       fire: input.firePressed && !locked,
       target: null,
     };
     if (!maze || !player || !snapshot || !playing) return result;
 
+    const ray = computeAimRay(input, world);
+    const { pickSkyDigit } = world;
     const gadget = this.gadgets.update({
       maze,
       gadgets: snapshot.gadgets,
       player,
-      ray: computeAimRay(input, world),
+      ray,
       fire: result.fire,
       actionHeld: input.actionHeld,
       hands: (input.hands ?? []).map((hand) => ({
@@ -95,10 +106,18 @@ export class PlayerInteractions {
       })),
       xrActive: input.xrActive,
       dt,
+      dictation:
+        pickSkyDigit && !locked
+          ? {
+              skyDigit: snapshot.gadgets.lock && ray ? pickSkyDigit(ray) : null,
+              vaultPlayable: isVaultPlayable(snapshot),
+            }
+          : null,
     });
     result.gestures = gadget.sends;
     result.focus = gadget.focus;
     result.crankHandAngle = gadget.crankHandAngle;
+    result.aimedDigit = gadget.aimedDigit;
     if (gadget.consumesFire) result.fire = false;
 
     const item = snapshot.extras.heldItem;

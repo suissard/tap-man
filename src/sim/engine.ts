@@ -15,7 +15,7 @@ import {
   POWER_EAT_ENERGY,
   TRACE_START_METERS,
 } from './constants.ts';
-import { getSeedLevel } from './difficulty.ts';
+import { getSeedLevel, rateLevel } from './difficulty.ts';
 import { createExtrasState, lightPath, stepExtras } from './extras.ts';
 import {
   addFingerEnergy,
@@ -26,15 +26,16 @@ import {
   rechargeEnergyFromPellet,
   stepFingerAndEnergy,
 } from './finger.ts';
-import { applyGadgetCells, isGadgetCell } from './gadgetLayout.ts';
+import { applyGadgetCells } from './gadgetLayout.ts';
 import { createGadgetsState, isTouchBlocked, stepGadgets } from './gadgets.ts';
 import { applyElectricShock, crushGhostsUnderFinger, stepGhosts } from './ghosts.ts';
+import { buildLevelMaze, placeGhosts, type GhostPlacement } from './level.ts';
+import { getLevelKey, resolveLevel, type LevelFile } from './levelFormat.ts';
 import { planLevel, type LevelPlan } from './levelPlan.ts';
 import {
   generateMaze,
   gridToWorld,
   isWallAtCell,
-  pickExtraGhostSpawns,
   worldToGrid,
 } from './maze.ts';
 import { isFingerBlockedByPlayer, stepPlayerKnockback, stepPlayerMovement } from './player.ts';
@@ -59,21 +60,14 @@ import type {
 } from './types.ts';
 import { hasLineOfSight } from './vision.ts';
 
-function createGhosts(maze: MazeData, kinds: LevelPlan['ghosts']): GhostState[] {
-  const extraCells = pickExtraGhostSpawns(
-    maze,
-    kinds.filter((kind) => kind !== 'stalker' && kind !== 'shy').length,
-    (cell) => !isGadgetCell(maze, cell),
-  );
+function createGhosts(maze: MazeData, placements: readonly GhostPlacement[]): GhostState[] {
   let twins = 0;
-  return kinds.map((kind) => {
-    const cell =
-      kind === 'stalker' || kind === 'shy'
-        ? maze.ghostSpawns[kind]
-        : (extraCells.shift() ?? maze.ghostSpawns.stalker);
+  return placements.map(({ kind, cell }, i) => {
+    // Un niveau personnalisé peut compter plusieurs fantômes d'une même espèce.
+    const rank = placements.slice(0, i).filter((other) => other.kind === kind).length + 1;
     const { x, z } = gridToWorld(cell.col, cell.row, maze.cellSize);
     const ghost: GhostState = {
-      id: kind,
+      id: rank === 1 ? kind : `${kind}-${rank}`,
       kind,
       x,
       z,
@@ -102,8 +96,28 @@ export function createSimState(
   tuning?: Tuning,
   plan: LevelPlan = planLevel(seed),
 ): SimState {
-  const resolvedTuning = tuning ? sanitizeTuning(tuning) : cloneTuning(DEFAULT_TUNING);
   const maze = generateMaze(seed, plan);
+  return createStateOn(maze, placeGhosts(maze, plan.ghosts), getSeedLevel(maze.seed), roundId, tuning);
+}
+
+/** Partie sur un niveau personnalisé, calque ou complet. */
+export function createLevelSimState(custom: LevelFile, roundId = 1, tuning?: Tuning): SimState {
+  const content = resolveLevel(custom);
+  const maze = buildLevelMaze(content, getLevelKey(custom));
+  const state = createStateOn(maze, content.ghosts, rateLevel(custom).level, roundId, tuning);
+  state.custom = custom;
+  state.incidents = content.incidents;
+  return state;
+}
+
+function createStateOn(
+  maze: MazeData,
+  ghosts: readonly GhostPlacement[],
+  level: number,
+  roundId: number,
+  tuning: Tuning | undefined,
+): SimState {
+  const resolvedTuning = tuning ? sanitizeTuning(tuning) : cloneTuning(DEFAULT_TUNING);
   const spawn = gridToWorld(maze.playerSpawn.col, maze.playerSpawn.row, maze.cellSize);
   const gadgets = createGadgetsState(maze);
   applyGadgetCells(maze, gadgets);
@@ -111,7 +125,7 @@ export function createSimState(
   return {
     seed: maze.seed,
     roundId: Math.max(1, Math.floor(roundId)),
-    level: getSeedLevel(maze.seed),
+    level,
     poseEpoch: 0,
     tick: 0,
     elapsedTime: 0,
@@ -131,7 +145,7 @@ export function createSimState(
       knockbackVz: 0,
     },
     finger: createInitialFingerState(resolvedTuning.fingerRadius),
-    ghosts: createGhosts(maze, plan.ghosts),
+    ghosts: createGhosts(maze, ghosts),
     pellets: maze.pelletCells.map((cell) => {
       const pos = gridToWorld(cell.col, cell.row, maze.cellSize);
       return { x: pos.x, z: pos.z, collected: false };

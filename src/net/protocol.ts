@@ -15,11 +15,12 @@ import { MAX_LIGHTS } from '../sim/constants.ts';
 import { getFingerRadius } from '../sim/finger.ts';
 import { gridToWorld } from '../sim/maze.ts';
 import type { LaserRay } from '../sim/laser.ts';
+import { tryParseLevel, type LevelFile } from '../sim/levelFormat.ts';
 import { cloneTuning, getSimTuning, isValidTuning, type Tuning } from '../sim/tuning.ts';
 import { LESSONS } from '../sim/tutorial.ts';
 
 /** À incrémenter aussi quand le générateur change : une graine doit donner la même carte partout. */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /**
  * Bornes sémantiques du décodeur réseau.
@@ -158,6 +159,8 @@ export interface WelcomeMessage {
   v: typeof PROTOCOL_VERSION;
   t: 'welcome';
   seed: number;
+  /** Niveau personnalisé : la graine ne suffit alors plus à recréer la carte. */
+  custom?: LevelFile;
   code: string;
   roundId: number;
   paused: boolean;
@@ -235,6 +238,7 @@ export interface RestartEventMessage {
   v: typeof PROTOCOL_VERSION;
   t: 'restart_evt';
   seed: number;
+  custom?: LevelFile;
   roundId: number;
   snapshot: HostSnapshotPacket;
 }
@@ -654,6 +658,15 @@ function isValidTutorial(v: unknown): v is SnapshotTutorial | null {
   );
 }
 
+/** Remplace le niveau reçu par sa version relue ; faux s'il est illisible. */
+function readCustomLevel(message: Record<string, unknown>): boolean {
+  if (message.custom === undefined) return true;
+  const custom = tryParseLevel(message.custom);
+  if (!custom || custom.seed !== message.seed) return false;
+  message.custom = custom;
+  return true;
+}
+
 function isValidHostSnapshot(parsed: unknown): parsed is HostSnapshotPacket {
   if (!isObjectRecord(parsed)) return false;
   if (parsed.v !== PROTOCOL_VERSION || parsed.t !== 's') return false;
@@ -773,7 +786,8 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
           parsed.code.length > MAX_PROTOCOL_CODE_LENGTH ||
           !isValidRoundId(parsed.roundId) ||
           typeof parsed.paused !== 'boolean' ||
-          !isValidHostSnapshot(parsed.snapshot)
+          !isValidHostSnapshot(parsed.snapshot) ||
+          !readCustomLevel(parsed)
         ) {
           return null;
         }
@@ -886,7 +900,8 @@ export function decodeProtocolMessage(data: Uint8Array | ArrayBuffer): ProtocolM
         if (
           !isFiniteNumber(parsed.seed) ||
           !isValidRoundId(parsed.roundId) ||
-          !isValidHostSnapshot(parsed.snapshot)
+          !isValidHostSnapshot(parsed.snapshot) ||
+          !readCustomLevel(parsed)
         ) {
           return null;
         }

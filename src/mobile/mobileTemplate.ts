@@ -81,6 +81,9 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
               <label class="ai-level">Carte n°
                 <input class="ai-select seed-input" id="map-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" />
               </label>
+              <label class="ai-level hidden" id="map-custom-field">Mes niveaux
+                <select class="ai-select" id="map-custom"></select>
+              </label>
             </div>
             <span class="lobby-hint" id="map-note"></span>
           </div>

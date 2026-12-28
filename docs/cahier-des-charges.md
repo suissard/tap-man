@@ -153,6 +153,7 @@ Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. « VR » 
 | VR : est touché | Flash rouge | Mobile : flash, secousse, cœur perdu |
 | VR : lance le leurre | Leurre lumineux | Mobile : ondes roses |
 | Mobile : choisit un niveau ou un numéro de carte | Numéro, niveau et difficulté dans le salon | VR : numéro et niveau de la carte avant le départ, et à la fin sur l'écran |
+| Mobile : choisit un niveau personnalisé | Son nom et sa difficulté estimée dans le salon | VR : la carte modifiée, et le nom du niveau avant le départ et à la fin |
 | VR : parle | État du micro | Mobile : ondes vertes autour du coureur, « Le coureur parle » |
 | Mobile : parle | État du micro sur le bouton | VR : la bouche du géant bouge, « Le mobile parle » |
 | Tutoriel : une étape commence ou réussit | Sa consigne, et celle de son partenaire ; « Réussi à deux ! » | La même chose, de son point de vue |

@@ -1,7 +1,8 @@
 import type { KeyValueStorage } from '../ingame/comfort.ts';
 import { ROOM_CODE_LENGTH } from '../sim/constants.ts';
 import { applyGadgetCells } from '../sim/gadgetLayout.ts';
-import { createSimState, createTutorialSimState } from '../sim/engine.ts';
+import { createLevelSimState, createSimState, createTutorialSimState } from '../sim/engine.ts';
+import { parseLevel } from '../sim/levelFormat.ts';
 import { normalizeRoomCode } from '../sim/rng.ts';
 import { sanitizeTuning } from '../sim/tuning.ts';
 import type { SimState, Vec2 } from '../sim/types.ts';
@@ -79,7 +80,9 @@ export function loadSavedGame(
     const savedTuning = saved.tuning ? sanitizeTuning(saved.tuning) : undefined;
     const fresh = saved.tutorial
       ? createTutorialSimState(saved.roundId)
-      : createSimState(saved.seed, saved.roundId, savedTuning);
+      : saved.custom
+        ? createLevelSimState(parseLevel(saved.custom), saved.roundId, savedTuning)
+        : createSimState(saved.seed, saved.roundId, savedTuning);
     if (collected.length !== fresh.pellets.length || saved.ghosts.length !== fresh.ghosts.length) {
       return null;
     }

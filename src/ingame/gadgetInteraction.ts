@@ -7,7 +7,8 @@ import { getForwardVector, normalizeAngle } from '../sim/vision.ts';
 export const CRANK_Y = 1.15;
 export const BREAKER_Y = 1.3;
 export const LEVER_Y = 1.2;
-export const KEYPAD_Y = 1.3;
+/** Centre des touches du clavier de porte, sous la plaque et l'afficheur. */
+export const KEYPAD_Y = 1.09;
 /** Pas entre deux touches du clavier de porte (m). */
 export const KEYPAD_PITCH = 0.24;
 /** Touches de haut en bas et de gauche à droite (`null` : emplacement vide). */
@@ -68,6 +69,15 @@ export interface GadgetInteractionInput {
   hands: readonly WorldHand[];
   xrActive: boolean;
   dt: number;
+  /** Partenaire IA : le coureur dicte en visant les chiffres. `null` à deux, où il parle. */
+  dictation?: DictationTargets | null;
+}
+
+export interface DictationTargets {
+  /** Chiffre visé sur l'écran verrouillé, dans le ciel. */
+  skyDigit: number | null;
+  /** La porte à code accepte une saisie. */
+  vaultPlayable: boolean;
 }
 
 export interface GadgetInteractionResult {
@@ -78,6 +88,8 @@ export interface GadgetInteractionResult {
   consumesUse: boolean;
   /** Angle de la main sur la manivelle, pour que la poignée la suive exactement. */
   crankHandAngle: number | null;
+  /** Chiffre visé (ou `KEYPAD_CLEAR`), à surligner. */
+  aimedDigit: number | null;
 }
 
 interface Target {
@@ -132,12 +144,17 @@ export class GadgetInteraction {
       consumesFire: false,
       consumesUse: false,
       crankHandAngle: null,
+      aimedDigit: this.findAimedDigit(input),
     };
+    if (result.aimedDigit !== null && input.fire) {
+      result.consumesFire = true;
+      result.sends.push({ device: 'keypad', value: result.aimedDigit });
+    }
     const layout = maze.gadgets;
     if (!layout) return result;
 
     if (layout.vault && !gadgets.vaultOpen) {
-      // Plaque visuelle en chiffres romains côté VR : aucune saisie ni ouverture depuis le casque.
+      // À deux, la plaque se lit seulement : le code se saisit sur le mobile.
       const { front } = layout.vault;
       if (Math.hypot(player.x - front.x, player.z - front.z) <= FOCUS_RANGE) result.focus = 'keypad';
     }
@@ -171,6 +188,17 @@ export class GadgetInteraction {
     if (this.leverWasHeld && held !== 'lever') result.sends.push({ device: 'lever', value: 0 });
     this.leverWasHeld = held === 'lever';
     return result;
+  }
+
+  /** Chiffre visé par le fusil, là où un code est attendu. */
+  private findAimedDigit({ maze, gadgets, player, ray, dictation }: GadgetInteractionInput): number | null {
+    if (!dictation) return null;
+    if (gadgets.lock) return dictation.skyDigit;
+    const front = maze.gadgets?.vault?.front;
+    if (!front || !ray || gadgets.vaultOpen || gadgets.incident === 'blackout') return null;
+    if (!dictation.vaultPlayable) return null;
+    if (Math.hypot(player.x - front.x, player.z - front.z) > FOCUS_RANGE) return null;
+    return keypadKeyAt(ray, front);
   }
 
   private updateHeldAction(

@@ -1,3 +1,4 @@
+import type { LevelFile } from './levelFormat.ts';
 import type { Tuning } from './tuning.ts';
 
 export interface Vec2 {
@@ -28,6 +29,8 @@ export interface MazeData {
   };
   /** Liste déterministe des cellules contenant initialement une pastille. */
   pelletCells: GridCell[];
+  /** Identité d'un niveau personnalisé ; absente, la graine suffit à désigner la carte. */
+  key?: string;
   /** Emplacement des mécanismes, déduit de la graine (absent des labyrinthes faits main). */
   gadgets?: GadgetLayout;
 }
@@ -81,7 +84,10 @@ export interface GadgetsPublicState {
   breaker: number;
   lock: ScreenLock | null;
   vaultOpen: boolean;
-  /** Chiffres déjà saisis sur le clavier de la porte. */
+  /**
+   * Chiffres déjà dictés à la main IA, toujours vide à deux. Un code refusé reste affiché
+   * en entier jusqu'au chiffre suivant.
+   */
   entry: number[];
   gateOpen: boolean;
   gateProgress: number;
@@ -330,6 +336,10 @@ export interface SimState {
   exitUnlocked: boolean;
   extras: ExtrasState;
   gadgets: GadgetsState;
+  /** Niveau personnalisé en cours : l'autre joueur en a besoin pour recréer la carte. */
+  custom?: LevelFile;
+  /** Pannes possibles dans un niveau personnalisé ; sinon la graine en décide. */
+  incidents?: readonly IncidentKind[];
   /** Présent uniquement dans le tutoriel. */
   tutorial?: TutorialState | null;
   /** Réglages d'équilibrage de la partie (toujours initialisés par `createSimState`). */

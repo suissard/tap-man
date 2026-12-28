@@ -32,11 +32,14 @@ import {
   NETWORK_SYNC_INTERVAL,
   RemotePoseGate,
   consumeHeldItem,
+  createLevelSimState,
   createSimState,
   createTutorialSimState,
-  describeSeed,
+  describeMap,
   fireLaser,
   generateRoomCodeFromSeed,
+  getLevelKey,
+  getMazeKey,
   getSimTuning,
   handleFingerCommand,
   interactWithGadget,
@@ -48,17 +51,22 @@ import {
   pauseSimForVrDisconnect,
   pickSeed,
   pressLockKey,
+  rateLevel,
   rateSeed,
   saveTuning,
   skipLesson,
   slideWall,
   stepSimulation,
   submitVaultCode,
+  type LevelFile,
   type SimEvent,
   type SimState,
   type Tuning,
 } from '../sim/index.ts';
+import { fillLevelSelect } from '../levels/levelSelect.ts';
+import { listPlayableLevels, type StoredLevel } from '../levels/levelStore.ts';
 import {
+  CUSTOM_LEVEL_PARAM,
   HostBackgroundGuard,
   TUTORIAL_PARAM,
   VrInactivityGuard,
@@ -114,6 +122,8 @@ export interface MobileAppOptions {
   ai?: AiSkillName | null;
   /** Carte imposée, rejouée jusqu'à la victoire ; sinon une carte du niveau. */
   seed?: number | null;
+  /** Niveau personnalisé, rejoué à chaque manche ; il l'emporte sur la graine. */
+  custom?: Pick<StoredLevel, 'id' | 'level'> | null;
   /** Commence par le tutoriel à deux. */
   tutorial?: boolean;
 }
@@ -123,12 +133,15 @@ function rememberInUrl(
   ai: AiSkillName | null,
   { level, tutorial }: Pick<SimState, 'level' | 'tutorial'>,
   pinnedSeed: number | null,
+  customId: string | null,
 ): void {
   const url = new URL(window.location.href);
   if (ai) url.searchParams.set('ai', ai);
   url.searchParams.set('level', String(level));
   if (pinnedSeed === null) url.searchParams.delete('seed');
   else url.searchParams.set('seed', String(pinnedSeed));
+  if (customId === null) url.searchParams.delete(CUSTOM_LEVEL_PARAM);
+  else url.searchParams.set(CUSTOM_LEVEL_PARAM, customId);
   if (tutorial) url.searchParams.set(TUTORIAL_PARAM, '1');
   else url.searchParams.delete(TUTORIAL_PARAM);
   window.history.replaceState(window.history.state, '', url);
@@ -170,6 +183,9 @@ export class MobileApp {
   private aiRunner: AiRunner | null = null;
   /** Carte choisie par le joueur, ou `null` quand le jeu tire lui-même une carte du niveau. */
   private pinnedSeed: number | null;
+  /** Niveau personnalisé en cours, ou `null`. */
+  private customId: string | null;
+  private readonly customLevels: readonly StoredLevel[];
 
   private session!: PeerSession;
   private readonly audio: SoundBus;
@@ -202,7 +218,8 @@ export class MobileApp {
   private readonly lobbyMapEl: HTMLElement;
   private readonly mapLevelEl: HTMLSelectElement;
   private readonly mapSeedEl: HTMLInputElement;
-  private shownMap: number | 'tutorial' | null = null;
+  private readonly mapCustomEl: HTMLSelectElement;
+  private shownMap: string | null = null;
   private readonly lobbyStatusEl: HTMLElement;
   private readonly lobbyInviteEl: HTMLElement;
   private readonly lobbyAiEl: HTMLElement;
@@ -232,7 +249,10 @@ export class MobileApp {
   ) {
     this.root = root;
     this.aiSkill = options.ai ?? null;
-    this.pinnedSeed = options.seed ?? null;
+    const asked = options.tutorial ? null : (options.custom ?? null);
+    this.customId = asked?.id ?? null;
+    this.customLevels = listPlayableLevels();
+    this.pinnedSeed = asked ? null : (options.seed ?? null);
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
     this.inactivityGuard = new VrInactivityGuard(desktopSession);
@@ -241,7 +261,10 @@ export class MobileApp {
     this.audio = audioBus ?? new AudioBus(loadMobileAudioEnabled(safeLocalStorage()));
     // Après un rechargement de l'onglet, reprend la même salle et la même partie.
     const saved = loadSavedGame();
-    const isAskedMap = this.pinnedSeed === null || saved?.state.seed === this.pinnedSeed;
+    // Un niveau modifié depuis dans l'éditeur commence une nouvelle partie.
+    const isAskedMap = asked
+      ? !!saved?.state.custom && getLevelKey(saved.state.custom) === getLevelKey(asked.level)
+      : this.pinnedSeed === null || (saved?.state.seed === this.pinnedSeed && !saved.state.custom);
     const wantsTutorial = options.tutorial ?? false;
     if (saved && isAskedMap && !!saved.state.tutorial === wantsTutorial) {
       this.roomCode = saved.roomCode;
@@ -255,7 +278,9 @@ export class MobileApp {
       const seed = this.pinnedSeed ?? pickSeed(startLevel, generateCryptoSeed());
       this.simState = wantsTutorial
         ? createTutorialSimState(this.roundId)
-        : createSimState(seed, this.roundId, this.tuning);
+        : asked
+          ? createLevelSimState(asked.level, this.roundId, this.tuning)
+          : createSimState(seed, this.roundId, this.tuning);
     }
 
     const playUrl = buildModeUrl('play', {
@@ -287,6 +312,9 @@ export class MobileApp {
     this.lobbyMapEl = this.mustEl('lobby-map');
     this.mapLevelEl = this.mustEl('map-level') as HTMLSelectElement;
     this.mapSeedEl = this.mustEl('map-seed') as HTMLInputElement;
+    this.mapCustomEl = this.mustEl('map-custom') as HTMLSelectElement;
+    fillLevelSelect(this.mapCustomEl, this.customLevels);
+    this.mustEl('map-custom-field').classList.toggle('hidden', this.customLevels.length === 0);
     this.lobbyStatusEl = this.mustEl('lobby-status');
     this.lobbyInviteEl = this.mustEl('lobby-invite');
     this.lobbyAiEl = this.mustEl('lobby-ai');
@@ -472,6 +500,12 @@ export class MobileApp {
       this.pinnedSeed = seed;
       this.loadMap(seed);
     });
+    this.mapCustomEl.addEventListener('change', () => {
+      this.pinnedSeed = null;
+      const chosen = this.customLevels.find(({ id }) => id === this.mapCustomEl.value);
+      if (chosen) this.loadCustomLevel(chosen.id, chosen.level);
+      else this.loadMap(pickSeed(this.simState.level, generateCryptoSeed()));
+    });
     this.mustEl('btn-qr').addEventListener('click', () => void this.showQrCode());
     this.mustEl('btn-qr-close').addEventListener('click', () =>
       this.mustEl('qr-overlay').classList.add('hidden'),
@@ -526,7 +560,7 @@ export class MobileApp {
     this.voice.stopCapture();
     this.voiceBar.setHidden(true);
     this.footerDiagEl.textContent = 'Partie locale, sans réseau';
-    rememberInUrl(skill, this.simState, this.pinnedSeed);
+    rememberInUrl(skill, this.simState, this.pinnedSeed, this.customId);
     this.audio.unlock();
     this.startAiRunner(skill);
     this.updateHud();
@@ -776,6 +810,7 @@ export class MobileApp {
     this.session.sendReliable(
       createWelcomeMessage({
         seed: this.simState.seed,
+        custom: this.simState.custom,
         code: this.roomCode,
         roundId: this.simState.roundId,
         paused: this.pausedForBackground,
@@ -1015,12 +1050,18 @@ export class MobileApp {
     void this.requestWakeLock();
   }
 
-  /** Nouvelle manche : niveau suivant après une victoire, même niveau sinon. */
+  /** Nouvelle manche : niveau suivant après une victoire, même niveau sinon ou s'il est personnalisé. */
   private restartGame(): void {
     const { simState } = this;
     if (simState.tutorial && simState.status !== 'victory') {
       this.loadTutorial();
       if (this.aiSkill) this.startAiRunner(this.aiSkill);
+      return;
+    }
+    if (simState.custom) {
+      this.loadCustomLevel(this.customId, simState.custom);
+      if (this.aiSkill) this.startAiRunner(this.aiSkill);
+      this.updateHud();
       return;
     }
     const next = nextMap(
@@ -1034,11 +1075,18 @@ export class MobileApp {
 
   /** Remplace la carte en cours et l'annonce au coureur, qui doit confirmer son départ. */
   private loadMap(seed: number): void {
+    this.customId = null;
     this.startRound(createSimState(seed, this.roundId + 1, this.tuning));
+  }
+
+  private loadCustomLevel(id: string | null, level: LevelFile): void {
+    this.customId = id;
+    this.startRound(createLevelSimState(level, this.roundId + 1, this.tuning));
   }
 
   private loadTutorial(): void {
     this.pinnedSeed = null;
+    this.customId = null;
     this.startRound(createTutorialSimState(this.roundId + 1));
   }
 
@@ -1048,7 +1096,7 @@ export class MobileApp {
     this.roundId = state.roundId;
     this.simState = state;
     this.aiRunner = null;
-    rememberInUrl(this.aiSkill, this.simState, this.pinnedSeed);
+    rememberInUrl(this.aiSkill, this.simState, this.pinnedSeed, this.customId);
     if (this.peerConnected) {
       markVrConnected(this.simState);
     }
@@ -1065,6 +1113,7 @@ export class MobileApp {
     this.session.sendReliable(
       createRestartEvent({
         seed: state.seed,
+        custom: state.custom,
         roundId: this.simState.roundId,
         snapshot,
       }),
@@ -1143,7 +1192,7 @@ export class MobileApp {
             ? 'Le coureur a perdu sa vie face aux fantômes.'
             : `Le coureur a perdu ses ${maxLives} vies face aux fantômes.`;
       this.mustEl('btn-restart-modal').textContent =
-        status === 'victory' && this.simState.level < MAX_LEVEL
+        status === 'victory' && this.simState.level < MAX_LEVEL && !this.simState.custom
           ? `Niveau ${this.simState.level + 1}`
           : 'Rejouer ce niveau';
     } else {
@@ -1174,7 +1223,7 @@ export class MobileApp {
     this.mustEl('stat-combo').textContent = `×${this.feedback.combo.best}`;
     this.mustEl('gameover-map').textContent = this.simState.tutorial
       ? TUTORIAL_NAME
-      : describeSeed(this.simState.seed);
+      : describeMap(this.simState.seed, this.simState.custom);
     this.mustEl('stat-time').textContent =
       `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -1300,8 +1349,8 @@ export class MobileApp {
   /** Choix de la carte, tant que la partie n'a pas commencé. */
   private updateMapPicker(visible: boolean): void {
     this.lobbyMapEl.classList.toggle('hidden', !visible);
-    const { seed, level, tutorial } = this.simState;
-    const shown = tutorial ? 'tutorial' : seed;
+    const { seed, level, tutorial, custom, maze } = this.simState;
+    const shown = tutorial ? 'tutorial' : getMazeKey(maze);
     if (!visible || this.shownMap === shown) return;
     this.shownMap = shown;
     this.mustEl('map-fields').classList.toggle('hidden', !!tutorial);
@@ -1314,7 +1363,8 @@ export class MobileApp {
     }
     this.mapLevelEl.value = String(level);
     this.mapSeedEl.value = String(seed);
-    const { difficulty, measured } = rateSeed(seed);
+    this.mapCustomEl.value = (custom && this.customId) ?? '';
+    const { difficulty, measured } = custom ? rateLevel(custom) : rateSeed(seed);
     this.mustEl('map-note').textContent =
       `Difficulté ${measured ? 'mesurée' : 'estimée'} : ${difficulty} sur 100`;
   }

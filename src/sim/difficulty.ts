@@ -1,4 +1,6 @@
 import { MAX_LEVEL } from './constants.ts';
+import { planOfContent } from './level.ts';
+import { UNNAMED_LEVEL, resolveLevel, type LevelFile } from './levelFormat.ts';
 import { planLevel, type LevelPlan } from './levelPlan.ts';
 import { ESTIMATE_WEIGHTS, SEED_CATALOG } from './seedCatalog.ts';
 
@@ -57,9 +59,15 @@ function estimateDifficulty(plan: LevelPlan): number {
 
 /** Difficulté d'une graine : mesurée si elle est au catalogue, estimée sinon. */
 export function rateSeed(seed: number): SeedRating {
-  const measured = measuredRatings.get(seed >>> 0);
-  if (measured) return measured;
-  const plan = planLevel(seed);
+  return measuredRatings.get(seed >>> 0) ?? ratePlan(planLevel(seed));
+}
+
+/** Un niveau personnalisé n'a jamais été joué par l'IA : sa difficulté est toujours estimée. */
+export function rateLevel(level: LevelFile): SeedRating {
+  return ratePlan(planOfContent(resolveLevel(level)));
+}
+
+function ratePlan(plan: LevelPlan): SeedRating {
   const difficulty = estimateDifficulty(plan);
   return { difficulty, level: getLevel(difficulty, plan), measured: false };
 }
@@ -101,6 +109,11 @@ export function nextMap(
 }
 
 /** Nom d'une carte, identique sur les deux interfaces. */
+export function describeMap(seed: number, custom?: LevelFile | null): string {
+  if (!custom) return describeSeed(seed);
+  return `${custom.name || UNNAMED_LEVEL} · niveau ${rateLevel(custom).level} (estimé)`;
+}
+
 export function describeSeed(seed: number): string {
   const { level, measured } = rateSeed(seed);
   return `Carte ${seed} · niveau ${level}${measured ? '' : ' (estimé)'}`;

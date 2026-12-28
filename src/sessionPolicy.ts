@@ -10,13 +10,16 @@ export const DESKTOP_SESSION_BANNER_TEXT =
   'Session de bureau — pause d’arrière-plan désactivée';
 export const VR_INACTIVITY_TIMEOUT_MS = 2500;
 
-/** `mobile` : carte du joueur « Main ». `play` : vue du coureur, tous appareils confondus. */
-export type AppMode = 'mobile' | 'play';
+/** `?custom=ID` : niveau personnalisé, du joueur ou fourni avec le jeu. */
+export const CUSTOM_LEVEL_PARAM = 'custom';
+
+/** `mobile` : carte du joueur « Main ». `play` : vue du coureur. `edit` : éditeur de niveaux. */
+export type AppMode = 'mobile' | 'play' | 'edit';
 
 /** Mode demandé par l'URL ; les anciens liens `vr` et `sim` ouvrent la vue commune. */
 export function parseAppMode(params: URLSearchParams): AppMode | null {
   const mode = params.get('mode');
-  if (mode === 'mobile') return 'mobile';
+  if (mode === 'mobile' || mode === 'edit') return mode;
   return mode === 'play' || mode === 'vr' || mode === 'sim' ? 'play' : null;
 }
 
@@ -76,7 +79,7 @@ export function parseSeedText(text: string): number | null {
 }
 
 /**
- * Construit une URL de mode (`mobile`, `play`) en propageant `&desktop=1`
+ * Construit une URL de mode (`mobile`, `play`, `edit`) en propageant `&desktop=1`
  * uniquement lorsque le mode session de bureau est explicitement activé.
  */
 export function buildModeUrl(
@@ -85,6 +88,8 @@ export function buildModeUrl(
     code?: string;
     ai?: AiSkillName;
     seed?: number | null;
+    /** Identifiant d'un niveau personnalisé : il l'emporte sur `seed`. */
+    custom?: string | null;
     tutorial?: boolean;
     desktopSession?: boolean;
     basePath?: string;
@@ -98,7 +103,9 @@ export function buildModeUrl(
   if (options?.ai) {
     params.set('ai', options.ai);
   }
-  if (typeof options?.seed === 'number') {
+  if (options?.custom) {
+    params.set(CUSTOM_LEVEL_PARAM, options.custom);
+  } else if (typeof options?.seed === 'number') {
     params.set('seed', String(options.seed));
   }
   if (options?.tutorial === true) {

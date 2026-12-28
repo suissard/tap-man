@@ -19,6 +19,7 @@ import { NETWORK_SYNC_INTERVAL } from '../sim/constants.ts';
 import { nextMap, pickSeed } from '../sim/difficulty.ts';
 import {
   FixedStepRunner,
+  createLevelSimState,
   createSimState,
   createTutorialSimState,
   handleFingerCommand,
@@ -31,6 +32,7 @@ import { consumeHeldItem } from '../sim/extras.ts';
 import { interactWithGadget } from '../sim/gadgets.ts';
 import { fireLaser } from '../sim/laser.ts';
 import { RemotePoseGate } from '../sim/poseGate.ts';
+import type { LevelFile } from '../sim/levelFormat.ts';
 import { generateRoomCodeFromSeed } from '../sim/rng.ts';
 import type { Tuning } from '../sim/tuning.ts';
 import { skipLesson } from '../sim/tutorial.ts';
@@ -47,6 +49,8 @@ export interface AiHostOptions {
   level: number;
   /** Carte imposée, rejouée jusqu'à la victoire ; sinon une carte du niveau. */
   seed: number | null;
+  /** Niveau personnalisé, rejoué à chaque manche ; il l'emporte sur la graine. */
+  custom?: LevelFile | null;
   tuning: Tuning;
   /** Commence par le tutoriel ; la manche suivante est une vraie partie. */
   tutorial?: boolean;
@@ -81,10 +85,11 @@ export class AiHost {
     this.options = options;
     this.callbacks = callbacks;
     this.pinned = options.seed !== null;
-    const seed = options.seed ?? pickSeed(options.level, randomInt());
     this.state = options.tutorial
       ? createTutorialSimState()
-      : createSimState(seed, 1, options.tuning);
+      : options.custom
+        ? createLevelSimState(options.custom, 1, options.tuning)
+        : createSimState(options.seed ?? pickSeed(options.level, randomInt()), 1, options.tuning);
     this.hand = this.createHand();
   }
 
@@ -109,19 +114,28 @@ export class AiHost {
     this.receive(msg);
   }
 
-  /** Nouvelle manche : niveau suivant après une victoire, même niveau sinon. */
+  /** Nouvelle manche : niveau suivant après une victoire, même niveau sinon ou s'il est personnalisé. */
   nextRound(): void {
     const { state } = this;
-    const { seed, pinned } = nextMap(state, state.status === 'victory', this.pinned, randomInt());
-    this.pinned = pinned;
-    this.state = createSimState(seed, state.roundId + 1, this.options.tuning);
+    if (state.custom) {
+      this.state = createLevelSimState(state.custom, state.roundId + 1, this.options.tuning);
+    } else {
+      const next = nextMap(state, state.status === 'victory', this.pinned, randomInt());
+      this.pinned = next.pinned;
+      this.state = createSimState(next.seed, state.roundId + 1, this.options.tuning);
+    }
     this.hand = this.createHand();
     this.inbox.length = 0;
     this.runner.reset();
     this.poseGate.reset();
     markVrConnected(this.state);
     this.deliver(
-      createRestartEvent({ seed, roundId: this.state.roundId, snapshot: this.buildSnapshot() }),
+      createRestartEvent({
+        seed: this.state.seed,
+        custom: this.state.custom,
+        roundId: this.state.roundId,
+        snapshot: this.buildSnapshot(),
+      }),
     );
   }
 
@@ -132,7 +146,7 @@ export class AiHost {
   }
 
   private createHand(): HandBot {
-    return new HandBot(AI_SKILLS[this.options.skill], randomInt(), { guide: true });
+    return new HandBot(AI_SKILLS[this.options.skill], randomInt(), { guide: true, dictated: true });
   }
 
   private receive(msg: ProtocolMessage): void {
@@ -174,6 +188,7 @@ export class AiHost {
       this.deliver(
         createWelcomeMessage({
           seed: state.seed,
+          custom: state.custom,
           code: generateRoomCodeFromSeed(state.seed),
           roundId: state.roundId,
           paused: false,
@@ -200,7 +215,12 @@ export class AiHost {
         if (consumeHeldItem(state, msg.yaw)) this.poseGate.reset();
         break;
       case 'interact':
-        this.dispatch(interactWithGadget(state, msg.device, msg.value));
+        // À deux, le clavier de la porte n'existe pas : ici, il remplace la voix du coureur.
+        this.dispatch(
+          msg.device === 'keypad'
+            ? this.hand.hear(state, msg.value)
+            : interactWithGadget(state, msg.device, msg.value),
+        );
         break;
       case 'fire':
         fireLaser(state, msg);

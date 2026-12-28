@@ -37,7 +37,7 @@ function drawBlock(p: MapPainter, cell: GridCell, cellSize: number, fill: string
   ctx.stroke();
 }
 
-function drawText(p: MapPainter, text: string, sx: number, sy: number, size: number, color: string): void {
+export function drawText(p: MapPainter, text: string, sx: number, sy: number, size: number, color: string): void {
   const { ctx } = p;
   ctx.font = `800 ${Math.max(9, Math.floor(size))}px sans-serif`;
   ctx.textAlign = 'center';
@@ -49,13 +49,13 @@ function drawText(p: MapPainter, text: string, sx: number, sy: number, size: num
   ctx.fillText(text, sx, sy);
 }
 
-function drawMount(p: MapPainter, mount: WallMount, icon: string, color: string): void {
+export function drawMount(p: MapPainter, mount: WallMount, icon: string, color: string): void {
   const { sx, sy } = p.toScreen(mount.x + mount.nx * 0.35, mount.z + mount.nz * 0.35);
   drawText(p, icon, sx, sy, p.scale * 0.95, color);
 }
 
 /** Portes, murs coulissants et mécanismes, sous les pastilles et les fantômes. */
-export function drawGadgets(p: MapPainter, state: SimState): void {
+export function drawGadgets(p: MapPainter, state: Pick<SimState, 'maze' | 'gadgets'>): void {
   const { maze, gadgets } = state;
   const layout = maze.gadgets;
   if (!layout) return;

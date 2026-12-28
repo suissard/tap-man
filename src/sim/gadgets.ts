@@ -135,7 +135,7 @@ function stepIncident(state: SimState, dt: number): SimEvent | null {
   }
   gadgets.incidentCooldown -= dt;
   if (gadgets.incidentCooldown > 0) return null;
-  const pool = planLevel(state.seed).incidents.filter(
+  const pool = (state.incidents ?? planLevel(state.seed).incidents).filter(
     (kind) => kind !== 'blackout' || (maze.gadgets?.breakers.length ?? 0) > 0,
   );
   const rng = createRng((state.seed + (gadgets.incidentCount + 1) * 15485863) >>> 0);
@@ -292,7 +292,22 @@ export function submitVaultCode(
   }
   gadgets.vaultCodeError = false;
   gadgets.vaultTeleportRescue = false;
+  gadgets.entry = [];
   return { accepted: true, events: [openDoor(state, 'vault', vault)] };
+}
+
+/** Ajoute un chiffre dicté (ou `KEYPAD_CLEAR`) et valide le code dès qu'il est complet. */
+export function typeVaultDigit(state: SimState, digit: number): SimEvent[] {
+  const { gadgets } = state;
+  if (digit === KEYPAD_CLEAR) {
+    gadgets.entry = [];
+    return [];
+  }
+  if (!Number.isInteger(digit) || digit < 0 || digit > 9) return [];
+  const typed = gadgets.entry.length >= gadgets.vaultCode.length ? [] : gadgets.entry;
+  gadgets.entry = [...typed, digit];
+  if (gadgets.entry.length < gadgets.vaultCode.length) return [];
+  return submitVaultCode(state, gadgets.entry.join('')).events;
 }
 
 /** Le mobile touche une case de l'écran verrouillé ; une erreur remet la saisie à zéro. */

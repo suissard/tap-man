@@ -10,10 +10,12 @@ src/
 ├── net/        # Protocole binaire/JSON typé + session P2P WebRTC double canal (Trystero)
 ├── voice/      # Chat vocal commun aux deux interfaces : micro, réglages, panneau « Son et voix »
 ├── ui/         # Éléments d'écran communs aux deux interfaces (consigne du tutoriel)
+├── editor/     # Éditeur de niveaux (?mode=edit) : outils purs, carte, panneau
+├── levels/     # Niveaux du joueur (localStorage) et niveaux fournis avec le jeu (game/*.json)
 ├── ai/         # IA joueuse : coureur, main, parties sans affichage, hôte local
 ├── mobile/     # Hôte mobile autoritaire (boucle fixe 60 Hz + rendu Canvas 2D + doigt tactile)
 ├── ingame/     # Vue du coureur Three.js : casque WebXR, clavier-souris, tactile (?mode=play)
-└── main.ts     # Routeur par paramètres d'URL (?mode=mobile | ?mode=play)
+└── main.ts     # Routeur par paramètres d'URL (?mode=mobile | ?mode=play | ?mode=edit)
 ```
 
 Des règles ESLint dans `eslint.config.js` interdisent explicitement `Math.random` et tout import de `three` dans `src/sim/` et `src/ai/`.
@@ -86,7 +88,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 
 - **Simulation hôte** : pas fixe `FIXED_DT = 1/60 s` (60 Hz), clamp `MAX_FRAME_DT = 0.1 s` via `FixedStepRunner`.
 - **Synchronisation réseau** : `NETWORK_SYNC_HZ = 30 Hz` (`1/30 s`) dans les deux sens.
-- **Version de protocole** : `PROTOCOL_VERSION = 7`, à incrémenter aussi quand le générateur change, car les deux côtés recréent la carte à partir de la graine (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
+- **Version de protocole** : `PROTOCOL_VERSION = 8`, à incrémenter aussi quand le générateur change, car les deux côtés recréent la carte à partir de la graine (tout paquet d'une autre version ou malformé est rejeté par `decodeProtocolMessage`).
 - **Encodage** : JSON compact sérialisé en UTF-8 (`Uint8Array`).
 
 ### Canal non fiable (30 Hz)
@@ -100,7 +102,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - **`SequenceGuard`** filtre les paquets dupliqués ou reçus dans le désordre (`seq <= lastSeq`) et compte les écarts estimés comme perdus.
 
 ### Canal fiable (événements critiques)
-- `hello` (`role: 'vr' | 'sim'` : casque ou écran, `code`) / `welcome` (`seed`, `code`, `roundId`, `paused`, `snapshot`)
+- `hello` (`role: 'vr' | 'sim'` : casque ou écran, `code`) / `welcome` (`seed`, `custom?`, `code`, `roundId`, `paused`, `snapshot`)
 - `vr_ready` (`roundId`, `trigger: 'enter_vr' | 'calibrate' | 'manual'`)
 - `vr_inactive` (`roundId`, `reason: 'hidden' | 'pagehide' | 'xr_ended'`)
 - `finger_evt` (`cmd: 'down' | 'move' | 'up'`, `phase`, `x`, `z`)
@@ -109,7 +111,7 @@ Machine à états explicite : `idle` → `connecting_relay` → `waiting_peer` �
 - `exit_evt`
 - `gameover_evt` (`roundId`, `status: 'victory' | 'defeat'`, `lives`)
 - `host_status` (`paused`, `reason?: 'background' | 'manual'`)
-- `restart_evt` (`seed`, `roundId`, `snapshot`)
+- `restart_evt` (`seed`, `custom?`, `roundId`, `snapshot`)
 - `use_item` (`roundId`, `yaw`) — VR → Hôte : objet tenu (leurre, téléporteur)
 - `fire` (`roundId`, origine `x/y/z`, direction `dx/dy/dz`) — VR → Hôte : tir laser, arbitré par l'hôte (munition, murs, fantôme touché)
 - `interact` (`roundId`, `device: 'crank' | 'breaker' | 'keypad' | 'lever'`, `value`) — VR → Hôte : geste sur un mécanisme, arbitré par l'hôte (portée, vitesse maximale)
@@ -188,7 +190,7 @@ L'IA joue avec les commandes d'un humain et ne modifie jamais l'état de la part
 
 ## 11. Niveaux procéduraux (`src/sim/levelPlan.ts`, `difficulty.ts`)
 
-Une graine (entier de 32 bits) suffit à décrire un niveau. Le réseau n'échange qu'elle.
+Une graine (entier de 32 bits) suffit à décrire un niveau. Le réseau n'échange qu'elle, sauf pour un niveau personnalisé (§ 14).
 
 1. `planLevel(seed)` tire la composition : dimensions (13, 15 ou 17), ouverture des murs, 24 à 48 pastilles, 2 à 7 fantômes, pannes possibles, murs coulissants, double interrupteur. Une « intensité » commune rend certaines graines douces et d'autres rudes.
 2. `generateMaze(seed)` trace les murs selon ce plan, puis `computeGadgetLayout` place les mécanismes.
@@ -231,3 +233,29 @@ Une partie ordinaire, avec un `SimState.tutorial` en plus : mêmes règles, mêm
 - **IA** : elle attend 6 s au début de chaque étape (`isReadingLesson`), le temps que l'humain lise.
 
 **Ajouter une étape** : l'ajouter à `LESSONS`, puis traiter son identifiant dans la préparation et la réussite de l'étape. Si une IA doit la jouer, compléter `listLessonGoals` dans `HandBot.ts` et `RunnerBot.ts` ; le test « se joue en entier » échoue sinon.
+
+---
+
+## 14. Niveaux personnalisés (`src/sim/level*.ts`, `src/levels/`, `src/editor/`)
+
+Un `LevelContent` décrit un niveau case par case. `contentFromSeed` le tire d'une graine, `buildLevelMaze` en fait un `MazeData` : le reste du jeu ne voit pas la différence.
+
+Un fichier JSON (`levelFormat.ts`) a l'une de ces deux formes :
+
+```json
+{
+  "format": "tapman-level", "version": 1, "name": "Couloir ouvert", "seed": 1234,
+  "base": "18c59a6d",
+  "changes": { "floors": [[6, 4], [6, 5]], "pelletsAdded": [[6, 5]] }
+}
+```
+
+- **Calque** (`changes`) : ce qui diffère de la carte `seed`. Murs et pastilles sont notés case par case (`walls`, `floors`, `pelletsAdded`, `pelletsRemoved`) ; les autres rubriques (fantômes, mécanismes, pannes, départ, sortie) sont recopiées en entier si elles changent.
+- **Niveau complet** (`map` et `elements`) : une chaîne par rangée (`#` mur, `.` pastille, `S` départ, `E` sortie). `seed` ne sert alors qu'aux tirages en cours de partie.
+
+- **Un calque dépend du générateur.** `base` est l'empreinte de la carte d'origine : si le générateur change, l'éditeur prévient, et le test des niveaux fournis échoue. Rendre un niveau indépendant l'en protège.
+- **Lecture stricte** : `parseLevel` refuse avec une raison lisible tout ce qui sort des bornes. Fichiers, stockage et messages du réseau passent tous par lui.
+- **Contrôle** : `checkLevel` exige ce que le générateur garantit déjà (tout est accessible quelle que soit la position des murs coulissants, portes en impasse, mécanismes sur un mur fixe). Seul un niveau sans erreur est proposé au jeu.
+- **En partie** : `SimState.custom` porte le niveau. Il est rejoué après une victoire comme après une défaite, et sa difficulté est estimée. `getLevelKey` l'identifie par son contenu : le retoucher relance une partie neuve.
+- **Réseau** : `welcome` et `restart_evt` transmettent le fichier dans `custom`, et le coureur reconstruit la carte. D'où la version 8 du protocole.
+- **Outils** (`editorTools.ts`) : fonctions pures `contenu -> contenu`, ou la raison du refus.

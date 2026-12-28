@@ -11,7 +11,7 @@ import type { ControlScheme } from './input/types.ts';
 
 const SOLO_TIPS =
   'Une IA tient la carte : elle écrase les fantômes et trace des chemins de lumière vers les pastilles. ' +
-  'Restez devant la porte dorée pour qu’elle saisisse le code, tenez le levier pour qu’elle appuie sur la dalle.';
+  'Dictez-lui les codes en visant les chiffres et en tirant, tenez le levier pour qu’elle appuie sur la dalle.';
 
 export interface InGameDomOptions {
   desktopSession: boolean;

@@ -1974,3 +1974,198 @@ input {
 .card-tutorial h2 {
   margin: 0.4rem 0 0;
 }
+
+/* --- Éditeur de niveaux --- */
+.landing-notice {
+  position: static;
+  transform: none;
+  margin: 0;
+}
+
+.editor {
+  --bg: #0d0b26;
+  --surface: #1a1642;
+  --surface-2: #2a2463;
+  --border: #433b91;
+  --muted: #aaa5dc;
+  --accent: #a78bfa;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 24rem;
+  height: 100%;
+  background: #0b0920;
+}
+
+.editor-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.editor a.btn {
+  text-decoration: none;
+}
+
+.editor-name {
+  flex: 1 1 10rem;
+  max-width: 24rem;
+}
+
+.editor-name input {
+  width: 100%;
+}
+
+.editor-saved {
+  color: #86efac;
+  font-size: 0.85rem;
+}
+
+.editor-saved.error {
+  color: #fda4af;
+}
+
+.editor-stage {
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem;
+}
+
+.editor-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+}
+
+.editor-panel p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.editor-tools,
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.editor-tool {
+  min-height: 2.5rem;
+}
+
+.editor-tool[aria-pressed='true'],
+.editor-open[aria-current='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1e1b4b;
+}
+
+.editor-panel .editor-hint {
+  min-height: 2.5rem;
+  color: var(--text);
+}
+
+.editor-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.editor-section h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.editor-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.editor-issues,
+.editor-levels {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.editor-issues .error {
+  color: #fda4af;
+}
+
+.editor-issues .warning {
+  color: #fde68a;
+}
+
+.editor-levels li {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.editor-open {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* Téléphone tenu droit : la carte d'abord, les outils sous le pouce. */
+@media (max-width: 820px) and (orientation: portrait) {
+  .editor {
+    grid-template: auto minmax(0, 1.2fr) minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .editor-name {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .editor-panel {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .editor-tools {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    overflow-x: auto;
+    padding-bottom: 0.3rem;
+  }
+
+  .editor-tool {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 820px) and (orientation: landscape) {
+  .editor {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+  }
+}

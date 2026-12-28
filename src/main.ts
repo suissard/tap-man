@@ -1,9 +1,12 @@
 import './style.css';
 import { isAiSkillName, type AiSkillName } from './ai/skill.ts';
+import { fillLevelSelect } from './levels/levelSelect.ts';
+import { findLevel, listPlayableLevels } from './levels/levelStore.ts';
 import { clearSavedGame } from './mobile/hostPersistence.ts';
 import { renderGhostSvg } from './mobile/ghostSvg.ts';
 import { renderAiSkillSelect } from './mobile/mobileTemplate.ts';
 import {
+  CUSTOM_LEVEL_PARAM,
   buildModeUrl,
   parseAiSkill,
   parseAppMode,
@@ -13,8 +16,10 @@ import {
   parseStartLevel,
   parseTutorialFlag,
 } from './sessionPolicy.ts';
+import { isPlayable } from './sim/levelCheck.ts';
+import { resolveLevel } from './sim/levelFormat.ts';
 
-function renderLanding(root: HTMLElement, desktopSession: boolean): void {
+function renderLanding(root: HTMLElement, desktopSession: boolean, notice = ''): void {
   const mobileHref = buildModeUrl('mobile', { desktopSession });
   const playHref = buildModeUrl('play', { desktopSession });
 
@@ -29,6 +34,8 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
           l’autre parcourt le labyrinthe en vue première personne.
         </p>
       </div>
+
+      <p class="banner landing-notice${notice ? '' : ' hidden'}" role="alert">${notice}</p>
 
       <section class="desktop-mode-box${desktopSession ? ' active' : ''}" id="desktop-mode-box">
         <label class="desktop-mode-label" for="desktop-session-toggle">
@@ -96,10 +103,23 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
           <label class="ai-level">Carte n°
             <input class="ai-select seed-input" id="landing-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="au hasard" />
           </label>
+          <label class="ai-level hidden" id="landing-custom-field">Mes niveaux
+            <select class="ai-select" id="landing-custom"></select>
+          </label>
           <div class="row">
             <a class="btn btn-primary" id="link-ai-mobile">Tenir la carte</a>
             <a class="btn btn-success" id="link-ai-play">Entrer dans le labyrinthe</a>
           </div>
+        </article>
+
+        <article class="card">
+          <span class="badge">Création</span>
+          <h2>Éditeur de niveaux</h2>
+          <p>
+            Retouchez une carte existante ou partez d’une page blanche, puis jouez votre niveau
+            seul ou à deux.
+          </p>
+          <a class="btn btn-primary" id="link-edit" href="${buildModeUrl('edit', { desktopSession })}">Créer un niveau</a>
         </article>
       </section>
     </main>
@@ -120,12 +140,23 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
 
   const seedInput = root.querySelector<HTMLInputElement>('#landing-seed');
 
+  const customSelect = root.querySelector<HTMLSelectElement>('#landing-custom');
+  const editLink = root.querySelector<HTMLAnchorElement>('#link-edit');
+  const customLevels = listPlayableLevels();
+  if (customSelect) fillLevelSelect(customSelect, customLevels);
+  root
+    .querySelector('#landing-custom-field')
+    ?.classList.toggle('hidden', customLevels.length === 0);
+
   const syncLinks = (): void => {
+    const custom = customSelect?.value || null;
+    if (seedInput) seedInput.disabled = custom !== null;
     const seed = parseSeedText(seedInput?.value ?? '');
     const enabled = toggle?.checked ?? false;
     const ai: AiSkillName = isAiSkillName(aiSelect?.value) ? aiSelect.value : 'normal';
-    if (aiMobileLink) aiMobileLink.href = buildModeUrl('mobile', { ai, seed, desktopSession: enabled });
-    if (aiPlayLink) aiPlayLink.href = buildModeUrl('play', { ai, seed, desktopSession: enabled });
+    if (aiMobileLink) aiMobileLink.href = buildModeUrl('mobile', { ai, seed, custom, desktopSession: enabled });
+    if (aiPlayLink) aiPlayLink.href = buildModeUrl('play', { ai, seed, custom, desktopSession: enabled });
+    if (editLink) editLink.href = buildModeUrl('edit', { desktopSession: enabled });
     const tuto = { tutorial: true, desktopSession: enabled };
     if (tutoDuoLink) tutoDuoLink.href = buildModeUrl('mobile', tuto);
     if (tutoMobileLink) tutoMobileLink.href = buildModeUrl('mobile', { ...tuto, ai });
@@ -137,6 +168,7 @@ function renderLanding(root: HTMLElement, desktopSession: boolean): void {
 
   toggle?.addEventListener('change', syncLinks);
   aiSelect?.addEventListener('change', syncLinks);
+  customSelect?.addEventListener('change', syncLinks);
   seedInput?.addEventListener('input', syncLinks);
   syncLinks();
 }
@@ -154,15 +186,31 @@ async function bootstrap(): Promise<void> {
   const seed = parseSeed(params);
   const tutorial = parseTutorialFlag(params);
 
+  const customId = params.get(CUSTOM_LEVEL_PARAM);
+
+  if (mode === 'edit') {
+    const { EditorApp } = await import('./editor/EditorApp.ts');
+    new EditorApp(root, { levelId: customId, seed, desktopSession });
+    return;
+  }
+
+  const custom = customId ? findLevel(customId) : null;
+  if (mode && customId && !(custom && isPlayable(resolveLevel(custom.level)))) {
+    renderLanding(root, desktopSession, custom
+      ? 'Ce niveau n’est pas encore jouable : ouvrez-le dans l’éditeur pour voir ce qui manque.'
+      : 'Ce niveau n’existe pas sur cet appareil.');
+    return;
+  }
+
   // Chargement à la demande : le téléphone ne télécharge jamais Three.js.
   if (mode === 'mobile') {
     const { MobileApp } = await import('./mobile/MobileApp.ts');
-    new MobileApp(root, desktopSession, level, undefined, { ai, seed, tutorial });
+    new MobileApp(root, desktopSession, level, undefined, { ai, seed, custom, tutorial });
     return;
   }
   if (mode === 'play') {
     const { InGameApp } = await import('./ingame/InGameApp.ts');
-    new InGameApp(root, code, desktopSession, ai ? { skill: ai, level, seed, tutorial } : null);
+    new InGameApp(root, code, desktopSession, ai ? { skill: ai, level, seed, custom: custom?.level, tutorial } : null);
     return;
   }
 
