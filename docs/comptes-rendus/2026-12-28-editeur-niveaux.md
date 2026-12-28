@@ -20,7 +20,7 @@ Détails dans [`docs/architecture.md`](../architecture.md), § 14.
 
 ## Limites
 
-- Un niveau fourni se choisit dans « Mes niveaux » : il ne remplace pas encore automatiquement la carte de même numéro dans la progression.
+- Un niveau fourni se choisit dans « Mes niveaux » : il ne remplace pas la carte de même numéro dans la progression. C'est désormais un choix confirmé : voir [le menu des niveaux](2026-12-28-menu-niveaux.md).
 - Un calque ne vaut que pour cette version du générateur ; l'éditeur prévient si elle a changé.
 - La difficulté est estimée, pas mesurée : `npm run maps` ne lit que des graines.
 - **Non vérifié** : casque réel, téléphone physique.

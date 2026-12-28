@@ -1,8 +1,8 @@
+import { downloadLevel } from '../levels/levelFiles.ts';
 import {
   createLevelId,
   deletePlayerLevel,
   findLevel,
-  getLevelFileName,
   listLevels,
   savePlayerLevel,
   type StoredLevel,
@@ -21,7 +21,6 @@ import {
   packOverlay,
   parseLevelText,
   resolveLevel,
-  stringifyLevel,
   type LevelFile,
 } from '../sim/levelFormat.ts';
 import type { GhostKind, GridCell, IncidentKind } from '../sim/types.ts';
@@ -88,6 +87,7 @@ export class EditorApp {
     this.canvasEl = this.el<HTMLCanvasElement>('editor-canvas');
     this.nameEl = this.el<HTMLInputElement>('editor-name');
     this.painter = new EditorPainter(this.canvasEl);
+    this.el<HTMLAnchorElement>('editor-menu').href = buildModeUrl('levels', { desktopSession: this.desktopSession });
     this.bindControls();
 
     const stored = options.levelId ? findLevel(options.levelId) : null;
@@ -440,12 +440,7 @@ export class EditorApp {
   /* ------------------------------------------------------------------ Fichiers */
 
   private exportJson(): void {
-    const level = this.getLevel();
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([stringifyLevel(level)], { type: 'application/json' }));
-    link.download = getLevelFileName(level);
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    downloadLevel(this.getLevel());
   }
 
   /** Ajoute le niveau importé aux siens, sans toucher à celui qui était ouvert. */

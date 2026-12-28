@@ -13,13 +13,16 @@ export const VR_INACTIVITY_TIMEOUT_MS = 2500;
 /** `?custom=ID` : niveau personnalisé, du joueur ou fourni avec le jeu. */
 export const CUSTOM_LEVEL_PARAM = 'custom';
 
-/** `mobile` : carte du joueur « Main ». `play` : vue du coureur. `edit` : éditeur de niveaux. */
-export type AppMode = 'mobile' | 'play' | 'edit';
+/**
+ * `mobile` : carte du joueur « Main ». `play` : vue du coureur. `edit` : éditeur de niveaux.
+ * `levels` : menu des niveaux personnalisés.
+ */
+export type AppMode = 'mobile' | 'play' | 'edit' | 'levels';
 
 /** Mode demandé par l'URL ; les anciens liens `vr` et `sim` ouvrent la vue commune. */
 export function parseAppMode(params: URLSearchParams): AppMode | null {
   const mode = params.get('mode');
-  if (mode === 'mobile' || mode === 'edit') return mode;
+  if (mode === 'mobile' || mode === 'edit' || mode === 'levels') return mode;
   return mode === 'play' || mode === 'vr' || mode === 'sim' ? 'play' : null;
 }
 

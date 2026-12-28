@@ -132,8 +132,9 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 1. **Écran d'accueil (URL unique) :** Deux gros boutons : « Jouer sur Mobile (Créer la partie) » et « Jouer en VR (Rejoindre) ».
 2. **Appairage P2P :** Le joueur mobile clique sur « Créer » : la bibliothèque WebRTC (ex. `Trystero`) ouvre une salle et affiche un **code à 4 lettres** (ex. `F8K2`). Le joueur VR saisit ce code dans son navigateur, la poignée de main WebRTC s'effectue automatiquement, puis il clique sur « Entrer en VR ».
 3. **Calibrage express (VR) :** Un écran de 3 secondes demande au joueur VR de se tenir droit et d'appuyer sur la gâchette pour enregistrer sa taille de référence.
-4. **Première partie :** Un tutoriel à deux, proposé à l'accueil et dans le salon, fait découvrir une à une les interactions entre les deux joueurs. Chacun voit aussi ce que lit l'autre, pour apprendre à se parler. On ne peut pas y perdre.
-5. **Feedbacks sensoriels :**
+4. **Niveaux personnalisés :** Une carte de l'accueil ouvre l'éditeur ou le menu « Mes niveaux ». Ce menu rassemble les niveaux de l'appareil et ceux fournis avec le jeu : on y lance un niveau (avec une IA ou à deux), on l'édite, l'exporte, le supprime, ou l'on importe des fichiers JSON. Ces niveaux restent à part : ils ne remplacent jamais une carte du jeu et ne changent pas la progression.
+5. **Première partie :** Un tutoriel à deux, proposé à l'accueil et dans le salon, fait découvrir une à une les interactions entre les deux joueurs. Chacun voit aussi ce que lit l'autre, pour apprendre à se parler. On ne peut pas y perdre.
+6. **Feedbacks sensoriels :**
    * **Sur Mobile :** Vibrations courtes (`navigator.vibrate`) lors du blocage d'un fantôme, vibration longue en cas de choc électrique ou de perte de vie du joueur VR.
    * **En VR :** Ombre circulaire au sol + grondement grave quand le doigt descend ; léger retour haptique dans les manettes à proximité des fantômes.
 

@@ -233,6 +233,8 @@ describe('Mode demandé par l’URL', () => {
     const mode = (query: string) => parseAppMode(new URLSearchParams(query));
     expect(['mode=play', 'mode=vr', 'mode=sim'].map(mode)).toEqual(['play', 'play', 'play']);
     expect(mode('mode=mobile')).toBe('mobile');
+    expect(mode('mode=edit')).toBe('edit');
+    expect(mode('mode=levels')).toBe('levels');
     expect(mode('')).toBeNull();
     expect(mode('mode=autre')).toBeNull();
   });

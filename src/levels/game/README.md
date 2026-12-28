@@ -1,6 +1,6 @@
 # Niveaux fournis avec le jeu
 
-Tout fichier `.json` déposé ici est embarqué dans le jeu et proposé à tous dans « Mes niveaux ».
+Tout fichier `.json` déposé ici est embarqué dans le jeu et proposé à tous dans le menu « Mes niveaux » (`?mode=levels`, rubrique « Fournis avec le jeu ») et dans le salon du mobile. Il ne remplace jamais une carte du jeu : la progression normale ne change pas.
 
 1. Créer le niveau dans l'éditeur (`?mode=edit`), puis **« Exporter en JSON »**.
 2. Déposer le fichier dans ce dossier. Son nom donne l'ordre de la liste et l'identifiant : `01-couloir.json` se joue avec `?custom=jeu-01-couloir`.
