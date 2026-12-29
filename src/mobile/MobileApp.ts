@@ -63,15 +63,14 @@ import {
   type SimState,
   type Tuning,
 } from '../sim/index.ts';
-import { fillLevelSelect } from '../levels/levelSelect.ts';
-import { listPlayableLevels, type StoredLevel } from '../levels/levelStore.ts';
+import { formatDifficulty } from '../levels/MapList.ts';
+import type { StoredLevel } from '../levels/levelStore.ts';
 import {
   CUSTOM_LEVEL_PARAM,
   HostBackgroundGuard,
   TUTORIAL_PARAM,
   VrInactivityGuard,
   buildModeUrl,
-  parseSeedText,
 } from '../sessionPolicy.ts';
 import { VoiceChat, type VoiceView } from '../voice/VoiceChat.ts';
 import { VoicePanel } from '../voice/VoicePanel.ts';
@@ -84,6 +83,7 @@ import { PointerGestureController } from './PointerGestureController.ts';
 import { getVictoryStars } from './combo.ts';
 import { prefersReducedMotion } from './ghostSvg.ts';
 import { clearSavedGame, loadSavedGame, saveGame } from './hostPersistence.ts';
+import { MapPicker } from './MapPicker.ts';
 import { TuningPanel } from './TuningPanel.ts';
 import { VoiceBar } from './VoiceBar.ts';
 import { WallSlideGesture } from './WallSlideGesture.ts';
@@ -185,7 +185,6 @@ export class MobileApp {
   private pinnedSeed: number | null;
   /** Niveau personnalisé en cours, ou `null`. */
   private customId: string | null;
-  private readonly customLevels: readonly StoredLevel[];
 
   private session!: PeerSession;
   private readonly audio: SoundBus;
@@ -216,9 +215,7 @@ export class MobileApp {
   private readonly energyWrapEl: HTMLElement;
   private readonly lobbyEl: HTMLElement;
   private readonly lobbyMapEl: HTMLElement;
-  private readonly mapLevelEl: HTMLSelectElement;
-  private readonly mapSeedEl: HTMLInputElement;
-  private readonly mapCustomEl: HTMLSelectElement;
+  private readonly mapPicker: MapPicker;
   private shownMap: string | null = null;
   private readonly lobbyStatusEl: HTMLElement;
   private readonly lobbyInviteEl: HTMLElement;
@@ -251,7 +248,6 @@ export class MobileApp {
     this.aiSkill = options.ai ?? null;
     const asked = options.tutorial ? null : (options.custom ?? null);
     this.customId = asked?.id ?? null;
-    this.customLevels = listPlayableLevels();
     this.pinnedSeed = asked ? null : (options.seed ?? null);
     this.desktopSession = desktopSession;
     this.bgGuard = new HostBackgroundGuard(desktopSession);
@@ -310,11 +306,21 @@ export class MobileApp {
     this.energyWrapEl = this.mustEl('energy-wrap');
     this.lobbyEl = this.mustEl('lobby');
     this.lobbyMapEl = this.mustEl('lobby-map');
-    this.mapLevelEl = this.mustEl('map-level') as HTMLSelectElement;
-    this.mapSeedEl = this.mustEl('map-seed') as HTMLInputElement;
-    this.mapCustomEl = this.mustEl('map-custom') as HTMLSelectElement;
-    fillLevelSelect(this.mapCustomEl, this.customLevels);
-    this.mustEl('map-custom-field').classList.toggle('hidden', this.customLevels.length === 0);
+    this.mapPicker = new MapPicker({
+      overlayEl: this.mustEl('map-overlay'),
+      onPickSeed: (seed) => {
+        this.pinnedSeed = seed;
+        this.loadMap(seed);
+      },
+      onRandom: (level) => {
+        this.pinnedSeed = null;
+        this.loadMap(pickSeed(level, generateCryptoSeed(), this.simState.seed));
+      },
+      onPickLevel: ({ id, level }) => {
+        this.pinnedSeed = null;
+        this.loadCustomLevel(id, level);
+      },
+    });
     this.lobbyStatusEl = this.mustEl('lobby-status');
     this.lobbyInviteEl = this.mustEl('lobby-invite');
     this.lobbyAiEl = this.mustEl('lobby-ai');
@@ -487,25 +493,9 @@ export class MobileApp {
       if (this.simState.tutorial) this.loadMap(pickSeed(1, generateCryptoSeed()));
       else this.loadTutorial();
     });
-    this.mapLevelEl.addEventListener('change', () => {
-      this.pinnedSeed = null;
-      this.loadMap(pickSeed(Number(this.mapLevelEl.value), generateCryptoSeed(), this.simState.seed));
-    });
-    this.mapSeedEl.addEventListener('change', () => {
-      const seed = parseSeedText(this.mapSeedEl.value);
-      if (seed === null) {
-        this.mapSeedEl.value = String(this.simState.seed);
-        return;
-      }
-      this.pinnedSeed = seed;
-      this.loadMap(seed);
-    });
-    this.mapCustomEl.addEventListener('change', () => {
-      this.pinnedSeed = null;
-      const chosen = this.customLevels.find(({ id }) => id === this.mapCustomEl.value);
-      if (chosen) this.loadCustomLevel(chosen.id, chosen.level);
-      else this.loadMap(pickSeed(this.simState.level, generateCryptoSeed()));
-    });
+    this.mustEl('btn-map').addEventListener('click', () =>
+      this.mapPicker.open({ seed: this.simState.seed, customId: this.customId }),
+    );
     this.mustEl('btn-qr').addEventListener('click', () => void this.showQrCode());
     this.mustEl('btn-qr-close').addEventListener('click', () =>
       this.mustEl('qr-overlay').classList.add('hidden'),
@@ -538,6 +528,7 @@ export class MobileApp {
     this.slideGesture.destroy();
     this.doorCodeModal.destroy();
     this.tuningPanel.destroy();
+    this.mapPicker.destroy();
     this.voiceBar.destroy();
     this.voicePanel.destroy();
     this.voice.dispose();
@@ -1317,6 +1308,8 @@ export class MobileApp {
     const waiting = status === 'waiting';
     const visible = waiting || status === 'ready';
     this.lobbyEl.classList.toggle('hidden', !visible);
+    // Le coureur vient de partir : la carte ne se choisit plus.
+    if (!visible || tick > 0) this.mapPicker.close();
     if (!visible) return;
     this.lobbyInviteEl.classList.toggle('hidden', !waiting || this.aiSkill !== null);
     this.lobbyAiEl.classList.toggle('hidden', !waiting);
@@ -1349,7 +1342,7 @@ export class MobileApp {
   /** Choix de la carte, tant que la partie n'a pas commencé. */
   private updateMapPicker(visible: boolean): void {
     this.lobbyMapEl.classList.toggle('hidden', !visible);
-    const { seed, level, tutorial, custom, maze } = this.simState;
+    const { seed, tutorial, custom, maze } = this.simState;
     const shown = tutorial ? 'tutorial' : getMazeKey(maze);
     if (!visible || this.shownMap === shown) return;
     this.shownMap = shown;
@@ -1361,12 +1354,8 @@ export class MobileApp {
         `${TUTORIAL_NAME} : ${LESSONS.length} étapes pour découvrir comment vous entraider, sans pouvoir perdre.`;
       return;
     }
-    this.mapLevelEl.value = String(level);
-    this.mapSeedEl.value = String(seed);
-    this.mapCustomEl.value = (custom && this.customId) ?? '';
-    const { difficulty, measured } = custom ? rateLevel(custom) : rateSeed(seed);
-    this.mustEl('map-note').textContent =
-      `Difficulté ${measured ? 'mesurée' : 'estimée'} : ${difficulty} sur 100`;
+    this.mustEl('map-name').textContent = describeMap(seed, custom);
+    this.mustEl('map-note').textContent = formatDifficulty(custom ? rateLevel(custom) : rateSeed(seed));
   }
 
   private updateDiagnostics(diag: PeerDiagnostics): void {

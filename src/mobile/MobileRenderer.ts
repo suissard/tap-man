@@ -82,6 +82,8 @@ export class MobileRenderer {
   readonly effects: MapEffects;
   /** Le coureur parle : des ondes sonores partent de lui. */
   runnerTalking = false;
+  /** Pixels dessinés par pixel CSS, au plus : un très grand canvas de fond le réduit. */
+  maxPixelRatio = 2.5;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion = false) {
     this.canvas = canvas;
@@ -97,7 +99,7 @@ export class MobileRenderer {
     const rect = this.canvas.getBoundingClientRect();
     const cssWidth = Math.max(100, Math.floor(rect.width));
     const cssHeight = Math.max(100, Math.floor(rect.height));
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(this.maxPixelRatio, window.devicePixelRatio || 1);
     const targetW = Math.floor(cssWidth * dpr);
     const targetH = Math.floor(cssHeight * dpr);
 

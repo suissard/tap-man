@@ -51,7 +51,7 @@ const MASTER_GAIN = 0.85;
 
 export type AudioContextCtor = new () => AudioContext;
 
-function getDefaultAudioContextCtor(): AudioContextCtor | null {
+export function getDefaultAudioContextCtor(): AudioContextCtor | null {
   if (typeof globalThis === 'undefined') return null;
   const scope = globalThis as unknown as {
     AudioContext?: AudioContextCtor;

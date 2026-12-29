@@ -9,7 +9,7 @@ Ce document décrit le drapeau explicite **session de bureau**, son périmètre 
 - **Paramètre d'URL** : `desktop=1` (constantes `DESKTOP_SESSION_PARAM = 'desktop'`, `DESKTOP_SESSION_VALUE = '1'` dans `src/sessionPolicy.ts`).
 - **Valeur par défaut** : **désactivé** (`false`).
 - **Activation stricte** : `parseDesktopSessionFlag` ne retourne `true` que si `params.get('desktop') === '1'`. Les valeurs `0`, `false`, `true`, vide ou l'absence du paramètre retournent toutes `false`.
-- **Interface d'accueil** : une case à cocher **« Mode session de bureau (`?desktop=1`) — tester à deux onglets sur un même écran »** permet d'ajouter ou retirer `desktop=1` sur les liens des trois modes (`mobile`, `vr`, `sim`). Elle est **décochée par défaut**.
+- **Interface d'accueil** : dans le panneau **Options** (bouton en haut à droite), la case **« Deux onglets sur un même écran »** ajoute ou retire `desktop=1` sur tous les liens du menu. Elle est **décochée par défaut**.
 - **Propagation hôte → simulateur** : sur l'écran hôte mobile (`MobileApp`), le bouton **« Ouvrir la vue du coureur »** construit son URL via `buildModeUrl` et propage `&desktop=1` **uniquement** si l'hôte a lui-même été lancé avec `?desktop=1`.
 - **Indicateur visuel obligatoire** : lorsque le mode est actif, un bandeau discret reste affiché en permanence en haut de l'écran (côté hôte **et** côté client) :
   > **Session de bureau — pause d’arrière-plan désactivée**

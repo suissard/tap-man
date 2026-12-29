@@ -25,6 +25,8 @@ Les comptes-rendus sont dans :
 - [`docs/comptes-rendus/2026-12-27-tutoriel.md`](docs/comptes-rendus/2026-12-27-tutoriel.md)
 - [`docs/comptes-rendus/2026-12-28-editeur-niveaux.md`](docs/comptes-rendus/2026-12-28-editeur-niveaux.md)
 - [`docs/comptes-rendus/2026-12-28-menu-niveaux.md`](docs/comptes-rendus/2026-12-28-menu-niveaux.md)
+- [`docs/comptes-rendus/2026-12-29-liste-cartes.md`](docs/comptes-rendus/2026-12-29-liste-cartes.md)
+- [`docs/comptes-rendus/2026-12-29-menu-principal.md`](docs/comptes-rendus/2026-12-29-menu-principal.md)
 
 ## État
 
@@ -38,7 +40,7 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Pastilles** synchronisées + déblocage de la sortie après collecte complète.
 - **Jauge d'énergie mobile** (consommation au maintien, recharge par pastille + recharge très lente au repos, surchauffe de `4 s`).
 - **Vies** (`3` vies, invincibilité `2 s` et recul au contact d'un fantôme).
-- **Niveaux procéduraux** : un seul nombre, la **graine**, décide de tout le niveau (taille, murs, pastilles, fantômes, mécanismes, pannes). **Cinq paliers de difficulté**, mesurés par l'IA : « Niveau suivant » pioche dans les graines du palier d'après. Les murs coulissants et le double interrupteur n'apparaissent qu'à partir du niveau 2. Le salon permet de choisir un niveau ou un numéro de carte, affiché aussi au coureur.
+- **Niveaux procéduraux** : un seul nombre, la **graine**, décide de tout le niveau (taille, murs, pastilles, fantômes, mécanismes, pannes). **Cinq paliers de difficulté**, mesurés par l'IA : « Niveau suivant » pioche dans les graines du palier d'après. Les murs coulissants et le double interrupteur n'apparaissent qu'à partir du niveau 2. La **liste des cartes** (accueil et salon) montre un aperçu des cartes classiques, par niveau, et des cartes personnalisées ; la carte choisie est affichée aussi au coureur.
 - **Dix fantômes** :
   - **Traqueur** (plus court chemin, bloqué par le doigt), **Timide** (rapide hors du regard ; observé, il recule doucement), **Rampant** (au ras du sol, rapide en ligne droite), **Électrique** (le toucher coupe le tactile `3 s`), **Spectre** (invisible sur la carte) ;
   - **Gonflé** (éclate sous le doigt, revient `3 s` plus tard, plus rapide), **Aveugle** (chasse au bruit), **Mime** (a l'air d'une pastille sur la carte), **Voleur** (lance les pastilles ailleurs), **Jumeaux** (reliés par un fil).
@@ -52,7 +54,8 @@ Fonctionnalités implémentées dans ce périmètre :
 - **Marche réelle dans la pièce**, calibrage de `3 s` et messages affichés dans le casque.
 - **Habillage mobile** : fantômes vectoriels animés, séries de pastilles, éclats, sons et vibrations de récompense, étoiles de fin de niveau (animations réduites si le système le demande).
 - **Tutoriel à deux** : douze étapes courtes pour découvrir chaque façon de s'entraider, à deux ou avec une IA, sans pouvoir perdre.
-- **Éditeur de niveaux** : retoucher une carte existante ou partir d'une page blanche, puis jouer le résultat seul ou à deux. Les niveaux sont enregistrés sur l'appareil et s'exportent en JSON. Un menu dédié, « Mes niveaux », les rassemble.
+- **Éditeur de niveaux** : retoucher une carte existante ou partir d'une page blanche, puis jouer le résultat seul ou à deux. Les niveaux sont enregistrés sur l'appareil et s'exportent en JSON. Ils forment la catégorie « Cartes personnalisées » de la liste des cartes.
+- **Menu principal** sur un seul écran, par-dessus une vraie partie jouée par deux IA (on peut y écraser les fantômes), avec une musique synthétisée. Elle démarre au premier geste et se coupe en haut à droite.
 - **Partenaire IA** (Débutant, Normal, Expert) pour l'un ou l'autre rôle, sans réseau, et **test de cartes en masse** par la même IA (`npm run maps`).
 - **Chat vocal** entre les deux joueurs, sans serveur, avec micro ouvert ou push-to-talk, et volumes de la voix et du jeu réglables par chacun (panneau « Son et voix »).
 - **QR code** d'invitation et reprise de la salle après rechargement du mobile (`30 min`).
@@ -76,16 +79,16 @@ npm run maps:catalog  # Refaire le catalogue des graines classées (environ 9 mi
 
 ## Apprendre à jouer à deux : le tutoriel
 
-- Depuis l'accueil, carte **« Tutoriel à deux »** : créer la partie à deux, ou jouer un des deux rôles avec une IA. Le salon du mobile propose aussi **« Première partie ? Tutoriel à deux »**. Paramètre d'URL : `tuto=1`.
+- Depuis l'accueil, bouton **« Tutoriel »** : créer la partie à deux, ou jouer un des deux rôles avec une IA. Le salon du mobile propose aussi **« Première partie ? Tutoriel à deux »**. Paramètre d'URL : `tuto=1`.
 - Chaque étape montre une interaction. Chacun lit **sa** consigne et **celle de son partenaire** ; elle se valide en la faisant à deux.
 - Les étapes : chemin de lumière, doigt géant, pastilles, éclair puis doigt, manivelle, porte à code, double interrupteur, murs coulissants, panne de courant, écran verrouillé, panne de lampe, sortie.
 - Les vies se rechargent et le fantôme n'est là que quand l'étape en a besoin. **« Passer »** saute une étape : à deux, c'est la carte qui décide.
 
 ## Jouer seul avec une IA
 
-- Depuis l'accueil, carte **« Jouer sans partenaire »** : choisir le niveau de l'IA, puis son propre rôle. Le salon du mobile propose aussi **« Jouer avec une IA »** quand personne ne rejoint.
+- Depuis l'accueil, **« Jouer seul »** : choisir le niveau de l'IA (il est retenu), puis son propre rôle. Le salon du mobile propose aussi **« Jouer avec une IA »** quand personne ne rejoint.
 - **Tenir la carte** : l'IA court. Une bulle affiche ce qu'elle dirait à voix haute (code lu dans le ciel ou sur la porte, levier tenu…).
-- **Entrer dans le labyrinthe** : l'IA tient la carte. Elle écrase les fantômes, trace des chemins de lumière, saisit le code si l'on reste devant la porte dorée et appuie sur la dalle si l'on tient le levier.
+- **Courir** : l'IA tient la carte. Elle écrase les fantômes, trace des chemins de lumière, saisit le code si l'on reste devant la porte dorée et appuie sur la dalle si l'on tient le levier.
 
 | Paramètre | Effet |
 | :--- | :--- |
@@ -93,15 +96,23 @@ npm run maps:catalog  # Refaire le catalogue des graines classées (environ 9 mi
 | `level=N` | Niveau de départ, de 1 à 5 : une carte du catalogue est tirée (`mode=play` : seulement avec une IA) |
 | `seed=N` | Carte imposée, rejouée jusqu'à la victoire ; elle l'emporte sur `level` (`mode=play` : seulement avec une IA) |
 
+## Choisir une carte
+
+Depuis l'accueil, bouton **« Cartes »** (`?mode=levels`). Le salon du mobile ouvre la même liste avec le bouton **« Choisir une carte »**, tant que la partie n'a pas commencé.
+
+- **Cartes classiques** : les graines du catalogue, rangées par niveau de difficulté, avec un aperçu. **« Au hasard »** en tire une dans le niveau affiché ; le champ **« Carte n° »** accepte n'importe quelle graine, même hors du catalogue.
+- **Cartes personnalisées** (`?mode=levels&cat=perso`) : les vôtres et celles fournies avec le jeu.
+- L'aperçu montre les murs, le départ (bleu) et la sortie (vert), jamais les fantômes : il trahirait le Spectre et le Mime.
+
 ## Créer ses niveaux
 
-Depuis l'accueil, carte **« Niveaux personnalisés »** : **« Créer un niveau »** ouvre l'éditeur (`?mode=edit`, ou `?mode=edit&seed=N` pour partir d'une carte précise), **« Mes niveaux »** ouvre le menu (`?mode=levels`).
+Depuis l'accueil, **« Créer »** ouvre l'éditeur (`?mode=edit`, ou `?mode=edit&seed=N` pour partir d'une carte précise). Dans la liste, **« Retoucher »** part de la carte classique choisie.
 
 - **Partir d'une carte** : seules les modifications sont enregistrées, comme un calque posé sur la graine (quelques centaines d'octets). Elles sont entourées en bleu ; la **gomme** rend la carte d'origine, case par case.
 - **Page blanche**, ou **« Rendre indépendant de la carte »** : le niveau est enregistré en entier.
 - Chaque modification est enregistrée aussitôt dans le navigateur (`localStorage`). Un niveau impossible à finir reste un brouillon : l'éditeur montre ce qui manque et ne le propose pas au jeu.
-- **Menu « Mes niveaux »** : les niveaux de l'appareil (du plus récent au plus ancien) puis ceux fournis avec le jeu, chacun avec son état (jouable ou brouillon, et ce qui manque), sa difficulté estimée et ses actions : jouer avec une IA (au niveau choisi en haut) ou à deux, éditer (un niveau du jeu s'ouvre comme une copie), exporter, supprimer (deux appuis). **« Importer des JSON »** accepte plusieurs fichiers à la fois et n'écrase jamais un niveau existant.
-- **Jouer** : depuis le menu, les boutons de l'éditeur, la liste « Mes niveaux » du salon du mobile, ou `custom=IDENTIFIANT` dans l'URL (l'emporte sur `seed` et `level`). Le coureur reçoit le niveau par le réseau : il n'a rien à installer.
+- **Catégorie « Cartes personnalisées »** : les niveaux de l'appareil (du plus récent au plus ancien) puis ceux fournis avec le jeu, chacun avec son état (jouable ou brouillon, et ce qui manque), sa difficulté estimée et ses actions : jouer avec une IA (au niveau choisi en haut) ou à deux, éditer (un niveau du jeu s'ouvre comme une copie), exporter, supprimer (deux appuis). **« Importer des JSON »** accepte plusieurs fichiers à la fois et n'écrase jamais un niveau existant.
+- **Jouer** : depuis la liste des cartes (accueil ou salon), les boutons de l'éditeur, ou `custom=IDENTIFIANT` dans l'URL (l'emporte sur `seed` et `level`). Le coureur reçoit le niveau par le réseau : il n'a rien à installer.
 - **À part de la progression** : un niveau personnalisé se rejoue jusqu'à ce qu'on en change ; il ne remplace jamais une carte du jeu, et les cartes numérotées ne changent pas.
 - **Exporter en JSON / Importer un JSON** (menu ou éditeur) : pour partager un niveau, ou le fournir avec le jeu en déposant le fichier dans [`src/levels/game/`](src/levels/game/README.md).
 
@@ -143,7 +154,7 @@ La difficulté d'une graine absente du catalogue est estimée d'après sa compos
 
 Le mode `?mode=play` utilise **exactement le même code de simulation et le même réseau P2P** sur casque, ordinateur et téléphone ; seules les entrées (`src/ingame/input/`) changent.
 
-Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibilityState = 'hidden'`. Sans exemption explicite, l'hôte mobile se met en pause pour protéger un vrai smartphone (écran verrouillé / arrière-plan), et le client VR signale `vr_inactive`. Pour tester dans deux onglets d'un même navigateur, il faut donc activer **explicitement** le mode **session de bureau** avec `?desktop=1` (ou la case à cocher sur l'écran d'accueil).
+Sur un seul écran, un navigateur passe l'onglet inactif à `document.visibilityState = 'hidden'`. Sans exemption explicite, l'hôte mobile se met en pause pour protéger un vrai smartphone (écran verrouillé / arrière-plan), et le client VR signale `vr_inactive`. Pour tester dans deux onglets d'un même navigateur, il faut donc activer **explicitement** le mode **session de bureau** avec `?desktop=1` (ou la case du panneau **Options** de l'accueil).
 
 > Le détail technique de ce drapeau et les raisons pour lesquelles il n'est jamais déduit automatiquement sont documentés dans [`docs/session-bureau.md`](docs/session-bureau.md).
 

@@ -1,9 +1,17 @@
 import { isAiSkillName, type AiSkillName } from '../ai/skill.ts';
 import { renderAiSkillSelect } from '../mobile/mobileTemplate.ts';
-import { DESKTOP_SESSION_PARAM, DESKTOP_SESSION_VALUE, buildModeUrl } from '../sessionPolicy.ts';
-import { rateLevel } from '../sim/difficulty.ts';
+import {
+  DESKTOP_SESSION_PARAM,
+  DESKTOP_SESSION_VALUE,
+  buildModeUrl,
+  type MapCategory,
+} from '../sessionPolicy.ts';
+import { describeMap, pickSeed, rateLevel, rateSeed } from '../sim/difficulty.ts';
+import { contentFromSeed } from '../sim/level.ts';
 import { checkLevel } from '../sim/levelCheck.ts';
 import { UNNAMED_LEVEL, isBaseOutdated, isOverlay, resolveLevel } from '../sim/levelFormat.ts';
+import { MapList, formatDifficulty } from './MapList.ts';
+import { createMapThumbnail } from './mapThumbnail.ts';
 import { downloadLevel } from './levelFiles.ts';
 import {
   deletePlayerLevel,
@@ -15,6 +23,9 @@ import {
 
 export interface LevelsOptions {
   desktopSession: boolean;
+  /** Catégorie et niveau montrés d'abord ; par défaut, les cartes classiques du niveau 1. */
+  category?: MapCategory;
+  level?: number;
   /** Message affiché en haut, par exemple après un lien vers un niveau injouable. */
   notice?: string;
   /** Niveaux fournis avec le jeu ; par défaut ceux de `src/levels/game/`. */
@@ -65,14 +76,18 @@ function make<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
- * Menu des niveaux personnalisés : ceux du joueur et ceux fournis avec le jeu. Il ne touche
- * jamais à la progression des cartes du jeu ; une partie lancée d'ici rejoue le même niveau.
+ * Menu des cartes, en deux catégories. Les classiques sont les graines du catalogue ; les
+ * personnalisées, celles du joueur et celles fournies avec le jeu. Ces dernières ne touchent
+ * jamais à la progression : une partie lancée d'ici rejoue la même carte.
  */
 export class LevelsApp {
   private readonly root: HTMLElement;
   private readonly desktopSession: boolean;
   private readonly gameLevels: readonly StoredLevel[];
   private readonly aiEl: HTMLSelectElement;
+  private readonly list: MapList;
+  private readonly choiceEl: HTMLElement;
+  private chosenSeed: number | null = null;
 
   constructor(root: HTMLElement, options: LevelsOptions) {
     this.root = root;
@@ -84,19 +99,39 @@ export class LevelsApp {
       <main class="levels">
         <header class="levels-bar">
           <a class="btn btn-small" id="levels-home" href="${home}">Accueil</a>
-          <h1>Mes niveaux</h1>
+          <h1>Choisir une carte</h1>
+          <label class="ai-level">Niveau de l’IA ${renderAiSkillSelect('levels-ai-skill')}</label>
         </header>
 
         <p class="banner levels-notice hidden" id="levels-notice" role="alert"></p>
 
+        <div id="levels-maps"></div>
+      </main>
+    `;
+
+    this.aiEl = this.el<HTMLSelectElement>('levels-ai-skill');
+    this.list = new MapList(this.el('levels-maps'), {
+      category: options.category ?? 'classic',
+      level: options.level ?? 1,
+      onPickSeed: (seed) => this.chooseSeed(seed),
+      onRandom: (level) => this.chooseSeed(
+        pickSeed(level, crypto.getRandomValues(new Uint32Array(1))[0] ?? 0, this.chosenSeed ?? undefined),
+      ),
+      onBrowse: (category, level) => this.rememberInUrl(category, level),
+    });
+    this.choiceEl = make('div', 'card map-choice hidden');
+    this.choiceEl.id = 'levels-choice';
+    this.choiceEl.setAttribute('role', 'status');
+    this.list.classicEl.append(this.choiceEl);
+
+    this.list.customEl.innerHTML = `
         <section class="card levels-tools">
           <p>
-            Les niveaux créés dans l’éditeur ou importés. Ils se jouent à part : les cartes
-            du jeu et leur progression ne changent pas.
+            Les cartes créées dans l’éditeur ou importées. Elles se jouent à part : les cartes
+            classiques et leur progression ne changent pas.
           </p>
           <div class="row">
-            <label class="ai-level">Niveau de l’IA ${renderAiSkillSelect('levels-ai-skill')}</label>
-            <a class="btn btn-primary" id="levels-new" href="${buildModeUrl('edit', { desktopSession: this.desktopSession })}">Nouveau niveau</a>
+            <a class="btn btn-primary" id="levels-new" href="${buildModeUrl('edit', { desktopSession: this.desktopSession })}">Nouvelle carte</a>
             <button class="btn" id="levels-import" type="button">Importer des JSON</button>
             <input class="hidden" id="levels-file" type="file" accept=".json,application/json" multiple />
           </div>
@@ -104,19 +139,20 @@ export class LevelsApp {
         </section>
 
         <section class="levels-section">
-          <h2>Créés sur cet appareil</h2>
+          <h2>Créées sur cet appareil</h2>
           <ul class="levels-list" id="levels-player"></ul>
         </section>
 
         <section class="levels-section" id="levels-game-section">
-          <h2>Fournis avec le jeu</h2>
+          <h2>Fournies avec le jeu</h2>
           <ul class="levels-list" id="levels-game"></ul>
         </section>
-      </main>
     `;
 
-    this.aiEl = this.el<HTMLSelectElement>('levels-ai-skill');
-    this.aiEl.addEventListener('change', () => this.render());
+    this.aiEl.addEventListener('change', () => {
+      this.render();
+      this.renderChoice();
+    });
     const fileEl = this.el<HTMLInputElement>('levels-file');
     this.el('levels-import').addEventListener('click', () => fileEl.click());
     fileEl.addEventListener('change', () => {
@@ -159,12 +195,49 @@ export class LevelsApp {
     this.render();
   }
 
+  /** L'adresse garde la catégorie et le niveau : on les retrouve en revenant d'une partie. */
+  private rememberInUrl(category: MapCategory, level: number): void {
+    const url = buildModeUrl('levels', { category, level, desktopSession: this.desktopSession });
+    window.history.replaceState(window.history.state, '', url);
+  }
+
+  private chooseSeed(seed: number): void {
+    this.chosenSeed = seed;
+    this.list.select(seed);
+    this.renderChoice();
+  }
+
+  /** Carte classique choisie, avec les façons de la jouer. */
+  private renderChoice(): void {
+    const seed = this.chosenSeed;
+    this.choiceEl.classList.toggle('hidden', seed === null);
+    if (seed === null) return;
+    const text = make('div', 'map-choice-text');
+    text.append(make('h3', '', describeMap(seed)), make('p', 'level-facts', formatDifficulty(rateSeed(seed))));
+    const actions = this.createPlayLinks({ seed });
+    actions.append(
+      this.link('Retoucher', buildModeUrl('edit', { seed, desktopSession: this.desktopSession }), 'edit'),
+    );
+    this.choiceEl.replaceChildren(createMapThumbnail(contentFromSeed(seed)), text, actions);
+  }
+
+  private createPlayLinks(map: { seed: number } | { custom: string }): HTMLElement {
+    const common = { ...map, desktopSession: this.desktopSession };
+    const actions = make('div', 'row level-actions');
+    actions.append(
+      this.link('Tenir la carte (IA)', buildModeUrl('mobile', { ...common, ai: this.aiSkill }), 'mobile-ai', 'btn-primary'),
+      this.link('Courir (IA)', buildModeUrl('play', { ...common, ai: this.aiSkill }), 'play-ai', 'btn-success'),
+      this.link('À deux : créer la partie', buildModeUrl('mobile', common), 'mobile'),
+    );
+    return actions;
+  }
+
   private render(): void {
     const players = listPlayerLevels();
     const playerEl = this.el('levels-player');
     if (players.length === 0) {
       playerEl.replaceChildren(
-        make('li', 'levels-empty', 'Aucun pour l’instant : créez un niveau ou importez un fichier JSON.'),
+        make('li', 'levels-empty', 'Aucune pour l’instant : créez une carte ou importez un fichier JSON.'),
       );
     } else {
       playerEl.replaceChildren(...players.map((stored) => this.renderItem(stored)));
@@ -178,6 +251,7 @@ export class LevelsApp {
     const summary = summarizeLevel(stored);
     const item = make('li', 'card level-item');
     item.dataset.levelId = id;
+    item.append(createMapThumbnail(resolveLevel(stored.level)));
 
     const head = make('div', 'level-head');
     head.append(make('h3', '', summary.name));
@@ -193,15 +267,9 @@ export class LevelsApp {
     item.append(make('p', 'level-facts', facts.join(' · ')));
     if (summary.firstError) item.append(make('p', 'level-error', `À corriger dans l’éditeur : ${summary.firstError}`));
 
-    const actions = make('div', 'row level-actions');
-    if (summary.playable) {
-      const common = { custom: id, desktopSession: this.desktopSession };
-      actions.append(
-        this.link('Tenir la carte (IA)', buildModeUrl('mobile', { ...common, ai: this.aiSkill }), 'mobile-ai', 'btn-primary'),
-        this.link('Courir (IA)', buildModeUrl('play', { ...common, ai: this.aiSkill }), 'play-ai', 'btn-success'),
-        this.link('À deux : créer la partie', buildModeUrl('mobile', common), 'mobile'),
-      );
-    }
+    const actions = summary.playable
+      ? this.createPlayLinks({ custom: id })
+      : make('div', 'row level-actions');
     actions.append(
       this.link(
         readonly ? 'Copier dans l’éditeur' : 'Éditer',

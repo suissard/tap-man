@@ -162,16 +162,29 @@ describe('Partie sur un niveau personnalisé', () => {
     app.destroy();
   });
 
-  it('le menu « Mes niveaux » charge un niveau, et y renoncer rend une carte du jeu', () => {
+  it('le salon propose les cartes personnalisées à part, et permet de revenir aux classiques', () => {
     savePlayerLevel('a', makeLevel('Le mien'));
     const { app, root } = mount({ seed: 12 });
-    const select = root.querySelector<HTMLSelectElement>('#map-custom');
-    if (!select) throw new Error('Menu absent');
-    select.value = 'a';
-    select.dispatchEvent(new Event('change'));
+    const click = (selector: string): void => {
+      const el = root.querySelector<HTMLElement>(selector);
+      if (!el) throw new Error(`${selector} introuvable`);
+      el.click();
+    };
+    const isShown = (panel: string): boolean =>
+      root.querySelector(`#map-overlay [data-panel="${panel}"]`)?.classList.contains('hidden') === false;
+    click('#btn-map');
+    expect([isShown('classic'), isShown('custom')]).toEqual([true, false]);
+    click('#map-overlay [data-category="custom"]');
+    expect([isShown('classic'), isShown('custom')]).toEqual([false, true]);
+    click('#map-overlay [data-level-id="a"]');
     expect(stateOf(app).custom?.name).toBe('Le mien');
-    select.value = '';
-    select.dispatchEvent(new Event('change'));
+
+    // Rouverte, la fenêtre montre la carte personnalisée en cours.
+    click('#btn-map');
+    expect(isShown('custom')).toBe(true);
+    expect(root.querySelector('[data-level-id="a"]')?.getAttribute('aria-pressed')).toBe('true');
+    click('#map-overlay [data-category="classic"]');
+    click('#map-overlay [data-random]');
     expect(stateOf(app).custom).toBeUndefined();
     expect(new URL(window.location.href).searchParams.has('custom')).toBe(false);
     app.destroy();

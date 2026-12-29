@@ -129,10 +129,10 @@ En l'absence de serveur, l'un des deux appareils fait office d'**Hôte** pour ga
 
 ## 6. Parcours Utilisateur (UX) et Interface
 
-1. **Écran d'accueil (URL unique) :** Deux gros boutons : « Jouer sur Mobile (Créer la partie) » et « Jouer en VR (Rejoindre) ».
+1. **Écran d'accueil (URL unique) :** Un seul écran, sans défilement. Deux gros boutons, « Jouer seul » et « Jouer à deux », puis « Tutoriel », « Cartes » et « Créer » en plus petit ; le choix du rôle ou la saisie du code s'affichent sur place. Derrière, une vraie partie entre deux IA, où l'on peut écraser les fantômes du doigt, et une musique de fond que l'on peut couper. Chaque appui répond par un son et un éclat.
 2. **Appairage P2P :** Le joueur mobile clique sur « Créer » : la bibliothèque WebRTC (ex. `Trystero`) ouvre une salle et affiche un **code à 4 lettres** (ex. `F8K2`). Le joueur VR saisit ce code dans son navigateur, la poignée de main WebRTC s'effectue automatiquement, puis il clique sur « Entrer en VR ».
 3. **Calibrage express (VR) :** Un écran de 3 secondes demande au joueur VR de se tenir droit et d'appuyer sur la gâchette pour enregistrer sa taille de référence.
-4. **Niveaux personnalisés :** Une carte de l'accueil ouvre l'éditeur ou le menu « Mes niveaux ». Ce menu rassemble les niveaux de l'appareil et ceux fournis avec le jeu : on y lance un niveau (avec une IA ou à deux), on l'édite, l'exporte, le supprime, ou l'on importe des fichiers JSON. Ces niveaux restent à part : ils ne remplacent jamais une carte du jeu et ne changent pas la progression.
+4. **Choix de la carte :** Une liste, ouverte depuis l'accueil ou le salon, présente les cartes en deux catégories, avec un aperçu. Les **cartes classiques** sont les graines du catalogue, par niveau. Les **cartes personnalisées** rassemblent les niveaux de l'appareil et ceux fournis avec le jeu : on y lance un niveau (avec une IA ou à deux), on l'édite, l'exporte, le supprime, ou l'on importe des fichiers JSON. Ces niveaux restent à part : ils ne remplacent jamais une carte du jeu et ne changent pas la progression.
 5. **Première partie :** Un tutoriel à deux, proposé à l'accueil et dans le salon, fait découvrir une à une les interactions entre les deux joueurs. Chacun voit aussi ce que lit l'autre, pour apprendre à se parler. On ne peut pas y perdre.
 6. **Feedbacks sensoriels :**
    * **Sur Mobile :** Vibrations courtes (`navigator.vibrate`) lors du blocage d'un fantôme, vibration longue en cas de choc électrique ou de perte de vie du joueur VR.
@@ -153,7 +153,7 @@ Règle du § 1.2 appliquée : à compléter à chaque nouvelle action. « VR » 
 | VR : ramasse une pastille ou un bonus | Compteur, message | Mobile : éclats, série, énergie |
 | VR : est touché | Flash rouge | Mobile : flash, secousse, cœur perdu |
 | VR : lance le leurre | Leurre lumineux | Mobile : ondes roses |
-| Mobile : choisit un niveau ou un numéro de carte | Numéro, niveau et difficulté dans le salon | VR : numéro et niveau de la carte avant le départ, et à la fin sur l'écran |
+| Mobile : choisit une carte classique dans la liste | Aperçu, puis numéro, niveau et difficulté dans le salon | VR : numéro et niveau de la carte avant le départ, et à la fin sur l'écran |
 | Mobile : choisit un niveau personnalisé | Son nom et sa difficulté estimée dans le salon | VR : la carte modifiée, et le nom du niveau avant le départ et à la fin |
 | VR : parle | État du micro | Mobile : ondes vertes autour du coureur, « Le coureur parle » |
 | Mobile : parle | État du micro sur le bouton | VR : la bouche du géant bouge, « Le mobile parle » |

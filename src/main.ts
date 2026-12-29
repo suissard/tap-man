@@ -1,170 +1,18 @@
 import './style.css';
-import { isAiSkillName, type AiSkillName } from './ai/skill.ts';
-import { findLevel, listLevels } from './levels/levelStore.ts';
+import { findLevel } from './levels/levelStore.ts';
 import { clearSavedGame } from './mobile/hostPersistence.ts';
-import { renderGhostSvg } from './mobile/ghostSvg.ts';
-import { renderAiSkillSelect } from './mobile/mobileTemplate.ts';
 import {
   CUSTOM_LEVEL_PARAM,
-  buildModeUrl,
   parseAiSkill,
   parseAppMode,
   parseDesktopSessionFlag,
+  parseMapCategory,
   parseSeed,
-  parseSeedText,
   parseStartLevel,
   parseTutorialFlag,
 } from './sessionPolicy.ts';
 import { isPlayable } from './sim/levelCheck.ts';
 import { resolveLevel } from './sim/levelFormat.ts';
-
-function renderLanding(root: HTMLElement, desktopSession: boolean, notice = ''): void {
-  const mobileHref = buildModeUrl('mobile', { desktopSession });
-  const playHref = buildModeUrl('play', { desktopSession });
-  const levelCount = listLevels().length;
-
-  root.innerHTML = `
-    <main class="landing">
-      <div class="landing-hero">
-        <div class="landing-ghost">${renderGhostSvg('ghost-landing')}</div>
-        <h1>Tap-Man</h1>
-        <p>
-          Jeu coopératif asymétrique en P2P WebRTC
-          <strong>sans backend</strong>. Un joueur guide et agit depuis son smartphone (hôte),
-          l’autre parcourt le labyrinthe en vue première personne.
-        </p>
-      </div>
-
-      <p class="banner landing-notice${notice ? '' : ' hidden'}" role="alert">${notice}</p>
-
-      <section class="desktop-mode-box${desktopSession ? ' active' : ''}" id="desktop-mode-box">
-        <label class="desktop-mode-label" for="desktop-session-toggle">
-          <input
-            type="checkbox"
-            id="desktop-session-toggle"
-            ${desktopSession ? 'checked' : ''}
-          />
-          <span>
-            Mode <strong>session de bureau</strong> (<code>?desktop=1</code>) — tester à deux
-            onglets sur un même écran
-          </span>
-        </label>
-        <p class="desktop-mode-help">
-          Désactive la pause d’arrière-plan sur l’hôte et le coureur pour éviter le gel
-          lorsqu’on bascule d’un onglet à l’autre. À laisser décoché sur téléphone et casque réels.
-        </p>
-      </section>
-
-      <section class="card card-tutorial">
-        <div>
-          <span class="badge badge-ok">Première partie ?</span>
-          <h2>Tutoriel à deux</h2>
-          <p>
-            Douze étapes courtes pour découvrir comment la carte et le coureur s’entraident,
-            sans pouvoir perdre. À deux, ou avec une IA.
-          </p>
-        </div>
-        <div class="row">
-          <a class="btn btn-primary" id="link-tuto-duo">À deux : créer la partie</a>
-          <a class="btn" id="link-tuto-mobile">Avec une IA : tenir la carte</a>
-          <a class="btn" id="link-tuto-play">Avec une IA : courir</a>
-        </div>
-      </section>
-
-      <section class="landing-cards">
-        <article class="card">
-          <span class="badge badge-warn">Hôte · Autorité</span>
-          <h2>Tenir la carte</h2>
-          <p>
-            Crée une salle, affiche un code à 4 caractères, observe tout le labyrinthe en Canvas 2D
-            et pose le doigt géant.
-          </p>
-          <a class="btn btn-primary" id="link-mode-mobile" href="${mobileHref}">Créer la partie</a>
-        </article>
-
-        <article class="card">
-          <span class="badge badge-ok">Coureur · Première personne</span>
-          <h2>Entrer dans le labyrinthe</h2>
-          <p>
-            Rejoins la partie avec le code à 4 caractères, sur <strong>casque VR</strong> (WebXR),
-            <strong>ordinateur</strong> (clavier et souris) ou <strong>téléphone</strong> (tactile).
-          </p>
-          <a class="btn btn-success" id="link-mode-play" href="${playHref}">Rejoindre la partie</a>
-        </article>
-
-        <article class="card card-ai">
-          <span class="badge">Seul · Avec une IA</span>
-          <h2>Jouer sans partenaire</h2>
-          <p>
-            Une IA prend l’autre rôle, avec les mêmes règles et les mêmes commandes qu’un humain.
-            Aucune connexion n’est nécessaire.
-          </p>
-          <label class="ai-level">Niveau de l’IA ${renderAiSkillSelect('landing-ai-skill')}</label>
-          <label class="ai-level">Carte n°
-            <input class="ai-select seed-input" id="landing-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="au hasard" />
-          </label>
-          <div class="row">
-            <a class="btn btn-primary" id="link-ai-mobile">Tenir la carte</a>
-            <a class="btn btn-success" id="link-ai-play">Entrer dans le labyrinthe</a>
-          </div>
-        </article>
-
-        <article class="card card-levels">
-          <span class="badge">Création · ${levelCount} niveau${levelCount > 1 ? 'x' : ''}</span>
-          <h2>Niveaux personnalisés</h2>
-          <p>
-            Retouchez une carte existante ou partez d’une page blanche, puis jouez vos niveaux
-            seul ou à deux. Les cartes du jeu ne changent pas.
-          </p>
-          <div class="row">
-            <a class="btn btn-primary" id="link-levels" href="${buildModeUrl('levels', { desktopSession })}">Mes niveaux</a>
-            <a class="btn" id="link-edit" href="${buildModeUrl('edit', { desktopSession })}">Créer un niveau</a>
-          </div>
-        </article>
-      </section>
-    </main>
-  `;
-
-  const box = root.querySelector<HTMLElement>('#desktop-mode-box');
-  const toggle = root.querySelector<HTMLInputElement>('#desktop-session-toggle');
-  const mobileLink = root.querySelector<HTMLAnchorElement>('#link-mode-mobile');
-  const playLink = root.querySelector<HTMLAnchorElement>('#link-mode-play');
-
-  const aiSelect = root.querySelector<HTMLSelectElement>('#landing-ai-skill');
-  const aiMobileLink = root.querySelector<HTMLAnchorElement>('#link-ai-mobile');
-  const aiPlayLink = root.querySelector<HTMLAnchorElement>('#link-ai-play');
-
-  const tutoDuoLink = root.querySelector<HTMLAnchorElement>('#link-tuto-duo');
-  const tutoMobileLink = root.querySelector<HTMLAnchorElement>('#link-tuto-mobile');
-  const tutoPlayLink = root.querySelector<HTMLAnchorElement>('#link-tuto-play');
-
-  const seedInput = root.querySelector<HTMLInputElement>('#landing-seed');
-
-  const editLink = root.querySelector<HTMLAnchorElement>('#link-edit');
-  const levelsLink = root.querySelector<HTMLAnchorElement>('#link-levels');
-
-  const syncLinks = (): void => {
-    const seed = parseSeedText(seedInput?.value ?? '');
-    const enabled = toggle?.checked ?? false;
-    const ai: AiSkillName = isAiSkillName(aiSelect?.value) ? aiSelect.value : 'normal';
-    if (aiMobileLink) aiMobileLink.href = buildModeUrl('mobile', { ai, seed, desktopSession: enabled });
-    if (aiPlayLink) aiPlayLink.href = buildModeUrl('play', { ai, seed, desktopSession: enabled });
-    if (editLink) editLink.href = buildModeUrl('edit', { desktopSession: enabled });
-    if (levelsLink) levelsLink.href = buildModeUrl('levels', { desktopSession: enabled });
-    const tuto = { tutorial: true, desktopSession: enabled };
-    if (tutoDuoLink) tutoDuoLink.href = buildModeUrl('mobile', tuto);
-    if (tutoMobileLink) tutoMobileLink.href = buildModeUrl('mobile', { ...tuto, ai });
-    if (tutoPlayLink) tutoPlayLink.href = buildModeUrl('play', { ...tuto, ai });
-    box?.classList.toggle('active', enabled);
-    if (mobileLink) mobileLink.href = buildModeUrl('mobile', { desktopSession: enabled });
-    if (playLink) playLink.href = buildModeUrl('play', { desktopSession: enabled });
-  };
-
-  toggle?.addEventListener('change', syncLinks);
-  aiSelect?.addEventListener('change', syncLinks);
-  seedInput?.addEventListener('input', syncLinks);
-  syncLinks();
-}
 
 async function bootstrap(): Promise<void> {
   const root = document.getElementById('app');
@@ -196,7 +44,9 @@ async function bootstrap(): Promise<void> {
         : 'Ce niveau n’existe pas sur cet appareil.';
     }
     const { LevelsApp } = await import('./levels/LevelsApp.ts');
-    new LevelsApp(root, { desktopSession, notice });
+    // Un lien vers une carte personnalisée injouable mène à la catégorie où la corriger.
+    const category = notice ? 'custom' : parseMapCategory(params);
+    new LevelsApp(root, { desktopSession, notice, category, level });
     return;
   }
 
@@ -214,7 +64,10 @@ async function bootstrap(): Promise<void> {
 
   // Repasser par l'accueil signifie vouloir une nouvelle salle.
   clearSavedGame();
-  renderLanding(root, desktopSession);
+  const { MenuApp } = await import('./menu/MenuApp.ts');
+  const menu = new MenuApp(root, { desktopSession });
+  // Décor facultatif : sans lui, le menu reste entièrement utilisable.
+  menu.startBackdrop().catch((err: unknown) => console.warn('Fond animé indisponible.', err));
 }
 
 bootstrap().catch((err: unknown) => {

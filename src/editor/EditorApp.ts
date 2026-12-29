@@ -87,7 +87,7 @@ export class EditorApp {
     this.canvasEl = this.el<HTMLCanvasElement>('editor-canvas');
     this.nameEl = this.el<HTMLInputElement>('editor-name');
     this.painter = new EditorPainter(this.canvasEl);
-    this.el<HTMLAnchorElement>('editor-menu').href = buildModeUrl('levels', { desktopSession: this.desktopSession });
+    this.el<HTMLAnchorElement>('editor-menu').href = buildModeUrl('levels', { category: 'custom', desktopSession: this.desktopSession });
     this.bindControls();
 
     const stored = options.levelId ? findLevel(options.levelId) : null;

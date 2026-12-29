@@ -165,28 +165,49 @@ describe('Tenir la carte avec un coureur IA', () => {
       if (!el) throw new Error(`${id} introuvable`);
       return el;
     };
-    const level = field<HTMLSelectElement>('#map-level');
-    const seed = field<HTMLInputElement>('#map-seed');
-    const change = (el: HTMLInputElement | HTMLSelectElement, value: string): void => {
-      el.value = value;
-      el.dispatchEvent(new Event('change'));
+    const open = (): void => {
+      click(root, '#btn-map');
+      expect(isHidden(root, '#map-overlay')).toBe(false);
+    };
+    const typeSeed = (value: string): void => {
+      const input = field<HTMLInputElement>('#map-overlay [data-seed-input]');
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
       advance(0.1);
     };
-    expect(level.value).toBe('1');
-    expect(seed.value).toBe(String(stateOf().seed));
+    expect(field('#map-name').textContent).toBe(describeSeed(stateOf().seed));
 
-    change(level, '4');
+    // La fenêtre s'ouvre sur la carte en cours.
+    open();
+    expect(field('#map-overlay .map-tile[aria-pressed="true"]').dataset.seed).toBe(String(stateOf().seed));
+    click(root, '#map-overlay [data-level="4"]');
+    click(root, '#map-overlay [data-random]');
+    advance(0.1);
+    expect(isHidden(root, '#map-overlay')).toBe(true);
     expect(listSeeds(4)).toContain(stateOf().seed);
     expect(stateOf()).toMatchObject({ level: 4, status: 'waiting' });
-    expect(seed.value).toBe(String(stateOf().seed));
+    expect(new URLSearchParams(window.location.search).has('seed')).toBe(false);
+    expect(field('#map-name').textContent).toBe(describeSeed(stateOf().seed));
+
+    const [wanted] = listSeeds(2);
+    open();
+    click(root, '#map-overlay [data-level="2"]');
+    click(root, `#map-overlay [data-seed="${wanted}"]`);
+    advance(0.1);
+    expect(stateOf()).toMatchObject({ seed: wanted, level: 2, status: 'waiting' });
+    expect(new URLSearchParams(window.location.search).get('seed')).toBe(String(wanted));
     expect(field('#map-note').textContent).toMatch(/^Difficulté mesurée : \d+ sur 100$/);
 
-    change(seed, '4000000000');
+    open();
+    typeSeed('4000000000');
     expect(stateOf()).toMatchObject({ seed: 4_000_000_000, status: 'waiting' });
     expect(field('#map-note').textContent).toContain('estimée');
     expect(new URLSearchParams(window.location.search).get('seed')).toBe('4000000000');
-    change(seed, 'abc');
-    expect(seed.value).toBe('4000000000');
+    open();
+    typeSeed('abc');
+    expect(stateOf().seed).toBe(4_000_000_000);
+    expect(field<HTMLInputElement>('#map-overlay [data-seed-input]').value).toBe('4000000000');
+    click(root, '#btn-map-close');
 
     // Rejouée jusqu'à la victoire, puis le jeu reprend ses propres cartes.
     click(root, '#btn-restart');
@@ -200,6 +221,16 @@ describe('Tenir la carte avec un coureur IA', () => {
       expect(listSeeds(reached + 1)).toContain(stateOf().seed);
       expect(new URLSearchParams(window.location.search).has('seed')).toBe(false);
     }
+  });
+
+  it('ferme le choix de la carte quand la partie commence', () => {
+    const root = mount();
+    start(root, { ai: 'normal', seed: 12 });
+    advance(0.1);
+    click(root, '#btn-map');
+    click(root, '#btn-ai-start');
+    advance(0.1);
+    expect(isHidden(root, '#map-overlay')).toBe(true);
   });
 
   it('affiche ce que dit le coureur par-dessus l’écran verrouillé', () => {

@@ -15,9 +15,18 @@ export const CUSTOM_LEVEL_PARAM = 'custom';
 
 /**
  * `mobile` : carte du joueur « Main ». `play` : vue du coureur. `edit` : éditeur de niveaux.
- * `levels` : menu des niveaux personnalisés.
+ * `levels` : menu des cartes, classiques et personnalisées.
  */
 export type AppMode = 'mobile' | 'play' | 'edit' | 'levels';
+
+/** Catégorie du menu des cartes : graines du catalogue, ou cartes personnalisées (`?cat=perso`). */
+export type MapCategory = 'classic' | 'custom';
+export const MAP_CATEGORY_PARAM = 'cat';
+const CUSTOM_CATEGORY_VALUE = 'perso';
+
+export function parseMapCategory(params: URLSearchParams): MapCategory {
+  return params.get(MAP_CATEGORY_PARAM) === CUSTOM_CATEGORY_VALUE ? 'custom' : 'classic';
+}
 
 /** Mode demandé par l'URL ; les anciens liens `vr` et `sim` ouvrent la vue commune. */
 export function parseAppMode(params: URLSearchParams): AppMode | null {
@@ -82,7 +91,7 @@ export function parseSeedText(text: string): number | null {
 }
 
 /**
- * Construit une URL de mode (`mobile`, `play`, `edit`) en propageant `&desktop=1`
+ * Construit une URL de mode (`mobile`, `play`, `edit`, `levels`) en propageant `&desktop=1`
  * uniquement lorsque le mode session de bureau est explicitement activé.
  */
 export function buildModeUrl(
@@ -93,6 +102,9 @@ export function buildModeUrl(
     seed?: number | null;
     /** Identifiant d'un niveau personnalisé : il l'emporte sur `seed`. */
     custom?: string | null;
+    /** Menu des cartes : catégorie et niveau à montrer d'abord. */
+    category?: MapCategory;
+    level?: number;
     tutorial?: boolean;
     desktopSession?: boolean;
     basePath?: string;
@@ -110,6 +122,12 @@ export function buildModeUrl(
     params.set(CUSTOM_LEVEL_PARAM, options.custom);
   } else if (typeof options?.seed === 'number') {
     params.set('seed', String(options.seed));
+  }
+  if (options?.category === 'custom') {
+    params.set(MAP_CATEGORY_PARAM, CUSTOM_CATEGORY_VALUE);
+  }
+  if (options?.level !== undefined) {
+    params.set('level', String(options.level));
   }
   if (options?.tutorial === true) {
     params.set(TUTORIAL_PARAM, '1');

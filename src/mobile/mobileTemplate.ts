@@ -1,6 +1,5 @@
 import { AI_SKILLS, AI_SKILL_LABELS, type AiSkillName } from '../ai/skill.ts';
 import { DESKTOP_SESSION_BANNER_TEXT } from '../sessionPolicy.ts';
-import { MAX_LEVEL } from '../sim/constants.ts';
 import { renderGhostSvg } from './ghostSvg.ts';
 
 export const MOBILE_HELP_TEXT =
@@ -72,18 +71,9 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
           </div>
           <div class="lobby-map" id="lobby-map">
             <button class="btn" id="btn-tutorial" type="button"></button>
-            <div class="row" id="map-fields">
-              <label class="ai-level">Niveau
-                <select class="ai-select" id="map-level">
-                  ${Array.from({ length: MAX_LEVEL }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}
-                </select>
-              </label>
-              <label class="ai-level">Carte n°
-                <input class="ai-select seed-input" id="map-seed" type="text" inputmode="numeric" maxlength="10" autocomplete="off" />
-              </label>
-              <label class="ai-level hidden" id="map-custom-field">Mes niveaux
-                <select class="ai-select" id="map-custom"></select>
-              </label>
+            <div class="lobby-map-choice" id="map-fields">
+              <strong id="map-name"></strong>
+              <button class="btn" id="btn-map" type="button">Choisir une carte</button>
             </div>
             <span class="lobby-hint" id="map-note"></span>
           </div>
@@ -145,6 +135,7 @@ export function renderMobileTemplate(options: MobileTemplateOptions): string {
           </div>
         </div>
 
+        <div class="overlay overlay-fixed hidden" id="map-overlay" role="dialog" aria-modal="true" aria-labelledby="map-picker-title"></div>
         <div class="overlay overlay-fixed hidden" id="tuning-overlay" role="dialog" aria-modal="true" aria-labelledby="tuning-title"></div>
         <div class="overlay overlay-fixed hidden" id="voice-overlay" role="dialog" aria-modal="true" aria-labelledby="voice-title"></div>
         <div class="overlay overlay-fixed hidden" id="door-code-overlay" role="dialog" aria-modal="true" aria-labelledby="door-code-title"></div>

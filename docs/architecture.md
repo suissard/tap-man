@@ -12,6 +12,7 @@ src/
 ├── ui/         # Éléments d'écran communs aux deux interfaces (consigne du tutoriel)
 ├── editor/     # Éditeur de niveaux (?mode=edit) : outils purs, carte, panneau
 ├── levels/     # Niveaux du joueur (localStorage) et niveaux fournis avec le jeu (game/*.json)
+├── menu/       # Menu principal : panneaux, partie de fond, sons
 ├── ai/         # IA joueuse : coureur, main, parties sans affichage, hôte local
 ├── mobile/     # Hôte mobile autoritaire (boucle fixe 60 Hz + rendu Canvas 2D + doigt tactile)
 ├── ingame/     # Vue du coureur Three.js : casque WebXR, clavier-souris, tactile (?mode=play)
@@ -259,5 +260,25 @@ Un fichier JSON (`levelFormat.ts`) a l'une de ces deux formes :
 - **En partie** : `SimState.custom` porte le niveau. Il est rejoué après une victoire comme après une défaite, et sa difficulté est estimée. `getLevelKey` l'identifie par son contenu : le retoucher relance une partie neuve.
 - **Réseau** : `welcome` et `restart_evt` transmettent le fichier dans `custom`, et le coureur reconstruit la carte. D'où la version 8 du protocole.
 - **Outils** (`editorTools.ts`) : fonctions pures `contenu -> contenu`, ou la raison du refus.
-- **Menu** (`levels/LevelsApp.ts`, `?mode=levels`, chargé à la demande) : liste `listPlayerLevels()` puis `listGameLevels()`, et pour chacun `summarizeLevel` (premier problème bloquant, difficulté estimée, calque périmé). Il ne fabrique que des liens `?custom=ID` : jamais de `seed` ni de `level`, donc la progression des cartes du jeu (`levelPlan`, catalogue) n'est jamais touchée. L'import passe par `importLevelText` (lecture stricte, puis nouvel identifiant : rien n'est écrasé) ; l'export, par `downloadLevel` (`levelFiles.ts`), commun avec l'éditeur. Un lien `?custom=` injouable ou inconnu ouvre ce menu avec un message.
+- **Liste des cartes** (`levels/MapList.ts`) : composant à deux catégories, commun au menu (`LevelsApp`) et au salon (`mobile/MapPicker.ts`). Les cartes classiques viennent de `listSeeds(niveau)` ; `createMapThumbnail` dessine les aperçus, sans les fantômes. Dans le salon, une carte classique choisie est imposée jusqu'à la victoire (`pinnedSeed`) ; « Au hasard » ne l'impose pas.
+- **Menu** (`levels/LevelsApp.ts`, `?mode=levels`, chargé à la demande) : la catégorie (`cat=perso`) et le niveau (`level`) restent dans l'adresse. La catégorie personnalisée liste `listPlayerLevels()` puis `listGameLevels()`, et pour chacun `summarizeLevel` (premier problème bloquant, difficulté estimée, calque périmé). Elle ne fabrique que des liens `?custom=ID` : jamais de `seed` ni de `level`, donc la progression des cartes du jeu (`levelPlan`, catalogue) n'est jamais touchée. L'import passe par `importLevelText` (lecture stricte, puis nouvel identifiant : rien n'est écrasé) ; l'export, par `downloadLevel` (`levelFiles.ts`), commun avec l'éditeur. Un lien `?custom=` injouable ou inconnu ouvre ce menu avec un message.
 - **Pas de remplacement automatique** : un niveau de `src/levels/game/` ne prend jamais la place de la carte de même numéro ; il se choisit dans le menu ou dans le salon. Choix volontaire, pour que la progression reste celle que mesure `npm run maps`.
+
+---
+
+## 15. Menu principal (`src/menu/`, `src/audio/MenuMusic.ts`)
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `MenuApp.ts`, `menuTemplate.ts`, `menu.css` | Panneaux (accueil, seul, à deux, tutoriel, options), liens, code de salle, étincelles et départ |
+| `DemoGame.ts` | Partie de fond, sans affichage : `AiRunner` et `HandBot` sur la vraie simulation |
+| `MenuBackdrop.ts` | Dessine cette partie avec `MobileRenderer` et fait suivre le coureur par une caméra |
+| `MenuAudio.ts` | Contexte audio, préférence `tapman.menuAudio`, petits sons |
+| `audio/menuScore.ts`, `audio/MenuMusic.ts` | Partition (fonction pure du pas) et séquenceur WebAudio |
+
+- **Sans défilement** : portrait, la partie en haut et le menu en bas ; paysage, le menu à gauche. `overflow-y: auto` sur le panneau ne sert que de secours aux très gros textes.
+- **Historique** : ouvrir un panneau ajoute une entrée (`history.state.menuView`). Le retour du téléphone ferme donc le panneau, et revenir d'une partie le rouvre.
+- **Partie de fond** : cartes choisies (`DEMO_SEEDS`) sans Spectre ni Mime, pannes retirées. Un appui du joueur suspend la main de l'IA, recharge le doigt et vise le fantôme proche. Ces libertés restent dans `DemoGame` : la simulation n'est pas modifiée.
+- **Coût** : fond chargé à la demande après le menu, canvas plafonné à 3 millions de pixels (`MobileRenderer.maxPixelRatio`). Sans lui, le menu reste utilisable.
+- **Musique** : aucun fichier. Aucun `AudioContext` avant le premier geste. Tout est en do majeur, comme les sons de récompense : les pastilles prises en fond, calées sur le pas suivant, sonnent juste.
+- **Animations réduites** (`prefers-reduced-motion`) : une image fixe de la partie, ni étincelles ni iris.

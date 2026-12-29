@@ -46,7 +46,7 @@ export function renderEditorTemplate(): string {
     <main class="editor">
       <header class="editor-bar">
         <a class="btn btn-small" id="editor-home" href="./">Accueil</a>
-        <a class="btn btn-small" id="editor-menu" href="?mode=levels">Mes niveaux</a>
+        <a class="btn btn-small" id="editor-menu" href="?mode=levels&amp;cat=perso">Mes cartes</a>
         <label class="editor-name">
           <span class="sr-only">Nom du niveau</span>
           <input class="ai-select" id="editor-name" type="text" maxlength="${MAX_LEVEL_NAME_LENGTH}" autocomplete="off" placeholder="Nom du niveau" />

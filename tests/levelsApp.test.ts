@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listSeeds } from '../src/sim/difficulty.ts';
 import { LevelsApp, summarizeLevel } from '../src/levels/LevelsApp.ts';
 import {
   LEVELS_STORAGE_KEY,
@@ -8,6 +9,7 @@ import {
   readGameLevels,
   savePlayerLevel,
 } from '../src/levels/levelStore.ts';
+import { buildModeUrl, parseMapCategory } from '../src/sessionPolicy.ts';
 import { contentFromSeed, createBlankContent } from '../src/sim/level.ts';
 import { packFull, packOverlay, stringifyLevel } from '../src/sim/levelFormat.ts';
 
@@ -178,5 +180,61 @@ describe('Menu des niveaux personnalisés', () => {
     const notice = root.querySelector('#levels-notice');
     expect(notice?.textContent).toBe('Ce niveau n’existe pas sur cet appareil.');
     expect(notice?.classList.contains('hidden')).toBe(false);
+  });
+});
+
+describe('Catégories de cartes', () => {
+  const get = (selector: string): HTMLElement => {
+    const found = root.querySelector<HTMLElement>(selector);
+    if (!found) throw new Error(`${selector} introuvable`);
+    return found;
+  };
+  const isShown = (panel: string): boolean => !get(`[data-panel="${panel}"]`).classList.contains('hidden');
+  const seeds = (): number[] =>
+    Array.from(root.querySelectorAll<HTMLElement>('[data-seed]'), (tile) => Number(tile.dataset.seed));
+  const choice = (name: string): string[][] =>
+    [...new URLSearchParams(get(`#levels-choice [data-action="${name}"]`).getAttribute('href') ?? '')];
+
+  beforeEach(() => window.history.replaceState(null, '', '/?mode=levels'));
+
+  it('montre d’abord les cartes classiques, puis toutes celles du niveau choisi', () => {
+    new LevelsApp(root, { desktopSession: false, gameLevels: [] });
+    expect([isShown('classic'), isShown('custom')]).toEqual([true, false]);
+    expect(seeds()).toEqual(listSeeds(1));
+    get('[data-level="5"]').click();
+    expect(seeds()).toEqual(listSeeds(5));
+  });
+
+  it('garde la catégorie et le niveau dans l’adresse', () => {
+    new LevelsApp(root, { desktopSession: true, gameLevels: [] });
+    get('[data-level="3"]').click();
+    get('[data-category="custom"]').click();
+    expect(isShown('custom')).toBe(true);
+    const params = new URLSearchParams(window.location.search);
+    expect(Object.fromEntries(params)).toEqual({ mode: 'levels', cat: 'perso', level: '3', desktop: '1' });
+    expect(parseMapCategory(params)).toBe('custom');
+    expect(parseMapCategory(new URLSearchParams(buildModeUrl('levels')))).toBe('classic');
+  });
+
+  it('propose de jouer ou de retoucher la carte classique choisie', () => {
+    new LevelsApp(root, { desktopSession: false, gameLevels: [], level: 2 });
+    expect(get('#levels-choice').classList.contains('hidden')).toBe(true);
+    const [seed] = seeds();
+    get(`[data-seed="${seed}"]`).click();
+    expect(get(`[data-seed="${seed}"]`).getAttribute('aria-pressed')).toBe('true');
+    expect(get('#levels-choice').textContent).toContain(`Carte ${seed} · niveau 2`);
+    expect(choice('mobile-ai')).toEqual([['mode', 'mobile'], ['ai', 'normal'], ['seed', String(seed)]]);
+    expect(choice('mobile')).toEqual([['mode', 'mobile'], ['seed', String(seed)]]);
+    expect(choice('edit')).toEqual([['mode', 'edit'], ['seed', String(seed)]]);
+  });
+
+  it('accepte un numéro hors du catalogue et tire une carte au hasard dans le niveau', () => {
+    new LevelsApp(root, { desktopSession: false, gameLevels: [], level: 4 });
+    const input = get('[data-seed-input]') as HTMLInputElement;
+    input.value = '4000000000';
+    input.dispatchEvent(new Event('change'));
+    expect(get('#levels-choice').textContent).toContain('estimée');
+    get('[data-random]').click();
+    expect(listSeeds(4)).toContain(Number(input.value));
   });
 });
